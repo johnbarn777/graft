@@ -42,25 +42,26 @@ export async function listTransactions({ accountId, from, to }) {
   return all.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export const actualSurface = () =>
-  surface({
+export const actualSurface = () => {
+  const graft = surface({
     name: "Actual Budget",
     about:
       "Actual is an envelope budgeting app: every dollar of income is assigned to a category each month. " +
       "All money amounts are integers in cents: -1250 means $12.50 spent, 300000 means $3,000.00 received. " +
       "Dates are strings: days are \"YYYY-MM-DD\", months are \"YYYY-MM\". On-budget accounts feed the budget; " +
       "off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.",
-    version: "0.1.1",
+    version: "0.2.0",
+    schedule: true,
     capabilities: {
       "app.today": {
-        does: "Today's date in the user's time zone: { day: \"YYYY-MM-DD\", month: \"YYYY-MM\" }. Use this, not new Date().toISOString(), which is UTC.",
+        does: "Today's date: { day: \"YYYY-MM-DD\", month: \"YYYY-MM\" }. The same as graft.time.now; kept for older features.",
         scope: READ,
-        run: () => ({ day: localDay(), month: localDay().slice(0, 7) }),
+        run: () => ({ day: localDay(graft.now()), month: localDay(graft.now()).slice(0, 7) }),
       },
       "accounts.list": {
         does:
-          "List accounts: [{ id, name, offBudget, closed, balance }]. balance is in cents as of today: " +
-          "future-dated transactions are not included yet.",
+          "List accounts: [{ id, name, offBudget, closed, balance }]. balance is in cents as of Actual's real today: " +
+          "future-dated transactions are not included. For a balance on another day, sum transactions.list up to that day.",
         scope: READ,
         run: async () =>
           Promise.all(
@@ -100,7 +101,8 @@ export const actualSurface = () =>
       },
       "transactions.list": {
         does:
-          "List transactions between two days (inclusive), oldest first, from one account or all of them: " +
+          "List transactions between two days (inclusive), oldest first, from one account or all of them. " +
+          "For everything, use from: \"1900-01-01\". Returns " +
           "[{ id, accountId, date, amount, payeeId, payeeName, importedPayee, categoryId, notes, cleared, transferAccountId }]. " +
           "importedPayee is the raw text the bank sent; payeeName is what the user calls the payee. " +
           "transferAccountId is set when the transaction is a transfer to or from another account, otherwise null.",
@@ -187,3 +189,5 @@ export const actualSurface = () =>
         "each transaction shaped like transactions.list returns.",
     },
   });
+  return graft;
+};

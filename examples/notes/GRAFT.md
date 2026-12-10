@@ -2,7 +2,7 @@
 
 A simple notes app. Each user has their own notes, each with an id, a title and a body.
 
-This file is the complete contract for writing features on Notes (surface version 1.0.0).
+This file is the complete contract for writing features on Notes (surface version 1.0.0, graft/0.2).
 If you are a coding agent: everything you need is here. Do not guess at APIs not listed below.
 
 ## A feature is one JavaScript file
@@ -10,7 +10,7 @@ If you are a coding agent: everything you need is here. Do not guess at APIs not
 ```js
 export const name = "My feature";
 
-// Every capability you call must be listed here.
+// Every Notes capability you call must be listed here. Built-ins (time, storage) need no listing.
 export const needs = ["notes.list"];
 
 // Commands appear in Notes's UI. Each receives an input object and may return JSON.
@@ -32,12 +32,15 @@ export const on = {
 ## Rules
 
 - Call Notes only through the global `graft` object: `graft.<capability>(input)`, or `graft.call("<capability>", input)`.
-- Every capability you call must be in `needs`, and its scope must be granted at install.
+- Every Notes capability you call must be in `needs`, and its scope must be granted at install.
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
-- There is no `fetch`, `require`, `import`, file system, or timers. Only `graft` and standard JavaScript.
+- There is no `fetch`, `require`, `import`, file system, or timers. There is no network access on this surface.
+- For the current date, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
+- To remember things between runs (settings, learned data), use `graft.storage`, not Notes's own data.
 - `console.log` works; output goes to the feature's log.
 - Each command or event handler has a time and memory limit. Keep work small.
 - Your feature acts as the user who installed it, and sees only what they can see.
+- When several features handle the same event, they run one at a time, in install order.
 
 ## Capabilities
 
@@ -49,6 +52,18 @@ export const on = {
 | `graft.ai.summarize` | Summarize text in one line using Notes' own model. | `{ text: string }` | `ai` |
 
 Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.
+
+## Built-ins
+
+Available to every feature, with no `needs` entry.
+
+| Call | What it does | Input |
+| --- | --- | --- |
+| `graft.time.now` | The current time where the app runs: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. Use this instead of new Date(), which may be UTC. | — |
+| `graft.storage.get` | Read a value this feature saved, or null. | `{ key: string }` |
+| `graft.storage.set` | Save a JSON value under a key. Private to this feature and user; 256 KB in total. | `{ key: string, value: any }` |
+| `graft.storage.delete` | Delete a saved key. | `{ key: string }` |
+| `graft.storage.keys` | List the keys this feature saved. | — |
 
 ## Events
 

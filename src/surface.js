@@ -3,6 +3,7 @@ import { Sandbox } from "./sandbox.js";
 import {
   BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
   clockOf, timeNow, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
+  limiter, NET_PER_FEATURE, NET_PER_SURFACE,
 } from "./builtins.js";
 import { checkShape, renderShape, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
@@ -33,6 +34,7 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @param {{ get(key: string): any, set(key: string, value: string): any }} [spec.store]
  *   Where feature storage lives. Default: in memory (lost on restart). A Map works; so does any async key-value store.
  * @param {typeof fetch} [spec.fetch]  The fetch used for net.fetch, e.g. to route through a proxy. Default: global fetch.
+ * @param {() => Date} [spec.now]  The clock for time.now and scheduled events. Default: the system clock. Replace it to simulate time.
  *
  * @typedef {object} Capability
  * @property {string} does                   What it does, in a sentence.
@@ -42,7 +44,7 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   Return JSON-safe data. Throw a plain `new Error(message)` to send that message to the feature;
  *   any other error is reported to the feature as an internal error and kept in the audit log.
  *
- * @typedef {{ at: string, user: string, feature: string, featureId: string, capability: string, ok: boolean, ms: number, error?: string }} AuditEntry
+ * @typedef {{ at: string, user: string, feature: string, featureId: string, capability: string, ok: boolean, ms: number, error?: string, detail?: string }} AuditEntry
  */
 export function surface(spec) {
   return new Surface(spec);
@@ -54,13 +56,15 @@ class Surface {
   #features = new Set();
   #nextId = 1;
   #storage;
+  #store;
+  #netSlots = limiter(NET_PER_SURFACE);
   #clock = null;
   #lastFired = new Map();
   auditLog = [];
 
   constructor({
     name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
-    network = [], schedule = false, store = new Map(), fetch = globalThis.fetch,
+    network = [], schedule = false, store = new Map(), fetch = globalThis.fetch, now = () => new Date(),
   }) {
     if (!name) throw new Error("A surface needs a name");
     for (const [key, cap] of Object.entries(capabilities)) {
@@ -88,6 +92,8 @@ class Surface {
     this.network = [...network];
     this.schedule = schedule;
     this.fetchImpl = fetch;
+    this.now = now;
+    this.#store = store;
     this.#storage = createStorage(store);
     if (schedule) {
       this.#clock = setInterval(() => this.tick().catch(() => {}), 60_000);
@@ -195,11 +201,17 @@ class Surface {
       throw new Error(`${name ?? shape?.name ?? "Feature"} ${error.message}`);
     }
 
-    const storageKey = `${user}\u0000${name ? `name:${name}` : `source:${createHash("sha256").update(source).digest("hex")}`}`;
+    const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", createHash("sha256").update(source).digest("hex")]);
     feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id: `f${this.#nextId++}` });
     this.#features.add(feature);
-    const { periods } = clockOf(new Date());
-    for (const event of feature.on) if (event in TIME_EVENTS) this.#lastFired.set(`${feature.id}|${event}`, periods[event]);
+    const { periods } = clockOf(this.now());
+    for (const event of feature.on) {
+      if (!(event in TIME_EVENTS)) continue;
+      const key = scheduleKey(storageKey, event);
+      const last = await this.#store.get(key);
+      if (!last) await this.#store.set(key, periods[event]);
+      this.#lastFired.set(`${feature.id}|${event}`, last || periods[event]);
+    }
     return feature;
   }
 
@@ -238,19 +250,22 @@ class Surface {
   /**
    * Fire any scheduled events that are due. Runs every minute on its own when
    * `schedule: true`; call it yourself to drive time from your own scheduler or tests.
-   * Missed periods fire once, not once per missed period.
+   * Missed periods fire once, not once per missed period, including periods
+   * missed while the host was down (the last period fired is kept in the store).
    */
-  async tick(now = new Date()) {
+  async tick(now = this.now()) {
     const { payload, periods } = clockOf(now);
     const deliveries = [];
     for (const f of [...this.#features]) {
       for (const event of f.on) {
         if (!(event in TIME_EVENTS)) continue;
         const key = `${f.id}|${event}`;
-        if (this.#lastFired.get(key) === periods[event]) continue;
+        const last = this.#lastFired.get(key);
+        if (!this.#features.has(f) || last === undefined || periods[event] <= last) continue;
         this.#lastFired.set(key, periods[event]);
+        await this.#store.set(scheduleKey(f.storageKey, event), periods[event]);
         try {
-          deliveries.push({ feature: f.name, id: f.id, event, ok: true, result: await f._invoke("event", event, payload) });
+          deliveries.push({ feature: f.name, id: f.id, event, ok: true, result: await f._invoke("event", event, { ...payload, previous: last }) });
         } catch (error) {
           deliveries.push({ feature: f.name, id: f.id, event, ok: false, error: error.message });
         }
@@ -268,6 +283,9 @@ class Surface {
   _forget(feature) {
     this.#features.delete(feature);
     for (const event of Object.keys(TIME_EVENTS)) this.#lastFired.delete(`${feature.id}|${event}`);
+    if (JSON.parse(feature.storageKey)[1] === "source" && typeof this.#store.delete === "function") {
+      Promise.resolve(this.#store.delete(feature.storageKey)).catch(() => {});
+    }
   }
 
   async #allowed(user, scope) {
@@ -288,7 +306,7 @@ class Surface {
     try {
       if (refusal) throw new Refusal(refusal);
       if (NAME.test(capability) && own(this.builtins, capability)) {
-        const result = await this.#builtin(feature, capability, parseInput(capability, rawInput));
+        const result = await this.#builtin(feature, capability, parseInput(capability, rawInput), entry);
         entry.ok = true;
         return result;
       }
@@ -318,22 +336,27 @@ class Surface {
     }
   }
 
-  async #builtin(feature, name, input) {
+  async #builtin(feature, name, input, entry) {
     const problem = checkShape(input, BUILTIN_CAPABILITIES[name].input);
     if (problem) throw new Refusal(`${name}: ${problem}`);
     const fail = (message) => {
       throw new Refusal(message);
     };
-    if (name === "time.now") return timeNow();
+    if (name === "time.now") return timeNow(this.now());
     if (name.startsWith("storage.")) return this.#storage(feature.storageKey, name, input, fail);
     const request = prepareFetch(input, fail);
+    entry.detail = `${request.init.method} ${request.host}`;
     const pattern = feature.network.find((p) => hostMatches(request.host, p) && feature.grant.has(`net:${p}`));
     if (!pattern || !this.network.some((p) => hostMatches(request.host, p))) {
       fail(`net.fetch: ${request.host} isn't allowed for this feature. Add it to network and grant "net:${request.host}"${this.network.length ? ` (${this.name} allows: ${this.network.join(", ")})` : ""}`);
     }
     if (!(await this.#allowed(feature.user, `net:${pattern}`))) fail(`${feature.user} is no longer allowed to use "net:${pattern}"`);
-    return runFetch(this.fetchImpl, request, this.limits.ms);
+    return feature.netSlots(() => this.#netSlots(() => runFetch(this.fetchImpl, request, this.limits.ms)));
   }
+}
+
+function scheduleKey(storageKey, event) {
+  return JSON.stringify(["schedule", ...JSON.parse(storageKey), event]);
 }
 
 function parseInput(capability, rawInput) {
@@ -356,6 +379,7 @@ class Feature {
   constructor({ surface, sandbox, user, grant, shape, name, source, storageKey, id }) {
     this.#source = source;
     this.storageKey = storageKey;
+    this.netSlots = limiter(NET_PER_FEATURE);
     this.id = id;
     this.surface = surface;
     this.sandbox = sandbox;

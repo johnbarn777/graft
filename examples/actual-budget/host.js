@@ -39,6 +39,7 @@ export async function openActual() {
   }
 
   async function close() {
+    graft.close();
     await actual.shutdown();
     await rm(dataDir, { recursive: true, force: true });
     restore();

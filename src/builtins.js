@@ -7,6 +7,8 @@ export const RESERVED_CAPABILITY_PREFIXES = ["net.", "storage.", "time."];
 export const RESERVED_EVENT_PREFIX = "every.";
 
 export const STORAGE_MAX_BYTES = 256 * 1024;
+export const NET_PER_FEATURE = 4;
+export const NET_PER_SURFACE = 32;
 export const FETCH_MAX_BYTES = 1024 * 1024;
 const KEY = /^[\w.:-]{1,200}$/;
 const NO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -17,7 +19,12 @@ export const BUILTIN_CAPABILITIES = {
     input: {},
   },
   "storage.get": { does: "Read a value this feature saved, or null.", input: { key: "string" } },
-  "storage.set": { does: `Save a JSON value under a key. Private to this feature and user; ${STORAGE_MAX_BYTES / 1024} KB in total.`, input: { key: "string", value: "any" } },
+  "storage.set": {
+    does:
+      `Save a JSON value under a key, replacing any old value. Private to this feature and user; ${STORAGE_MAX_BYTES / 1024} KB in total ` +
+      "(a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature.",
+    input: { key: "string", value: "any" },
+  },
   "storage.delete": { does: "Delete a saved key.", input: { key: "string" } },
   "storage.keys": { does: "List the keys this feature saved.", input: {} },
   "net.fetch": {
@@ -29,10 +36,13 @@ export const BUILTIN_CAPABILITIES = {
   },
 };
 
+const PAYLOAD =
+  "Payload: `{ at, day, month, hour, previous }` in local time: `day`/`month` are the period that just started, " +
+  "`hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null).";
 export const TIME_EVENTS = {
-  "every.hour": "Fires once at the start of every hour. Payload: `{ at, day, month, hour }`.",
-  "every.day": "Fires once at the start of every day. Payload: `{ at, day, month, hour }`.",
-  "every.month": "Fires once at the start of every month. Payload: `{ at, day, month, hour }`.",
+  "every.hour": `Fires once per hour, soon after it starts (the app checks about every minute). ${PAYLOAD}`,
+  "every.day": `Fires once per day, soon after it starts. ${PAYLOAD}`,
+  "every.month": `Fires once per month, soon after it starts. ${PAYLOAD}`,
 };
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -60,18 +70,44 @@ export function createStorage(store) {
         fail(`${op}: keys are 1–200 letters, digits, or . _ : -`);
       }
       const raw = await store.get(namespace);
-      const data = Object.assign(Object.create(null), raw ? JSON.parse(raw) : {});
+      let saved = {};
+      try {
+        saved = raw ? JSON.parse(raw) : {};
+      } catch {
+        fail(`${op}: this feature's saved data can't be read; ask the app's admin to reset it`);
+      }
+      const data = Object.assign(Object.create(null), saved);
       if (op === "storage.get") return Object.hasOwn(data, input.key) ? data[input.key] : null;
       if (op === "storage.keys") return Object.keys(data);
       if (op === "storage.delete") delete data[input.key];
       if (op === "storage.set") data[input.key] = input.value;
       const text = JSON.stringify(data);
-      if (text.length > STORAGE_MAX_BYTES) fail(`storage.set: this feature's storage would exceed ${STORAGE_MAX_BYTES / 1024} KB`);
+      if (Buffer.byteLength(text) > STORAGE_MAX_BYTES) fail(`storage.set: this feature's storage would exceed ${STORAGE_MAX_BYTES / 1024} KB`);
       await store.set(namespace, text);
       return { ok: true };
     });
-    locks.set(namespace, run.catch(() => {}));
+    const tail = run.catch(() => {});
+    locks.set(namespace, tail);
+    tail.then(() => {
+      if (locks.get(namespace) === tail) locks.delete(namespace);
+    });
     return run;
+  };
+}
+
+/** At most `max` of these at a time; the rest wait their turn. */
+export function limiter(max) {
+  let active = 0;
+  const waiting = [];
+  return async (fn) => {
+    if (active >= max) await new Promise((resolve) => waiting.push(resolve));
+    active++;
+    try {
+      return await fn();
+    } finally {
+      active--;
+      waiting.shift()?.();
+    }
   };
 }
 

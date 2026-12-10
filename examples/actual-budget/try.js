@@ -6,6 +6,10 @@
 //   node try.js features/x.js                      install it, list its commands and events
 //   node try.js features/x.js "Command" '{"a":1}'  run a command with JSON input
 //   node try.js features/x.js --sync               run a bank sync, deliver transactions.imported
+//   node try.js features/x.js --tick 2027-01-01,2027-02-01   then let time pass: move the clock to each day
+//                                                            and fire the scheduled events that are due
+//   node try.js features/x.js "Setup" '{...}' --tick 2027-01-01 --after "Status"   run "Status" once time has passed
+//   order within one run: --sync, then the command, then --tick, then --after
 //   flags, anywhere: --grant scope,scope (default: every scope)   --give-back ["why"] --request <issue url> (print a proposal for maintainers)
 import { readFile, writeFile } from "node:fs/promises";
 import { openActual, USER } from "./host.js";
@@ -22,6 +26,8 @@ const grantFlag = flag("--grant", true);
 const sync = flag("--sync", false);
 const giveBack = flag("--give-back", true);
 const request = flag("--request", true);
+const tick = flag("--tick", true);
+const after = flag("--after", true);
 const [file, command, json] = args;
 const show = (label, value) => console.log(`\n## ${label}\n` + (typeof value === "string" ? value : JSON.stringify(value, null, 2)));
 
@@ -52,6 +58,22 @@ try {
         show(`Result of "${command}"`, await feature.run(command, json ? JSON.parse(json) : {}));
       } catch (error) {
         show(`"${command}" failed`, error.message);
+        exitCode = 1;
+      }
+    }
+    if (typeof tick === "string") {
+      for (const day of tick.split(",")) {
+        const [y, m, d] = day.split("-").map(Number);
+        const at = new Date(y, m - 1, d, 9);
+        graft.now = () => at;
+        show(`Scheduled events on ${day}`, await graft.tick());
+      }
+    }
+    if (typeof after === "string") {
+      try {
+        show(`Result of "${after}" (after time passed)`, await feature.run(after, {}));
+      } catch (error) {
+        show(`"${after}" failed`, error.message);
         exitCode = 1;
       }
     }

@@ -176,7 +176,12 @@ feature a private JSON key-value store.
   passed at install, or, without one, a hash of the source. A feature MUST NOT be
   able to choose its own storage key.
 - Keys match `^[\w.:-]{1,200}$`, excluding prototype keys. The default quota is
-  256 KB per feature and user.
+  256 KB of UTF-8 per feature and user. A write that would exceed it fails and
+  changes nothing.
+- The namespace MUST be an unambiguous encoding of user and name, such as a JSON
+  array, never a plain concatenation.
+- Storage keyed by a source hash SHOULD be deleted on uninstall, because no
+  future version can reach it.
 - Operations on one store run one at a time.
 - Hosts choose where storage lives. In-memory is allowed but SHOULD be
   documented as lost on restart.
@@ -195,18 +200,27 @@ with `body` as text. Before each request, the host MUST check that:
 
 The host MUST NOT follow redirects (a 3xx is returned with its `location`), send
 cookies or ambient credentials, or return `Set-Cookie`. Responses are capped
-(1 MB in the reference) and bounded by the run's time limit. Each request is
-audited like any capability call.
+(1 MB in the reference) and bounded by the run's time limit. Requests in flight
+MUST be limited per feature and per surface (4 and 32 in the reference). Each
+request is audited like any capability call, with its method and host.
+
+Hosts check names, not addresses. A company that allows a wildcard on a shared
+suffix (`*.vercel.app`) should know that any tenant's name, including one that
+resolves to a private address, will be reachable. Hosts MAY pass a `fetch` that
+refuses private address ranges.
 
 ### Scheduled events
 
 When the host enables scheduling, features may listen for `every.hour`,
-`every.day` and `every.month`, with payload `{ at, day, month, hour }` in local
-time.
+`every.day` and `every.month`, with payload `{ at, day, month, hour, previous }`
+in local time. `previous` is the last period the event fired for this feature,
+or null.
 
-- An event fires once per period, starting with the first period after install.
+- An event fires at most once per period, starting with the first period after
+  install. A handler that fails is not retried.
+- Periods only move forward: a clock that goes backwards never re-fires.
 - A period missed while the host was down fires once, not once per missed
-  period.
+  period. The last period fired MUST be persisted with the feature's storage.
 - Deliveries follow install order and act as each feature's own user.
 
 ## 9. Conformance

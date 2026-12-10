@@ -210,3 +210,81 @@ test("schedule: fires each period once, in install order, acting as each feature
   b.uninstall();
   s.close();
 });
+
+test("schedule: an injected clock drives time.now and scheduled events together", async () => {
+  let at = new Date(2026, 11, 9, 9);
+  const s = surface({ name: "S", schedule: true, now: () => at });
+  const f = await s.install(feature(`export const on = { "every.month": async (p) => ({ fired: p.month, previous: p.previous, now: (await graft.time.now()).day }) };`), { user: "u" });
+  at = new Date(2027, 0, 1, 9);
+  const [d] = await s.tick();
+  assert.deepEqual(d.result, { fired: "2027-01", previous: "2026-12", now: "2027-01-01" });
+  f.uninstall();
+  s.close();
+});
+
+// ── regressions from the 0.2 security review ─────────────────────────────
+
+test("review: storage quota counts bytes, not characters", async () => {
+  const s = surface({ name: "S", limits: { ms: 2000 } });
+  const f = await s.install(feature(`export const commands = { cjk: () => graft.storage.set({ key: "k", value: "中".repeat(100000) }) };`), { user: "u" });
+  await assert.rejects(f.run("cjk"), /would exceed 256 KB/, "100k CJK chars is ~300 KB of UTF-8");
+  f.uninstall();
+});
+
+test("review: at most 4 network requests in flight per feature", async () => {
+  let inFlight = 0;
+  let peak = 0;
+  const fetch = async () => {
+    peak = Math.max(peak, ++inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    inFlight--;
+    return new Response("ok");
+  };
+  const s = surface({ name: "S", network: ["api.example.com"], fetch, limits: { ms: 3000 } });
+  const f = await s.install(feature(`export const network = ["api.example.com"]; export const commands = { burst: async () => (await Promise.all(Array.from({ length: 40 }, () => graft.net.fetch({ url: "https://api.example.com/" })))).length };`), { user: "u", grant: ["net:api.example.com"] });
+  assert.equal(await f.run("burst"), 40);
+  assert.ok(peak <= 4, `peak was ${peak}`);
+  assert.equal(s.auditLog.at(-1).detail, "GET api.example.com", "audit records where requests went");
+  f.uninstall();
+});
+
+test("review: periods missed while the host was down still fire once after restart", async () => {
+  const store = new Map();
+  let at = new Date(2026, 11, 9, 9);
+  const src = feature(`export const on = { "every.day": (p) => p.day };`);
+  const before = surface({ name: "S", schedule: true, store, now: () => at });
+  const f1 = await before.install(src, { user: "u", name: "daily" });
+  f1.uninstall();
+  before.close();
+
+  at = new Date(2026, 11, 12, 9);
+  const after = surface({ name: "S", schedule: true, store, now: () => at });
+  const f2 = await after.install(src, { user: "u", name: "daily" });
+  const fired = await after.tick();
+  assert.deepEqual(fired.map((d) => d.result), ["2026-12-12"], "the missed days fire once on restart");
+  assert.deepEqual(await after.tick(new Date(2026, 11, 10, 9)), [], "an earlier clock never re-fires");
+  f2.uninstall();
+  after.close();
+});
+
+test("review: storage namespaces can't collide through crafted user or name strings", async () => {
+  const s = surface({ name: "S" });
+  const src = feature(`export const commands = { put: () => graft.storage.set({ key: "k", value: 1 }), get: () => graft.storage.get({ key: "k" }) };`);
+  const a = await s.install(src, { user: "a\u0000name:b", name: "c" });
+  const b = await s.install(src, { user: "a", name: "b\u0000name:c" });
+  await a.run("put");
+  assert.equal(await b.run("get"), null);
+  a.uninstall();
+  b.uninstall();
+});
+
+test("review: storage of an unnamed feature is removed on uninstall", async () => {
+  const store = new Map();
+  const s = surface({ name: "S", store });
+  const f = await s.install(feature(`export const commands = { put: () => graft.storage.set({ key: "k", value: 1 }) };`), { user: "u" });
+  await f.run("put");
+  assert.equal(store.size, 1);
+  f.uninstall();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(store.size, 0);
+});

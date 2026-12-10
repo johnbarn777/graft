@@ -79,6 +79,34 @@ in install order, instead of concurrently.
 transfers, delete or undo, split transactions, bank-reported balances, and
 rules.
 
+## Follow-up: Graft Protocol 0.2
+
+The friction above led to built-in storage, time, network access and scheduled
+events. To check they fix what they were meant to, a fresh agent rebuilt
+#6714 from the 0.2 GRAFT.md alone:
+[6714-asset-depreciation-v2.js](features/6714-asset-depreciation-v2.js).
+
+- **Set up once, runs monthly.** Settings live in `graft.storage`, not in
+  transaction notes, and an `every.month` handler posts the month that just
+  ended. Independently verified: three monthly events take the car from
+  $30,000 to $29,250, a repeated event posts nothing, and missed months catch up.
+- **About 9 dev-mode runs.** The first run posted correctly but reported the
+  wrong value, because Actual's balance ignores the simulated clock.
+- **New friction, now fixed:**
+  - Actual's `app.today` now follows the same clock as `graft.time.now`.
+  - Scheduled events document when they fire, their payload, and that delivery
+    is at most once.
+  - Payloads carry `previous`, so features can see what they missed.
+  - Dev mode gained `--after` to inspect state once time has passed.
+- **Still open:** Actual computes balances from its own real clock, so in dev
+  mode simulated time doesn't move Actual's "today". Features should sum
+  transactions to get a value on a given day.
+
+A security review of 0.2 found no network allowlist bypass. Its six fixes (byte
+quota, request concurrency caps, schedule state that survives restarts, an
+unambiguous storage namespace, leak fixes, audit destinations) each have a
+regression test.
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

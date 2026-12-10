@@ -85,6 +85,24 @@ const checks = {
     return "12 × $250 straight-line from $30,000 → $27,000 by Nov 2027; rerun idempotent; today's value trued up to $26,500";
   },
 
+  async "6714 v2: monthly depreciation on scheduled events and storage (Graft 0.2)"(graft) {
+    const f = await graft.install(await read("6714-asset-depreciation-v2.js"), { user: USER, grant: ["*"], name: "depreciation" });
+    await f.run("Track asset depreciation", { account: "Car", method: "straight", amount: 25000 });
+    const posted = [];
+    for (const day of [[2027, 0, 1], [2027, 0, 1], [2027, 1, 1], [2027, 2, 1]]) {
+      const at = new Date(...day, 9);
+      graft.now = () => at;
+      posted.push((await graft.tick()).length);
+    }
+    assert.deepEqual(posted, [1, 0, 1, 1], "fires once per month; the repeated tick fires nothing");
+    assert.equal(await balance("Car"), 3000000 - 3 * 25000);
+    const entries = (await all()).filter((t) => t.payeeName === "Depreciation");
+    assert.deepEqual(entries.map((t) => t.date), ["2026-12-31", "2027-01-31", "2027-02-28"]);
+    assert.ok(entries.every((t) => !(t.notes ?? "").includes("[depreciation")), "settings live in storage, not in Actual's data");
+    assert.ok(graft.auditLog.some((e) => e.capability === "storage.set" && e.ok));
+    return "set up once, then 3 monthly events post $250 each ($30,000 → $29,250); settings in storage, not transaction notes";
+  },
+
   async "5651 merge pending and tipped charges"(graft, app) {
     const f = await graft.install(await read("5651-tip-merge.js"), { user: USER, grant: ["*"] });
     await app.bankSync();

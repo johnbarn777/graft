@@ -66,7 +66,7 @@ ${hasNet ? `\n**Network:** ${name} allows ${network.map((d) => `\`${d}\``).join(
 ## Events
 
 ${hostEvents.length ? `| Event | What it means |\n| --- | --- |\n${hostEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}` : "This surface has no app events yet."}
-${timeEvents.length ? `\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires once, not once per missed period.\n\n| Event | When |\n| --- | --- |\n${timeEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}\n` : ""}
+${timeEvents.length ? `\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires once, not once per missed period: compare \`previous\` with the current period to catch up. Delivery is at most once: a handler that fails is not retried, so keep track of finished work in \`graft.storage\`.\n\n| Event | When |\n| --- | --- |\n${timeEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}\n` : ""}
 ## Installing
 
 The person installing your feature grants the scopes it needs${exampleScopes.length ? `, for example: \`${JSON.stringify(exampleScopes)}\`` : ""}${hasNet ? `, plus \`"net:<domain>"\` for each network domain` : ""}.
