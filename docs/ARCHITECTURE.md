@@ -85,39 +85,12 @@ scopes it touches, how often it actually ran and failed (from the audit log),
 and its code. Maintainers integrate it, take inspiration from it, or throw it
 away. Until they decide, it costs them nothing.
 
-## What v0 is and isn't
+## What the reference SDK is and isn't
 
-v0 is an in-process Node library: a company embeds it, users' features run in
-sandboxes next to the app. That's enough to prove the model end to end.
+The reference SDK is an in-process Node library. A company embeds it, and users'
+features run in sandboxes next to the app. That's enough to prove the model end
+to end, on a real app (`examples/actual-budget`), and against the language-neutral
+conformance suite (`conformance/`).
 
-### Roadmap
-
-1. **Contract versioning.** Surfaces declare versions and deprecations;
-   `graft migrate` asks an agent to update features to a new surface version.
-2. **UI slots.** Let features add buttons, panels and views in named places in
-   the host's UI, rendered by the host from declarative descriptions.
-3. **Expose over the network.** The same surface served over HTTP and as an MCP
-   server, so features can live outside the host's process and agents can
-   explore surfaces live.
-4. **Registry.** Share features across a team, an org, or publicly, with review
-   and approval workflows for companies.
-5. **More languages for hosts.** Python and Go host SDKs speaking the same
-   contract.
-6. **Scaffolding.** `npx graft new feature` and `npx graft add` to cut setup to
-   one command on each side.
-7. **Graft on Graft (dogfooding).** After the Actual Budget proof of concept,
-   Graft opens a surface on its own tooling. Its extensions are ordinary
-   sandboxed features, under the same needs, grants and audit as any other.
-   Candidate seams:
-   - policy checks that run before install (for example, flag any feature that
-     wants `transactions:write`);
-   - audit exporters;
-   - give-back formatters that file proposals as GitHub issues or Linear
-     tickets (these need the planned 0.2 network capability);
-   - dev-mode helpers for the try runner, such as custom sample data.
-
-   Pair this with a language-neutral conformance suite (feature files plus
-   expected outcomes), so "Graft-compatible" is proven by a second
-   implementation, not just by the reference SDK's own tests. A protocol that
-   tells every app to open seams should open its own, and building it tests
-   whether the protocol is general.
+Build phases, what's done, what's next, and the design decisions behind them
+are in [DESIGN.md](DESIGN.md).

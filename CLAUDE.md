@@ -1,8 +1,17 @@
 # Graft
 
 An embeddable library that lets companies open "surfaces" on their apps so users
-and their coding agents can safely build features on them. Read
-`docs/VISION.md` and `docs/ARCHITECTURE.md` before changing the public API.
+and their coding agents can safely build features on them.
+
+**Start with `docs/DESIGN.md`:**
+- where things stand;
+- the code map;
+- the invariants and the decisions behind them;
+- the build phases, with the next one ready to start;
+- working agreements and pitfalls.
+
+Read `docs/VISION.md` and `docs/ARCHITECTURE.md` before changing the public
+API, and `docs/SPEC.md` before changing behavior.
 
 ## Principles (these decide close calls)
 
@@ -19,7 +28,21 @@ and their coding agents can safely build features on them. Read
 
 ## Commands
 
-- `npm test`: node:test suite in `test/`.
-- `npm run demo`: end-to-end notes example; regenerates `examples/notes/GRAFT.md`.
+- `npm test`: the node:test suite in `test/`, including every conformance case.
+- `npm run conformance`: a readable conformance report. The case format is in
+  `conformance/README.md`.
+- `npm run demo`: the end-to-end notes example. It regenerates
+  `examples/notes/GRAFT.md`.
+- `node examples/actual-budget/verify.js`: independent checks of the
+  agent-built Actual features.
+
+## Before you finish a change
+
+- Run `npm test`, and keep the spec and the generated GRAFT.md files in step
+  with the code.
+- For behavior or security changes, add a conformance case and check that it
+  fails when the reference SDK is broken in that way.
+- Commit locally. Don't push, publish, create remote repos or contact
+  maintainers unless the owner asks.
 
 Plain ESM JavaScript with JSDoc, no build step. Node >= 20.

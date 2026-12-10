@@ -107,10 +107,13 @@ backlog, working only from GRAFT.md.
 ## Learn more
 
 - [Vision](docs/VISION.md): why this should exist, who it's for, how it makes money, and the honest risks.
-- [Architecture](docs/ARCHITECTURE.md): the three nouns, the trust model, and the roadmap.
-- [The Graft Protocol](docs/SPEC.md): the `graft/0.1` spec any host SDK implements, so features run on any Graft-compatible host.
+- [Architecture](docs/ARCHITECTURE.md): the three nouns and the trust model.
+- [Design and build phases](docs/DESIGN.md): what's done, what's next, and why.
+- [The Graft Protocol](docs/SPEC.md): the `graft/0.2` spec any host SDK implements, so features run on any Graft-compatible host.
+- [Conformance suite](conformance/README.md): language-neutral cases that prove a host is Graft-compatible.
 
 ## Status
 
-Early. v0 is the reference Node SDK and a draft of the Graft Protocol. A Python SDK is next.
+Early. The reference Node SDK implements the Graft Protocol `graft/0.2` and passes the
+conformance suite. A Python SDK is next.
 Free and open source under Apache-2.0, forever.
