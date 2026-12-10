@@ -6,10 +6,13 @@ JavaScript (spec section 3), and everything around them is plain data.
 
 ```bash
 npm run conformance
+python python/conformance_runner.py
 ```
 
-The Node runner is [run.js](run.js), about 300 lines. A Python or Go SDK writes
-its own runner over the same `cases/` folder. Don't copy or fork the cases.
+There are two runners over the same `cases/` folder: [run.js](run.js) for
+Node and [conformance_runner.py](../python/conformance_runner.py) for Python,
+about 300 lines each. Both SDKs pass every case. A Go SDK writes its own
+runner the same way. Don't copy or fork the cases.
 
 ## Layout
 
@@ -76,7 +79,7 @@ surface must fail with a message that contains each word.
 | `{ "throw": "msg" }` | Throws a plain error. It must reach the feature. |
 | `{ "throwInternal": "msg" }` | Throws any other error. Only "internal error" may reach the feature. |
 | `{ "never": true }` | Never resolves. |
-| `{ "unserializable": true }` | Returns a value that isn't JSON (a BigInt in Node; pick your language's equivalent). |
+| `{ "unserializable": true }` | Returns a value that isn't JSON (a BigInt in Node, an arbitrary object in Python). |
 
 **Policy.** One of these:
 

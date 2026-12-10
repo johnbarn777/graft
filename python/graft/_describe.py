@@ -1,0 +1,129 @@
+"""Render a surface's contract as GRAFT.md: the whole API, for people and coding agents.
+
+The text matches the Node SDK's, so a feature author sees the same guide
+whichever language the host is written in.
+"""
+
+from __future__ import annotations
+
+import json
+
+from ._shape import render_shape
+
+
+def render_guide(contract: dict) -> str:
+    name, about, version, spec = contract["name"], contract["about"], contract["version"], contract["spec"]
+    capabilities, events, builtins, network = (
+        contract["capabilities"], contract["events"], contract["builtins"], contract["network"])
+    example = capabilities[0] if capabilities else None
+    if example:
+        example_call = f"await graft.{example['name']}({'{ /* … */ }' if example['input'] else ''})"
+    else:
+        example_call = "null"
+    example_scopes = [example["scope"]] if example else []
+    host_events = [e for e in events if not e["name"].startswith("every.")]
+    time_events = [e for e in events if e["name"].startswith("every.")]
+    has_net = any(b["name"] == "net.fetch" for b in builtins)
+
+    def row(b):
+        return f"| `graft.{b['name']}` | {b['does']} | {render_shape(b['input'])} |"
+
+    net_decl = (
+        f'\n// Domains you call with graft.net.fetch. The user must grant each one as "net:<domain>".\n'
+        f'export const network = ["{network[0]}"];\n' if has_net else ""
+    )
+    first_event = (
+        f'\n  "{host_events[0]["name"]}": async (payload) => {{\n    console.log("got", payload);\n  }},\n'
+        if host_events else ""
+    )
+    network_rule = (
+        "For the network, use `graft.net.fetch` with domains you declare in `network`."
+        if has_net else "There is no network access on this surface."
+    )
+    cap_rows = "\n".join(
+        f"| `graft.{c['name']}` | {c['does']} | {render_shape(c['input'])} | `{c['scope']}` |" for c in capabilities
+    ) or "| — | This surface has no capabilities yet. | | |"
+    net_note = (
+        f"\n**Network:** {name} allows {', '.join(f'`{d}`' for d in network)}. Only HTTPS on the default port. "
+        "Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. "
+        'Network access is never granted by "*": the user grants each domain.\n' if has_net else ""
+    )
+    if host_events:
+        event_table = "| Event | What it means |\n| --- | --- |\n" + "\n".join(
+            f"| `{e['name']}` | {e['means']} |" for e in host_events)
+    else:
+        event_table = "This surface has no app events yet."
+    schedule_note = (
+        "\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires "
+        "once, not once per missed period: compare `previous` with the current period to catch up. Delivery is at "
+        "most once: a handler that fails is not retried, so keep track of finished work in `graft.storage`.\n\n"
+        "| Event | When |\n| --- | --- |\n" + "\n".join(f"| `{e['name']}` | {e['means']} |" for e in time_events) + "\n"
+        if time_events else ""
+    )
+    scopes_hint = f", for example: `{json.dumps(example_scopes, separators=(',', ':'))}`" if example_scopes else ""
+    net_hint = ', plus `"net:<domain>"` for each network domain' if has_net else ""
+    needs_list = f'"{example["name"]}"' if example else ""
+
+    return f"""# Building features for {name}
+
+{about + chr(10) + chr(10) if about else ""}This file is the complete contract for writing features on {name} (surface version {version}, {spec}).
+If you are a coding agent: everything you need is here. Do not guess at APIs not listed below.
+
+## A feature is one JavaScript file
+
+```js
+export const name = "My feature";
+
+// Every {name} capability you call must be listed here. Built-ins (time, storage{", net" if has_net else ""}) need no listing.
+export const needs = [{needs_list}];
+{net_decl}
+// Commands appear in {name}'s UI. Each receives an input object and may return JSON.
+export const commands = {{
+  "Do the thing": async (input) => {{
+    const result = {example_call};
+    return result;
+  }},
+}};
+
+// Event handlers run when something happens in {name}.
+export const on = {{{first_event}}};
+```
+
+## Rules
+
+- Call {name} only through the global `graft` object: `graft.<capability>(input)`, or `graft.call("<capability>", input)`.
+- Every {name} capability you call must be in `needs`, and its scope must be granted at install.
+- Capabilities are async: always `await` them. Inputs and results are plain JSON.
+- There is no `fetch`, `require`, `import`, file system, or timers. {network_rule}
+- For the current date, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
+- To remember things between runs (settings, learned data), use `graft.storage`, not {name}'s own data.
+- `console.log` works; output goes to the feature's log.
+- Each command or event handler has a time and memory limit. Keep work small.
+- Your feature acts as the user who installed it, and sees only what they can see.
+- When several features handle the same event, they run one at a time, in install order.
+
+## Capabilities
+
+| Call | What it does | Input | Scope |
+| --- | --- | --- | --- |
+{cap_rows}
+
+Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.
+
+## Built-ins
+
+Available to every feature, with no `needs` entry.
+
+| Call | What it does | Input |
+| --- | --- | --- |
+{chr(10).join(row(b) for b in builtins)}
+{net_note}
+## Events
+
+{event_table}
+{schedule_note}
+## Installing
+
+The person installing your feature grants the scopes it needs{scopes_hint}{net_hint}.
+Ask only for what you use.
+"""

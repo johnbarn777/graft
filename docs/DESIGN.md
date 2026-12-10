@@ -17,11 +17,12 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.2` implemented | `npm test`: 125 tests, 86 of them conformance cases |
+| Reference Node SDK | Graft Protocol `graft/0.2` implemented | `npm test`: 126 tests, 87 of them conformance cases |
+| Python SDK | Graft Protocol `graft/0.2`, same engine file as Node, under wasmtime | `python python/conformance_runner.py`: 87 of 87; `python -m unittest discover -s python/tests`: 19 tests |
 | Spec | `graft/0.2` draft, sections 1–9 | [SPEC.md](SPEC.md) |
-| Conformance suite | 86 language-neutral JSON cases with a Node runner | `npm run conformance`; 12 of 12 deliberately broken SDK copies are caught |
+| Conformance suite | 87 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 87. Deliberately broken copies are caught: 12 of 12 for Node (ad hoc), 26 of 26 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone | `node examples/actual-budget/verify.js`: 8 of 8 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
-| Security reviews | Two independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass. All fixed, each with a regression test | `test/graft.test.js`, `test/builtins.test.js` |
+| Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
 
 Commits so far, oldest first:
@@ -30,7 +31,9 @@ Commits so far, oldest first:
 - the Actual proof of concept with give-back;
 - Protocol 0.2;
 - the 0.2 review fixes and depreciation v2;
-- the conformance suite.
+- the conformance suite;
+- this design doc;
+- the Python SDK, with the memory-limit fix in both SDKs.
 
 ## 2. Code map
 
@@ -44,7 +47,14 @@ src/
   describe.js    renders GRAFT.md, the agent contract
 test/            node:test suites; conformance.test.js runs conformance/cases
 conformance/     language-neutral cases (JSON), Node runner, format docs
-examples/notes/  smallest end-to-end demo: one helpful feature, one malicious one
+python/
+  graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
+  graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
+  graft/_surface.py      Surface and Feature, line for line with surface.js
+  graft/_builtins.py, _shape.py, _describe.py   as in src/
+  conformance_runner.py  the Python runner over conformance/cases
+  tests/                 the suite, Node parity (GRAFT.md, graft.json, wasm hash), broken-SDK harness
+examples/notes/  smallest end-to-end demo: one helpful feature, one malicious one (demo.js, and demo.py with a Python host)
 examples/actual-budget/
   surface.js     11 capabilities over @actual-app/api, 1 event, scheduling on
   host.js        opens a local budget headless; bank-sync simulation
@@ -116,6 +126,12 @@ Change a decision only by updating this list.
    reasons are real isolation, CPU and memory limits, and no native addons.
    QuickJS aborts if a runtime is disposed while promises are pending, so a
    feature with work in flight has its instance abandoned rather than disposed.
+   **Every SDK runs the same `.wasm` file** (quickjs-emscripten 0.32,
+   release-sync), so limits and language behave identically. Python drives it
+   under wasmtime by supplying the emscripten imports itself (phase 5 chose this
+   over the `quickjs` C binding: one engine, real memory caps, no native build).
+   **The memory limit is a cap on the instance's WebAssembly memory** (16 MB of
+   engine plus `memoryMB`), because this build's own QuickJS limit never trips.
 3. **Capabilities, not an API mirror.** The company picks seams and keeps its
    core private ("expose, don't open-source"). Capabilities are small,
    per-user, and shaped for agents.
@@ -146,52 +162,37 @@ Change a decision only by updating this list.
 | 2. Real-app proof | The Actual Budget surface. An agent built 6 backlog features from GRAFT.md in 21 dev-mode runs. Developer mode (`try.js`), give-back proposals, independent `verify.js` |
 | 3. Protocol 0.2 | `time.now`, per-feature storage, granted `net.fetch`, scheduled events; second security review (6 fixes); depreciation v2 rebuilt on scheduled events by a fresh agent |
 | 4. Conformance suite | 86 JSON cases, Node runner, format docs; 12 of 12 deliberately broken SDKs caught; found and fixed a leaky-error bug |
+| 5. Python host SDK | `python/`: the same API in Python style over the same `quickjs.wasm` under wasmtime. Passes all 87 cases (on Python 3.13 and 3.14); 26 of 26 broken copies caught by a standing test; the notes demo's Python twin prints the same refusals, and GRAFT.md and graft.json are byte-identical to Node's. Found a real bug in both SDKs: the memory limit never tripped (a feature could use 2 GB). Fixed by capping WebAssembly memory, with a new conformance case that fails on the old Node sandbox. An independent review of the Python SDK found six more issues, all fixed; one, header names like `"Cookie\n"` passing the blocklist, was in Node too and now has a case |
 
 ### Next, in recommended order
 
 Every phase ends with:
-- `npm test` green;
-- the conformance suite green;
+- `npm test` green, and the Python tests green;
+- the conformance suite green on both SDKs;
 - for behavior changes, new conformance cases, each checked against a
   deliberately broken SDK;
 - the spec and the generated GRAFT.md files updated;
 - one local commit.
 
-#### Phase 5: Python host SDK (next)
+#### What phase 5 settled
 
-**Goal:** a second, independent implementation passes the conformance suite.
-Only then is "Graft-compatible" a protocol, not one library's behavior.
+Kept here for the next SDK (Go, Rust…), which will hit the same questions:
 
-**Scope**
-- `python/` package `graft`, with the same API in Python style:
-  - `surface(name=..., capabilities=..., events=..., can_grant=..., network=..., schedule=..., store=..., fetch=..., now=...)`;
-  - `install(source, user=..., grant=..., name=...)`;
-  - `emit`, `tick`, `describe`.
-- **The sandbox, the main decision.** Run the same `quickjs` WebAssembly build
-  under `wasmtime-py`. This keeps one engine across SDKs, and the limits behave
-  the same way. Alternative: the `quickjs` PyPI C binding, which is less work
-  but gives weaker memory limits and needs a native build. Prototype the
-  wasmtime route first, then decide.
-- `python/conformance_runner.py` over the same `conformance/cases/`. Implement
-  the declarative pieces from `conformance/README.md`:
-  - capability behaviors, the policy, and the fake fetch;
-  - the clock, given as local time;
-  - the step and expectation semantics.
-- Async model: `asyncio`. Capabilities may be sync or async.
+- **Sandbox route:** run the same `quickjs.wasm` under the language's
+  WebAssembly runtime and supply the ~20 emscripten imports yourself
+  (`python/graft/_quickjs.py` is the map). Don't bind QuickJS natively.
+- **Interpretations recorded in SPEC.md:** the memory cap (4.4); what counts as
+  a "plain error" per language and the non-JSON results, NaN included (6);
+  `featureId` spelled in the host language's style (6).
+- **Matching details that cases forced:** name the *last* forbidden key found
+  (post-order, like `JSON.parse`'s reviver); write JSON the way
+  `JSON.stringify` does (no spaces, non-ASCII kept) for storage keys and byte
+  quotas; normalize fetched URLs the way WHATWG `URL.href` does (lowercase
+  host, trailing dot kept, default port dropped).
+- **Still open:** a timing-free CPU-limit case, and a Python-side
+  `graft try` (folds into phase 7).
 
-**Done when**
-- All MUST-level cases pass under `python python/conformance_runner.py`.
-- `examples/notes` has a Python twin that prints the same refusals.
-- Anything the Python SDK had to interpret differently becomes a spec
-  clarification or a new case. Expect some in clock handling, error-word
-  choices and shape types.
-
-**Risks**
-- Async calls from the host back into the sandbox under wasmtime.
-- Matching BigInt or "unserializable" results to a Python equivalent (for
-  example a `set`).
-
-#### Phase 6: Graft Protocol 0.3
+#### Phase 6: Graft Protocol 0.3 (next)
 
 Candidates are the open questions in SPEC.md. Do them in this order, because it
 follows the friction agents actually hit:
@@ -292,6 +293,14 @@ order above, this is newer.
   - `npm run demo` runs the notes demo.
   - `node examples/actual-budget/verify.js` runs the Actual checks, in about
     a minute.
+  - Python (after `python3 -m venv python/.venv` and
+    `python/.venv/bin/pip install wasmtime`):
+    `python/.venv/bin/python -m unittest discover -s python/tests` runs the
+    suite, the Node-parity checks and the broken-SDK harness (about 20 s);
+    `python/.venv/bin/python python/conformance_runner.py` prints the report.
+- **Both SDKs move together.** A behavior change lands in `src/` and
+  `python/graft/` in the same change, with its conformance case and, for a
+  security rule, a mutation in `python/tests/test_mutations.py`.
 - **Security-relevant changes:**
   - Add a conformance case.
   - Break the reference SDK the way the case describes, and see it fail.
@@ -327,12 +336,40 @@ order above, this is newer.
   bytes, not characters.
 - **Node's `fetch` with `redirect: "manual"`** returns the real 3xx status and
   its `location`. Don't switch to `"error"`: features need to see the redirect.
+- **QuickJS's own memory limit never trips in this build** ("malloc_usable_size
+  unavailable" in its memory dump). Only the WebAssembly memory cap holds. A
+  case that allocates forever passes even without a cap (2 GB fills in about
+  3 s), so the memory case uses a bounded allocation.
+- **A fresh `newVariant` per sandbox in Node.** A variant's `wasmMemory` is one
+  `WebAssembly.Memory`; two modules built from the same variant would share it.
+- **emscripten passes sizes as signed i32.** In `emscripten_resize_heap`,
+  mask with `0xFFFFFFFF` before comparing, or a request past 2 GB looks like
+  success and the engine writes out of bounds.
+- **wasmtime host callbacks must use the `Caller`** as the store context for
+  any call back into the instance (`QuickJS._with_caller`).
+- **wasmtime-py keeps every host callback in a process-wide table** until its
+  store is dropped. Callbacks that hold the instance strongly keep the store
+  alive forever: every feature leaked its memory. They hold a weak proxy.
+- **Check `malloc` for 0 inside the instance.** A full instance returns 0, and
+  writing there overwrites the engine's static data with feature-chosen bytes.
+  `_malloc` raises instead, and any engine failure stops the feature.
+- **wasmtime traps on deep recursion where V8 throws.** Its native stack (512 KB)
+  runs out before QuickJS's own check, so Python stops the feature, while Node
+  reports "Maximum call stack size exceeded" and keeps it. Raising wasmtime's
+  stack limit to 4 MB crashed the process, so don't.
+- **Python's `re` `$` matches before a trailing newline.** Use `fullmatch` for
+  every allowlist pattern (header names, storage keys, hosts).
+- **Never cancel a capability call because its feature stopped.** The host's
+  own work must finish; only the result is dropped (as Node does).
+- **`asyncio.to_thread` threads can't be cancelled.** Fetches run in Graft's own
+  bounded pool, and the thread stops itself at the deadline.
+- **The committed notes GRAFT.md had drifted** from the code once (the 0.2
+  `storage.set` text). `python/tests/test_sdk.py` now fails if the Python
+  host's GRAFT.md differs from the committed one, which catches this too.
 
 ## 7. Decisions waiting on the owner
 
 - When to create the public GitHub repo and push.
 - Whether and when to show Actual's maintainers the proof of concept.
-- Python SDK sandbox route (phase 5): wasmtime with QuickJS WebAssembly, or the
-  C binding. The recommendation is wasmtime; confirm after a prototype.
 - Package names on npm and PyPI (`graft` is likely taken; `graft-sdk` is used
-  locally).
+  locally for both, in `package.json` and `python/pyproject.toml`).

@@ -1,0 +1,19 @@
+[project]
+name = "graft-sdk"
+version = "0.2.0"
+description = "Let people grow their own features on your app. Keep your roots. (Graft Protocol graft/0.2)"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = ["wasmtime>=51"]
+keywords = ["extensibility", "plugins", "sandbox", "agents"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["graft"]
+
+[tool.setuptools.package-data]
+graft = ["quickjs.wasm", "QUICKJS-LICENSE"]

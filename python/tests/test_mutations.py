@@ -1,0 +1,117 @@
+"""The conformance suite must catch a broken SDK, not just agree with a working one.
+
+Each mutation copies the Python SDK, breaks one rule by a text replacement, and
+runs the case file that guards that rule against the copy. The test fails if
+the broken copy still passes. When you add a rule, add its mutation here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PACKAGE = HERE.parent / "graft"
+sys.path.insert(0, str(HERE.parent))
+
+import conformance_runner  # noqa: E402
+
+# (what breaks, case file, [(module, old text, new text), ...])
+MUTATIONS = [
+    ("policy fails open when it throws or times out", "install",
+     [("_surface.py", "        except Exception:\n            return False\n\n    async def _call",
+       "        except Exception:\n            return True\n\n    async def _call")]),
+    ("policy accepts any truthy answer", "install",
+     [("_surface.py", "return answer is True", "return bool(answer)")]),
+    ('"*" grants network access too', "install",
+     [("_surface.py", 'granted = dict.fromkeys(self.scopes if "*" in grant else grant)',
+       'granted = dict.fromkeys([*self.scopes, *(f"net:{d}" for d in self.network)] if "*" in grant else grant)')]),
+    ("events go to every user's features", "events",
+     [("_surface.py", "if f.user == user and event in f.on]", "if event in f.on]")]),
+    ("needs isn't checked on calls", "calls",
+     [("_surface.py", "if capability not in feature.needs:", "if False:")]),
+    ("revoked scopes keep working", "calls",
+     [("_surface.py", "            if not await self._allowed(feature.user, scope):", "            if False:")]),
+    ("internal errors leak their detail", "calls",
+     [("_surface.py", "shareable = isinstance(error, (Refusal, CapabilityError)) or type(error) is Exception",
+       "shareable = True")]),
+    ("input shapes aren't checked", "calls",
+     [("_surface.py", 'problem = check_shape(value, cap.get("input") or {})', "problem = None")]),
+    ("prototype keys are let through", "calls",
+     [("_shape.py", "return value, (found[-1] if found else None)", "return value, None")]),
+    ("storage is keyed by the feature's own name", "storage",
+     [("_surface.py", "        if name:\n            storage_key", '        if name or shape.get("name"):\n            storage_key'),
+      ("_surface.py", 'to_json([user, "name", name])', 'to_json([user, "name", name or shape.get("name")])')]),
+    ("storage isn't keyed by user", "storage",
+     [("_surface.py", 'to_json([user, "name", name])', 'to_json(["name", name])')]),
+    ("the storage quota counts characters, not bytes", "storage",
+     [("_builtins.py", 'len(text.encode("utf-8"))', "len(text)")]),
+    ("redirects are followed", "network",
+     [("_builtins.py", "    follow_redirects: bool = False", "    follow_redirects: bool = True")]),
+    ("cookies are sent", "network",
+     [("_builtins.py", "    send_cookies: bool = False", "    send_cookies: bool = True")]),
+    ("hosts match by substring", "network",
+     [("_builtins.py", 'return host.endswith(pattern[1:]) if pattern.startswith("*.") else host == pattern',
+       'return pattern.lstrip("*.") in host')]),
+    ("credentials in URLs are allowed", "network",
+     [("_builtins.py", 'if parts.username is not None or parts.password is not None or "@" in parts.netloc:', "if False:")]),
+    ("a domain the feature didn't declare is allowed", "network",
+     [("_surface.py", 'pattern = next((p for p in feature.network if host_matches(host, p) and f"net:{p}" in feature.grant), None)',
+       "pattern = next((p for p in self.network if host_matches(host, p)), None)")]),
+    ("no per-feature request limit", "network",
+     [("_builtins.py", "NET_PER_FEATURE = 4", "NET_PER_FEATURE = 64")]),
+    ("a header name with a trailing newline slips past the blocklist", "network",
+     [("_builtins.py", "if not _TOKEN.fullmatch(name)", "if not _TOKEN.match(name)")]),
+    ("a storage key with a trailing newline is accepted", "storage",
+     [("_builtins.py", '_KEY.fullmatch(value["key"])', '_KEY.match(value["key"])')]),
+    ("Set-Cookie reaches the feature", "network",
+     [("_builtins.py", 'if name == "set-cookie":\n            continue', "if False:\n            continue")]),
+    ("responses aren't size-capped", "network",
+     [("_builtins.py", "FETCH_MAX_BYTES = 1024 * 1024", "FETCH_MAX_BYTES = 64 * 1024 * 1024")]),
+    ("scheduled events re-fire in the same period", "schedule",
+     [("_surface.py", "periods[event] <= last", "periods[event] < last")]),
+    ("a timed-out feature keeps running", "sandbox",
+     [("_sandbox.py", 'self._kill(f"This feature was stopped after running longer', '(lambda reason: None)(f"This feature was stopped after running longer')]),
+    ("capability calls per run aren't capped", "sandbox",
+     [("_sandbox.py", 'if self._calls > self._limits["calls"]:', "if False:")]),
+    ("the memory cap is only QuickJS's own limit", "sandbox",
+     [("_quickjs.py", "            if requested > me.max_bytes:\n                return 0", "            if False:\n                return 0"),
+      ("_quickjs.py", "wasmtime.Limits(BASE_PAGES, self.max_bytes // 65536)", "wasmtime.Limits(BASE_PAGES, 32768)")]),
+]
+
+
+def broken_copy(index, edits, root: Path):
+    target = root / f"graft_mutant_{index}"
+    shutil.copytree(PACKAGE, target, ignore=shutil.ignore_patterns("__pycache__"))
+    for module, old, new in edits:
+        path = target / module
+        text = path.read_text("utf-8")
+        if text.count(old) != 1:
+            raise AssertionError(f"{module}: expected exactly one {old!r}; update this mutation to match the code")
+        path.write_text(text.replace(old, new), "utf-8")
+    spec = importlib.util.spec_from_file_location(target.name, target / "__init__.py",
+                                                  submodule_search_locations=[str(target)])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[target.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class BrokenSdksAreCaught(unittest.TestCase):
+    def test_each_broken_sdk_fails_its_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for i, (what, case_file, edits) in enumerate(MUTATIONS):
+                with self.subTest(what):
+                    mutant = broken_copy(i, edits, Path(tmp))
+                    results = asyncio.run(conformance_runner.run_suite(case_file, mutant.surface))
+                    failed = [c["name"] for c, ok, _ in results if not ok and c.get("level") != "should"]
+                    self.assertTrue(failed, f"{what}: cases/{case_file}.json still passes against this broken SDK")
+
+
+if __name__ == "__main__":
+    unittest.main()

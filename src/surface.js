@@ -171,7 +171,7 @@ class Surface {
           : Promise.reject(new Error("Call capabilities from commands or event handlers, not while the feature loads")),
       onLog: (level, text) => {
         if (!feature) return;
-        feature.logs.push({ at: new Date().toISOString(), level, text: clip(text, 1000) });
+        feature.logs.push({ at: new Date().toISOString(), level: String(level).slice(0, 20), text: clip(text, 1000) });
         if (feature.logs.length > LOGS_KEEP) feature.logs.shift();
       },
     });

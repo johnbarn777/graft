@@ -128,6 +128,7 @@ export function isCovered(pattern, allowed) {
 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
 const BLOCKED_HEADERS = new Set(["cookie", "host", "proxy-authorization", "connection", "content-length", "transfer-encoding"]);
+const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 /** Validate a net.fetch request; returns { url, host, init } or calls fail(). */
 export function prepareFetch(input, fail) {
@@ -147,6 +148,7 @@ export function prepareFetch(input, fail) {
   const headers = {};
   for (const [name, value] of Object.entries(input.headers ?? {})) {
     if (typeof value !== "string") fail(`net.fetch: header "${name}" must be a string`);
+    if (!TOKEN.test(name) || /[\r\n\0]/.test(value)) fail(`net.fetch: header ${JSON.stringify(name)} is not a valid header`);
     if (BLOCKED_HEADERS.has(name.toLowerCase())) fail(`net.fetch: the "${name}" header isn't allowed`);
     headers[name] = value;
   }

@@ -115,9 +115,12 @@ backlog, working only from GRAFT.md.
 - [Design and build phases](docs/DESIGN.md): what's done, what's next, and why.
 - [The Graft Protocol](docs/SPEC.md): the `graft/0.2` spec any host SDK implements, so features run on any Graft-compatible host.
 - [Conformance suite](conformance/README.md): language-neutral cases that prove a host is Graft-compatible.
+- [Python SDK](python/README.md): the same API in Python, over the same engine.
 
 ## Status
 
-Early. The reference Node SDK implements the Graft Protocol `graft/0.2` and passes the
-conformance suite. A Python SDK is next.
+Early. Two host SDKs implement the Graft Protocol `graft/0.2` and pass the same
+conformance suite: the reference Node SDK (`src/`) and a Python SDK
+([`python/`](python/README.md)). Both run features in the same QuickJS
+WebAssembly engine, so a feature written for one runs unchanged on the other.
 Free and open source under Apache-2.0, forever.

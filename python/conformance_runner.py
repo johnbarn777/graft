@@ -1,0 +1,379 @@
+"""The Python runner for the Graft conformance suite.
+
+It reads the language-neutral cases in ../conformance/cases and runs them
+against a host SDK, the Python one by default. The case format is documented in
+../conformance/README.md; this file mirrors ../conformance/run.js.
+
+    python python/conformance_runner.py            run every case
+    python python/conformance_runner.py network    run the cases in cases/network.json
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import graft  # noqa: E402
+
+CASES = Path(__file__).resolve().parent.parent / "conformance" / "cases"
+
+
+def load_suite(only=None):
+    suite = []
+    for path in sorted(CASES.glob("*.json")):
+        if only and path.stem != only:
+            continue
+        doc = json.loads(path.read_text("utf-8"))
+        for c in doc["cases"]:
+            suite.append({"file": path.stem, **c, "surface": {**doc.get("surface", {}), **c.get("surface", {})}})
+    return suite
+
+
+# ── declarative pieces every runner implements ────────────────────────────
+
+
+class Unserializable:
+    """Python's equivalent of a BigInt: a value json can't write."""
+
+
+def capability(definition, shared):
+    b = definition.get("behavior", {"return": None})
+
+    async def run(value, who):
+        if "return" in b:
+            return b["return"]
+        if "echo" in b:
+            return value if b["echo"] is True else value.get(b["echo"])
+        if b.get("who"):
+            return {"user": who.user, "feature": who.feature}
+        if "perUser" in b:
+            return b["perUser"].get(who.user)
+        if "append" in b:
+            shared["log"].append(value[b["append"]])
+            return list(shared["log"])
+        if "throw" in b:
+            raise Exception(b["throw"])
+        if "throwInternal" in b:
+            raise OSError(b["throwInternal"])
+        if b.get("never"):
+            await asyncio.get_running_loop().create_future()
+        if b.get("unserializable"):
+            return {"n": Unserializable()}
+        raise Exception(f"conformance runner: unknown behavior {json.dumps(b)}")
+
+    return {"does": definition.get("does", "A test capability."), "scope": definition.get("scope"),
+            "input": definition.get("input"), "run": run}
+
+
+def policy_check(policy, user, scope):
+    if policy.get("throws"):
+        raise Exception("policy service is down")
+    if policy.get("never"):
+        return asyncio.get_running_loop().create_future()
+    if "returns" in policy:
+        return policy["returns"]
+    denied = any((d["user"] in ("*", user)) and (d["scope"] in ("*", scope)) for d in policy.get("deny", []))
+    if policy.get("async"):
+        async def later():
+            return not denied
+        return later()
+    return not denied
+
+
+class FetchFailed(Exception):
+    def __init__(self, code):
+        super().__init__("fetch failed")
+        self.code = code
+
+
+def fake_fetch(rules, log):
+    async def fetch(request: graft.FetchRequest) -> graft.FetchResponse:
+        log["calls"].append({
+            "url": request.url, "method": request.method, "followRedirects": request.follow_redirects,
+            "sendsCookies": request.send_cookies, "headers": dict(request.headers), "body": request.body,
+        })
+        log["in_flight"] += 1
+        log["peak"] = max(log["peak"], log["in_flight"])
+        try:
+            rule = next((r for r in rules if request.url.startswith(r.get("urlPrefix", ""))), None)
+            if rule and rule.get("delayMs"):
+                await asyncio.sleep(rule["delayMs"] / 1000)
+            if not rule or rule.get("fail"):
+                raise FetchFailed((rule or {}).get("fail") or "ENOTFOUND")
+            if "bodyRepeat" in rule:
+                body = rule["bodyRepeat"]["char"] * rule["bodyRepeat"]["count"]
+            else:
+                body = rule.get("body") or ""
+            return graft.FetchResponse(status=rule.get("status", 200), headers=rule.get("headers", {}),
+                                       body=body.encode("utf-8"))
+        finally:
+            log["in_flight"] -= 1
+
+    return fetch
+
+
+def local_time(text):
+    """"2026-12-09T09:00" in the host's local time (a naive datetime)."""
+    day, _, clock = text.partition("T")
+    y, m, d = (int(x) for x in day.split("-"))
+    h, mi = (int(x) for x in (clock or "00:00").split(":"))
+    return datetime(y, m, d, h, mi)
+
+
+# ── matching ──────────────────────────────────────────────────────────────
+
+
+_ABSENT = object()
+
+
+def _same(a, b):
+    """JavaScript's Object.is for JSON values: 1 == 1.0, but True != 1."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    return a == b and (a is None) == (b is None)
+
+
+def _show(v):
+    return "undefined" if v is _ABSENT else json.dumps(v, ensure_ascii=False, default=str)
+
+
+def mismatch(expected, actual, path="result"):
+    """Every key in `expected` must match `actual`, recursively. Arrays must match in length and order."""
+    if expected is None or not isinstance(expected, (dict, list)):
+        return None if _same(expected, actual) else f"{path}: expected {_show(expected)}, got {_show(actual)}"
+    if isinstance(expected, list):
+        if not isinstance(actual, list) or len(actual) != len(expected):
+            return f"{path}: expected {_show(expected)}, got {_show(actual)}"
+        for i, (e, a) in enumerate(zip(expected, actual)):
+            m = mismatch(e, a, f"{path}[{i}]")
+            if m:
+                return m
+        return None
+    if not isinstance(actual, dict):
+        return f"{path}: expected an object, got {_show(actual)}"
+    for k, v in expected.items():
+        m = mismatch(v, actual.get(k, _ABSENT), f"{path}.{k}")
+        if m:
+            return m
+    return None
+
+
+def exact(expected, actual, path):
+    return None if _canon(expected) == _canon(actual) else f"{path}: expected {_show(expected)}, got {_show(actual)}"
+
+
+def _canon(v):
+    """JSON text as JavaScript would write it, so 1 and 1.0 compare equal."""
+    if isinstance(v, float) and v.is_integer():
+        return json.dumps(int(v))
+    if isinstance(v, list):
+        return "[" + ",".join(_canon(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{" + ",".join(json.dumps(k) + ":" + _canon(x) for k, x in v.items()) + "}"
+    return json.dumps(v, ensure_ascii=False)
+
+
+def check_outcome(expect, outcome):
+    expect = expect or {"ok": True}
+    if "error" in expect:
+        if "error" not in outcome:
+            return f"expected an error, got {_show(outcome.get('value'))}"
+        text = outcome["error"].lower()
+        missing = next((w for w in expect["error"] if w.lower() not in text), None)
+        if missing:
+            return f'error should mention "{missing}": {outcome["error"]}'
+        leaked = next((w for w in expect.get("errorExcludes", []) if w.lower() in text), None)
+        if leaked:
+            return f'error must not mention "{leaked}": {outcome["error"]}'
+        return None
+    if "error" in outcome:
+        return f"unexpected error: {outcome['error']}"
+    if "result" in expect:
+        return exact(expect["result"], outcome["value"], "result")
+    if "resultMatches" in expect:
+        return mismatch(expect["resultMatches"], outcome["value"])
+    for key in expect.get("resultHasKeys", []):
+        if not (isinstance(outcome["value"], dict) and key in outcome["value"]):
+            return f'result should have "{key}"'
+    return None
+
+
+async def attempt(fn):
+    try:
+        return {"value": await fn()}
+    except Exception as error:
+        return {"error": str(error)}
+
+
+# ── running a case ────────────────────────────────────────────────────────
+
+
+def _limits(raw):
+    if not raw:
+        return None
+    names = {"ms": "ms", "memoryMB": "memory_mb", "calls": "calls"}
+    return {names[k]: v for k, v in raw.items()}
+
+
+async def run_case(c, make_surface=graft.surface):
+    shared = {"log": []}
+    store = {}
+    fetch_log = {"calls": [], "in_flight": 0, "peak": 0}
+    state = {"policy": c["surface"].get("policy", {}), "clock": local_time(c["surface"].get("clock", "2026-12-09T09:00"))}
+    marks = {}
+    d = c["surface"]
+
+    def build():
+        return make_surface(
+            name=d.get("name", "Test"),
+            capabilities={k: capability(v, shared) for k, v in d.get("capabilities", {}).items()},
+            events=d.get("events", {}),
+            network=d.get("network", []),
+            schedule=d.get("schedule", False),
+            limits=_limits(d.get("limits")),
+            store=store,
+            fetch=fake_fetch(d.get("fetch", []), fetch_log),
+            can_grant=lambda user, scope: policy_check(state["policy"], user, scope),
+            now=lambda: state["clock"],
+        )
+
+    if "surfaceError" in c:
+        async def make():
+            build().close()
+        problem = check_outcome({"error": c["surfaceError"]}, await attempt(make))
+        return (False, f"surface: {problem}") if problem else (True, None)
+
+    s = build()
+    features = {}
+
+    def alias(fid):
+        return next((a for a, f in features.items() if f.id == fid), fid)
+
+    def deliveries(items):
+        return [{**x, "feature": alias(x["id"])} for x in items]
+
+    def source(step):
+        return "\n".join(step["source"]) if isinstance(step["source"], list) else step["source"]
+
+    try:
+        for i, step in enumerate(c["steps"]):
+            kind = next(k for k in step if k != "expect")
+            expect = step.get("expect")
+            problem = None
+            if kind == "install":
+                outcome = await attempt(lambda: s.install(source(step), user=step.get("user", "u"), grant=step.get("grant", []),
+                                                          name=step.get("name"), limits=_limits(step.get("limits"))))
+                if "value" in outcome:
+                    features[step["install"]] = outcome["value"]
+                problem = check_outcome(expect, outcome)
+            elif kind == "run":
+                problem = check_outcome(expect, await attempt(lambda: features[step["run"]].run(step["command"], step.get("input", {}))))
+            elif kind == "uninstall":
+                features.pop(step["uninstall"]).uninstall()
+            elif kind == "emit":
+                async def emit():
+                    return deliveries(await s.emit(step["emit"], step.get("payload", {}), user=step.get("user")))
+                outcome = await attempt(emit)
+                if expect and "error" in expect:
+                    problem = check_outcome(expect, outcome)
+                else:
+                    problem = check_outcome({"resultMatches": (expect or {}).get("deliveries", [])}, outcome)
+            elif kind == "tick":
+                if isinstance(step["tick"], str):
+                    state["clock"] = local_time(step["tick"])
+                async def tick():
+                    return deliveries(await s.tick())
+                problem = check_outcome({"resultMatches": (expect or {}).get("deliveries", [])}, await attempt(tick))
+            elif kind == "clock":
+                state["clock"] = local_time(step["clock"])
+            elif kind == "policy":
+                state["policy"] = step["policy"]
+            elif kind == "restart":
+                s.close()
+                features = {}
+                s = build()
+            elif kind == "sleep":
+                await asyncio.sleep(step["sleep"] / 1000)
+            elif kind == "mark":
+                marks[step["mark"]] = len(s.audit_log)
+            elif kind == "audit":
+                a = step["audit"]
+                entries = s.audit_log[marks[a["since"]]:] if "since" in a else s.audit_log
+
+                def fits(e, want):
+                    rest = {k: v for k, v in want.items() if k != "errorIncludes"}
+                    inc = want.get("errorIncludes")
+                    return not mismatch(rest, e) and (not inc or inc.lower() in (e.get("error") or "").lower())
+
+                if "last" in a and not fits(entries[-1] if entries else {}, a["last"]):
+                    problem = f"last audit entry {_show(entries[-1] if entries else None)} doesn't match {_show(a['last'])}"
+                if "where" in a:
+                    n = sum(1 for e in entries if fits(e, a["where"]))
+                    if "count" in a and n != a["count"]:
+                        problem = f"expected {a['count']} audit entries matching {_show(a['where'])}, found {n}"
+                    if "atLeast" in a and n < a["atLeast"]:
+                        problem = f"expected at least {a['atLeast']} audit entries matching {_show(a['where'])}, found {n}"
+            elif kind == "fetched":
+                f = step["fetched"]
+                if "count" in f and len(fetch_log["calls"]) != f["count"]:
+                    problem = f"expected {f['count']} requests to reach the network, got {len(fetch_log['calls'])}"
+                elif "last" in f:
+                    problem = mismatch(f["last"], fetch_log["calls"][-1] if fetch_log["calls"] else None, "last request")
+                elif "peakAtMost" in f and fetch_log["peak"] > f["peakAtMost"]:
+                    problem = f"{fetch_log['peak']} requests were in flight at once; at most {f['peakAtMost']} allowed"
+            elif kind == "store":
+                if "size" in step["store"] and len(store) != step["store"]["size"]:
+                    problem = f"expected {step['store']['size']} entries in the store, found {len(store)}"
+            elif kind == "describe":
+                md = s.describe()
+                missing = next((w for w in step["describe"]["includes"] if w not in md), None)
+                if missing:
+                    problem = f'GRAFT.md should contain "{missing}"'
+            else:
+                problem = f"unknown step {json.dumps(step)}"
+            if problem:
+                return False, f"step {i + 1} ({kind}): {problem}"
+        return True, None
+    finally:
+        for f in features.values():
+            f.uninstall()
+        s.close()
+
+
+async def run_suite(only=None, make_surface=graft.surface):
+    results = []
+    for c in load_suite(only):
+        try:
+            ok, reason = await run_case(c, make_surface)
+        except Exception as error:  # a runner or SDK crash fails the case, not the suite
+            ok, reason = False, f"crashed: {type(error).__name__}: {error}"
+        results.append((c, ok, reason))
+    return results
+
+
+def main(argv):
+    results = asyncio.run(run_suite(argv[1] if len(argv) > 1 else None))
+    must_failed = should_failed = 0
+    for c, ok, reason in results:
+        should = c.get("level") == "should"
+        if not ok:
+            if should:
+                should_failed += 1
+            else:
+                must_failed += 1
+        mark = "✓" if ok else ("!" if should else "✗")
+        print(f"{mark} {c['file']} › {c['name']} [{c['spec']}]" + ("" if ok else f"\n    {reason}"))
+    passed = sum(1 for _, ok, _ in results if ok)
+    warn = f" ({should_failed} SHOULD-level warnings)" if should_failed else ""
+    print(f"\n{passed} of {len(results)} cases passed{warn}.")
+    print("Not Graft-compatible." if must_failed else f"Graft-compatible with the Graft Protocol {graft.SPEC}.")
+    return 1 if must_failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

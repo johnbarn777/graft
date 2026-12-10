@@ -1,4 +1,7 @@
-import { newQuickJSWASMModule, shouldInterruptAfterDeadline } from "quickjs-emscripten";
+import { newQuickJSWASMModule, newVariant, RELEASE_SYNC, shouldInterruptAfterDeadline } from "quickjs-emscripten";
+
+// The engine's own memory: the wasm module's declared minimum, 16 MB.
+const BASE_PAGES = 256;
 
 const PRELUDE = `
 const __graft_capabilities = JSON.parse(__graft_capability_names);
@@ -54,7 +57,11 @@ export class Sandbox {
   #stuck = false;
 
   static async create({ source, filename, capabilityNames, limits, onCall, onLog }) {
-    const box = new Sandbox(await newQuickJSWASMModule(), limits);
+    // This QuickJS build can't measure its own allocations (no malloc_usable_size),
+    // so setMemoryLimit never trips. Capping the instance's WebAssembly memory is
+    // what actually holds: past it, allocation fails and the feature gets "out of memory".
+    const wasmMemory = new WebAssembly.Memory({ initial: BASE_PAGES, maximum: BASE_PAGES + Math.ceil(limits.memoryMB * 16) });
+    const box = new Sandbox(await newQuickJSWASMModule(newVariant(RELEASE_SYNC, { wasmMemory })), limits);
     box.#boot(source, filename, capabilityNames, onCall, onLog);
     return box;
   }

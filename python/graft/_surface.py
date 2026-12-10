@@ -1,0 +1,564 @@
+"""Surface (install, emit, tick, call checks, audit) and Feature (run, give_back, uninstall)."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+import time
+import traceback
+from dataclasses import dataclass
+from datetime import datetime
+
+from ._builtins import (
+    BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
+    TIME_EVENTS, Refusal, Storage, StoreAdapter, clock_of, default_fetch, host_matches, is_covered,
+    is_host_pattern, maybe_await, prepare_fetch, run_fetch, time_now, to_json,
+)
+from ._describe import render_guide
+from ._sandbox import Sandbox
+from ._shape import check_shape, parse_input, validate_shape
+
+SPEC = "graft/0.2"
+DEFAULT_LIMITS = {"ms": 5000, "memory_mb": 32, "calls": 1000}
+AUDIT_KEEP = 1000
+LOGS_KEEP = 100
+POLICY_SECONDS = 2.0
+_NAME = re.compile(r"^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$", re.ASCII)
+
+
+class GraftError(Exception):
+    """Something a host should show or log: a refused install, a failed run, a misconfigured surface.
+    The message says what to do next."""
+
+
+class CapabilityError(Exception):
+    """Raise this from a capability to send its message to the feature. A bare
+    `Exception("...")` works too. Any other exception reaches the feature only
+    as an internal error; its detail goes to the audit log."""
+
+
+@dataclass(frozen=True)
+class Who:
+    """Who is calling a capability: the installing user and the feature acting for them."""
+
+    user: str
+    feature: str
+    feature_id: str
+
+
+def surface(**spec) -> "Surface":
+    """Open a surface on your app: the capabilities features may call and the events they may react to.
+
+    surface(
+        name="Notes",                      # your app's name
+        about="...",                       # a sentence or two for feature authors
+        version="1.0.0",
+        capabilities={"notes.list": {"does": "...", "scope": "notes:read", "input": {...}, "run": fn}},
+        events={"note.saved": "A note was saved. Payload: { id }"},
+        can_grant=lambda user, scope: True,  # company policy, checked at install and on every call; only True allows
+        audit=lambda entry: ...,             # called for every capability call
+        limits={"ms": 5000, "memory_mb": 32, "calls": 1000},  # per run of a command or event handler
+        network=["api.example.com"],         # domains features may be granted; default none
+        schedule=False,                      # run every.hour / every.day / every.month
+        store=None,                          # where feature storage lives; a dict works; default in memory
+        fetch=None,                          # async (FetchRequest) -> FetchResponse; default: the standard library
+        now=None,                            # () -> datetime; replace it to simulate time
+    )
+
+    A capability's `run(input, who)` may be sync or async and must return JSON-safe data.
+    """
+    return Surface(**spec)
+
+
+class Surface:
+    def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
+                 audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None):
+        if not name:
+            raise GraftError("A surface needs a name: surface(name=\"My app\", ...)")
+        capabilities = dict(capabilities or {})
+        events = dict(events or {})
+        network = list(network or [])
+        for key, cap in capabilities.items():
+            if not isinstance(key, str) or not _NAME.fullmatch(key):
+                raise GraftError(f'Capability name "{key}" should look like "notes.list"')
+            if key == "call" or key.startswith("call."):
+                raise GraftError(f'"call" is reserved; rename capability "{key}"')
+            reserved = next((p for p in RESERVED_CAPABILITY_PREFIXES if key.startswith(p)), None)
+            if reserved:
+                raise GraftError(f'"{reserved}" names are built in; rename capability "{key}"')
+            if not callable(cap.get("run")):
+                raise GraftError(f'Capability "{key}" needs a run(input, who) function')
+            if not cap.get("does"):
+                raise GraftError(f'Capability "{key}" needs a one-sentence "does" description')
+            try:
+                validate_shape(cap.get("input") or {}, f'Capability "{key}"')
+            except ValueError as error:
+                raise GraftError(str(error)) from None
+        for event in events:
+            if event.startswith(RESERVED_EVENT_PREFIX):
+                raise GraftError(f'"{RESERVED_EVENT_PREFIX}" events are built in; rename event "{event}"')
+        for pattern in network:
+            if not is_host_pattern(pattern):
+                raise GraftError(f'network entry "{pattern}" should be a domain like "api.example.com" or "*.example.com"')
+        unknown = set(limits or {}) - set(DEFAULT_LIMITS)
+        if unknown:
+            raise GraftError(f"Unknown limit {sorted(unknown)[0]!r}; use ms, memory_mb, calls")
+
+        self.name = name
+        self.about = about
+        self.version = version
+        self.capabilities = capabilities
+        self.events = events
+        self.can_grant = can_grant or (lambda user, scope: True)
+        self.on_audit = audit
+        self.limits = {**DEFAULT_LIMITS, **(limits or {})}
+        self.network = network
+        self.schedule = schedule
+        self.fetch_impl = fetch or default_fetch
+        self.now = now or datetime.now
+        self.audit_log: list[dict] = []
+        self._store = StoreAdapter({} if store is None else store)
+        self._storage = Storage(self._store)
+        self._features: list[Feature] = []
+        self._next_id = 1
+        self._net_slots = asyncio.Semaphore(NET_PER_SURFACE)
+        self._last_fired: dict[str, str] = {}
+        self._clock: asyncio.Task | None = None
+
+    # ── the contract ────────────────────────────────────────────────────────
+
+    @property
+    def builtins(self) -> dict:
+        """Built-in capabilities this surface offers, by name."""
+        return {k: v for k, v in BUILTIN_CAPABILITIES.items() if k != "net.fetch" or self.network}
+
+    @property
+    def all_events(self) -> dict:
+        """Every event features may listen for, including scheduled ones."""
+        return {**self.events, **(TIME_EVENTS if self.schedule else {})}
+
+    @property
+    def contract(self) -> dict:
+        """The contract as JSON, for tools."""
+        return {
+            "spec": SPEC,
+            "name": self.name,
+            "about": self.about,
+            "version": self.version,
+            "capabilities": [
+                {"name": k, "does": c["does"], "scope": _scope_of(k, c), "input": c.get("input") or {}}
+                for k, c in self.capabilities.items()
+            ],
+            "events": [{"name": k, "means": v} for k, v in self.all_events.items()],
+            "builtins": [{"name": k, "does": b["does"], "input": b["input"]} for k, b in self.builtins.items()],
+            "network": list(self.network),
+        }
+
+    @property
+    def scopes(self) -> list[str]:
+        """Every scope this surface uses."""
+        return list(dict.fromkeys(_scope_of(k, c) for k, c in self.capabilities.items()))
+
+    def describe(self) -> str:
+        """The contract as Markdown (GRAFT.md), for people and coding agents."""
+        return render_guide(self.contract)
+
+    # ── install ─────────────────────────────────────────────────────────────
+
+    async def install(self, source: str, *, user: str, grant=(), name: str | None = None, limits=None) -> "Feature":
+        """Install a feature for one user. `grant=["*"]` means every scope this surface has,
+        each still subject to `can_grant`. Network access is never included in "*": grant each
+        domain as "net:<domain>". Pass a stable `name` so the feature's storage survives updates;
+        without one, storage is tied to this exact source code."""
+        if not user:
+            raise GraftError('install() needs the user the feature acts for: install(source, user="ana")')
+        grant = list(grant or [])
+        granted = dict.fromkeys(self.scopes if "*" in grant else grant)
+        for scope in granted:
+            if not await self._allowed(user, scope):
+                raise GraftError(f'{user} isn\'t allowed to grant "{scope}" on {self.name}')
+        self._start_clock()
+
+        holder: list[Feature] = []
+
+        async def on_call(capability, raw, refusal):
+            if not holder:
+                raise Refusal("Call capabilities from commands or event handlers, not while the feature loads")
+            return await self._call(holder[0], capability, raw, refusal)
+
+        def on_log(level, text):
+            if not holder:
+                return
+            logs = holder[0].logs
+            logs.append({"at": _now_iso(), "level": level, "text": _clip(text, 1000)})
+            if len(logs) > LOGS_KEEP:
+                del logs[0]
+
+        run_limits = {**self.limits, **(limits or {})}
+        try:
+            sandbox = Sandbox(
+                source=source,
+                filename=f"{name or 'feature'}.js",
+                capability_names=[*self.capabilities, *self.builtins],
+                limits=run_limits,
+                on_call=on_call,
+                on_log=on_log,
+            )
+        except Exception as error:
+            raise GraftError(str(error)) from None
+
+        shape = None
+        try:
+            shape = sandbox.describe()
+            for need in shape["needs"]:
+                cap = self.capabilities.get(need)
+                if cap is None:
+                    raise GraftError(f'needs "{_clip(need, 100)}", but {self.name} has no such capability. '
+                                     f'Available: {", ".join(self.capabilities)}')
+                scope = _scope_of(need, cap)
+                if scope not in granted:
+                    raise GraftError(f'needs "{need}", which requires the "{scope}" scope. '
+                                     f'Grant it, or remove "{need}" from needs.')
+            for event in shape["on"]:
+                if event not in self.all_events:
+                    hint = (f" {self.name} doesn't run scheduled events."
+                            if event.startswith(RESERVED_EVENT_PREFIX) and not self.schedule else "")
+                    raise GraftError(f'listens for "{_clip(event, 100)}", but {self.name} has no such event.{hint} '
+                                     f'Available: {", ".join(self.all_events) or "none"}')
+            for pattern in shape["network"]:
+                if not is_host_pattern(pattern):
+                    raise GraftError(f'network entry "{_clip(pattern, 100)}" should be a domain like "api.example.com"')
+                if not is_covered(pattern, self.network):
+                    raise GraftError(f'wants network access to "{pattern}", which {self.name} doesn\'t allow. '
+                                     f'Allowed: {", ".join(self.network) or "none"}')
+                if f"net:{pattern}" not in granted:
+                    raise GraftError(f'wants network access to "{pattern}". Grant "net:{pattern}", or remove it from network.')
+        except Exception as error:
+            sandbox.dispose()
+            label = name or (shape or {}).get("name") or "Feature"
+            raise GraftError(f"{label} {error}") from None
+
+        if name:
+            storage_key = to_json([user, "name", name])
+        else:
+            storage_key = to_json([user, "source", hashlib.sha256(source.encode("utf-8")).hexdigest()])
+        feature = Feature(surface=self, sandbox=sandbox, user=user, grant=granted, shape=shape, name=name,
+                          source=source, storage_key=storage_key, id=f"f{self._next_id}")
+        self._next_id += 1
+        holder.append(feature)
+        self._features.append(feature)
+        _, periods = clock_of(self.now())
+        for event in feature.on:
+            if event not in TIME_EVENTS:
+                continue
+            key = _schedule_key(storage_key, event)
+            last = await self._store.get(key)
+            if not last:
+                await self._store.set(key, periods[event])
+            self._last_fired[f"{feature.id}|{event}"] = last or periods[event]
+        return feature
+
+    # ── events ──────────────────────────────────────────────────────────────
+
+    async def emit(self, event: str, payload=None, *, user: str | None = None) -> list[dict]:
+        """Tell one user's features that something happened. Delivered only to features that
+        user installed, one at a time, in install order, so features never race each other."""
+        if event not in self.events:
+            raise GraftError(f'{self.name} has no event "{event}"')
+        if not user:
+            raise GraftError(f'emit("{event}") needs the user it concerns: emit(event, payload, user="ana")')
+        deliveries = []
+        for f in [f for f in self._features if f.user == user and event in f.on]:
+            try:
+                result = await f._invoke("event", event, {} if payload is None else payload)
+                deliveries.append({"feature": f.name, "id": f.id, "ok": True, "result": result})
+            except Exception as error:
+                deliveries.append({"feature": f.name, "id": f.id, "ok": False, "error": str(error)})
+        return deliveries
+
+    def commands(self, user: str) -> list[dict]:
+        """Every command available to a user, for your command palette or menu."""
+        return [
+            {"feature": f.name, "id": f.id, "command": c, "run": (lambda input=None, f=f, c=c: f.run(c, input))}
+            for f in self._features if f.user == user for c in f.commands
+        ]
+
+    def features(self, user: str) -> list["Feature"]:
+        """Features installed for a user."""
+        return [f for f in self._features if f.user == user]
+
+    async def tick(self, now: datetime | None = None) -> list[dict]:
+        """Fire any scheduled events that are due. Runs every minute on its own when
+        `schedule=True` (inside a running event loop); call it yourself to drive time from your
+        own scheduler or tests. Missed periods fire once, including periods missed while the
+        host was down (the last period fired is kept in the store)."""
+        payload, periods = clock_of(now or self.now())
+        deliveries = []
+        for f in list(self._features):
+            for event in f.on:
+                if event not in TIME_EVENTS:
+                    continue
+                key = f"{f.id}|{event}"
+                last = self._last_fired.get(key)
+                if f not in self._features or last is None or periods[event] <= last:
+                    continue
+                self._last_fired[key] = periods[event]
+                await self._store.set(_schedule_key(f.storage_key, event), periods[event])
+                try:
+                    result = await f._invoke("event", event, {**payload, "previous": last})
+                    deliveries.append({"feature": f.name, "id": f.id, "event": event, "ok": True, "result": result})
+                except Exception as error:
+                    deliveries.append({"feature": f.name, "id": f.id, "event": event, "ok": False, "error": str(error)})
+        return deliveries
+
+    def close(self):
+        """Stop the scheduler."""
+        if self._clock:
+            self._clock.cancel()
+        self._clock = None
+
+    def _start_clock(self):
+        if self.schedule and self._clock is None:
+            async def every_minute():
+                while True:
+                    await asyncio.sleep(60)
+                    try:
+                        await self.tick()
+                    except Exception:
+                        pass
+            self._clock = asyncio.get_running_loop().create_task(every_minute())
+
+    def _forget(self, feature: "Feature"):
+        if feature in self._features:
+            self._features.remove(feature)
+        for event in TIME_EVENTS:
+            self._last_fired.pop(f"{feature.id}|{event}", None)
+        if json.loads(feature.storage_key)[1] == "source" and self._store.can_delete:
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop:
+                task = loop.create_task(self._store.delete(feature.storage_key))
+                task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            else:
+                asyncio.run(self._store.delete(feature.storage_key))
+
+    # ── the call path ───────────────────────────────────────────────────────
+
+    async def _allowed(self, user: str, scope: str) -> bool:
+        """Policy fails closed: only a literal True allows, and it must answer within 2 s."""
+        try:
+            answer = await asyncio.wait_for(maybe_await(self.can_grant(user, scope)), POLICY_SECONDS)
+            return answer is True
+        except Exception:
+            return False
+
+    async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None) -> str:
+        started = time.perf_counter()
+        entry = {"at": _now_iso(), "user": feature.user, "feature": feature.name, "feature_id": feature.id,
+                 "capability": _clip(capability, 100), "ok": False, "ms": 0}
+        try:
+            if refusal:
+                raise Refusal(refusal)
+            if _NAME.fullmatch(capability) and capability in self.builtins:
+                text = _result_json(await self._builtin(feature, capability, _parse(capability, raw), entry))
+                entry["ok"] = True
+                return text
+            cap = self.capabilities.get(capability) if _NAME.fullmatch(capability) else None
+            if cap is None:
+                raise Refusal(f'{self.name} has no capability "{_clip(capability, 100)}"')
+            if capability not in feature.needs:
+                raise Refusal(f'Add "{capability}" to this feature\'s needs to use it')
+            scope = _scope_of(capability, cap)
+            if scope not in feature.grant:
+                raise Refusal(f'"{capability}" requires the "{scope}" scope, which wasn\'t granted')
+            if not await self._allowed(feature.user, scope):
+                raise Refusal(f'{feature.user} is no longer allowed to use "{scope}"')
+            value = _parse(capability, raw)
+            problem = check_shape(value, cap.get("input") or {})
+            if problem:
+                raise Refusal(f"{capability}: {problem}")
+            who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
+            text = _result_json(await maybe_await(cap["run"](value, who)))
+            entry["ok"] = True
+            return text
+        except asyncio.CancelledError:
+            entry["error"] = "cancelled: the feature stopped"
+            raise
+        except Exception as error:
+            shareable = isinstance(error, (Refusal, CapabilityError)) or type(error) is Exception
+            detail = str(error) if shareable else "".join(traceback.format_exception(error)).strip()
+            entry["error"] = _clip(detail, 2000)
+            if shareable:
+                raise Refusal(_clip(str(error), 500)) from None
+            raise Refusal(f'{self.name} had an internal error in "{_clip(capability, 100)}"') from None
+        finally:
+            entry["ms"] = round((time.perf_counter() - started) * 1000)
+            self.audit_log.append(entry)
+            if len(self.audit_log) > AUDIT_KEEP:
+                del self.audit_log[0]
+            if self.on_audit:
+                try:
+                    self.on_audit(entry)
+                except Exception:
+                    pass
+
+    async def _builtin(self, feature: "Feature", name: str, value, entry: dict):
+        problem = check_shape(value, BUILTIN_CAPABILITIES[name]["input"])
+        if problem:
+            raise Refusal(f"{name}: {problem}")
+        if name == "time.now":
+            return time_now(self.now())
+        if name.startswith("storage."):
+            return await self._storage(feature.storage_key, name, value)
+        prepared = prepare_fetch(value, self.limits["ms"] / 1000)
+        host = prepared.host
+        entry["detail"] = f"{prepared.request.method} {host}"
+        pattern = next((p for p in feature.network if host_matches(host, p) and f"net:{p}" in feature.grant), None)
+        if pattern is None or not any(host_matches(host, p) for p in self.network):
+            allows = f" ({self.name} allows: {', '.join(self.network)})" if self.network else ""
+            raise Refusal(f'net.fetch: {host} isn\'t allowed for this feature. Add it to network and grant "net:{host}"{allows}')
+        if not await self._allowed(feature.user, f"net:{pattern}"):
+            raise Refusal(f'{feature.user} is no longer allowed to use "net:{pattern}"')
+        async with feature.net_slots, self._net_slots:
+            return await run_fetch(self.fetch_impl, prepared)
+
+
+class Feature:
+    def __init__(self, *, surface, sandbox, user, grant, shape, name, source, storage_key, id):
+        self._source = source
+        self.surface = surface
+        self.sandbox = sandbox
+        self.storage_key = storage_key
+        self.net_slots = asyncio.Semaphore(NET_PER_FEATURE)
+        self.id = id
+        self.user = user
+        self.grant = grant
+        self.name = _clip(name or shape.get("name") or "Untitled feature", 100)
+        self.needs = shape["needs"]
+        self.commands = shape["commands"]
+        self.on = shape["on"]
+        self.network = shape["network"]
+        self.logs: list[dict] = []
+        self.stats = {"installed_at": _now_iso(), "runs": 0, "failures": 0, "last_run_at": None, "by_entry": {}}
+
+    async def run(self, command: str, input=None):
+        """Run one of this feature's commands."""
+        if command not in self.commands:
+            raise GraftError(f'{self.name} has no command "{command}". It has: {", ".join(self.commands) or "none"}')
+        return await self._invoke("command", command, {} if input is None else input)
+
+    async def _invoke(self, kind, name, payload):
+        key = f"{kind}:{name}"
+        self.stats["runs"] += 1
+        self.stats["last_run_at"] = _now_iso()
+        self.stats["by_entry"][key] = self.stats["by_entry"].get(key, 0) + 1
+        try:
+            return await self.sandbox.invoke(kind, name, payload)
+        except Exception as error:
+            self.stats["failures"] += 1
+            raise GraftError(str(error)) from None
+
+    def give_back(self, *, why: str | None = None, request: str | None = None) -> str:
+        """Package this feature as a proposal for the app's maintainers: what it does, what it
+        touches, how it was actually used, and its code."""
+        s = self.surface
+        calls: dict[str, list[int]] = {}
+        for e in s.audit_log:
+            if e["feature_id"] != self.id:
+                continue
+            row = calls.setdefault(e["capability"], [0, 0])
+            row[0] += 1
+            if not e["ok"]:
+                row[1] += 1
+
+        def scope_of(n):
+            return (s.capabilities.get(n) or {}).get("scope") or n
+
+        def count(n, i):
+            return calls.get(n, [0, 0])[i]
+
+        touches = "\n".join(
+            [f"| `{n}` | `{scope_of(n)}` | {count(n, 0)} | {count(n, 1)} |" for n in self.needs]
+            + [f"| `net.fetch` → {d} | `net:{d}` | {count('net.fetch', 0)} | {count('net.fetch', 1)} |" for d in self.network]
+        )
+        entries = ", ".join(f"{k.replace(':', ' ', 1)} ×{n}" for k, n in self.stats["by_entry"].items()) or "none yet"
+        st = self.stats
+        commands = ", ".join(f'"{c}"' for c in self.commands) or "none"
+        reacts = ", ".join(f"`{e}`" for e in self.on) or "nothing"
+        why_text = f"\n**Why:** {why}\n" if why else ""
+        request_text = f"\n**Original request:** {request}\n" if request else ""
+        return f"""# Feature proposal: {self.name}
+
+> Built on {s.name} (surface {s.version}, {SPEC}) and given back by its author.
+> Maintainers: integrate it, take inspiration from it, or close it. It runs sandboxed today and needs nothing from you.
+{why_text}{request_text}
+## What it does
+
+- **Commands:** {commands}
+- **Reacts to:** {reacts}
+
+## What it touches
+
+| Capability | Scope | Calls | Failures |
+| --- | --- | --- | --- |
+{touches or "| — | — | — | — |"}
+
+## Real use
+
+- Installed {st["installed_at"]}, last run {st["last_run_at"] or "never"}
+- {st["runs"]} run{"" if st["runs"] == 1 else "s"}, {st["failures"]} failed: {entries}
+
+## Code
+
+```js
+{self._source.strip()}
+```
+"""
+
+    def uninstall(self):
+        self.sandbox.dispose()
+        self.surface._forget(self)
+
+
+# ── helpers ─────────────────────────────────────────────────────────────────
+
+
+def _parse(capability: str, raw: str):
+    try:
+        value, forbidden = parse_input(raw)
+    except (ValueError, RecursionError):
+        raise Refusal(f"{capability}: input must be JSON") from None
+    if forbidden:
+        raise Refusal(f'{capability}: field name "{forbidden}" is not allowed')
+    return value
+
+
+def _result_json(result) -> str:
+    """A capability's result as JSON text. A result that isn't JSON (a set, an object,
+    NaN) is the host's bug, so it's an internal error."""
+    try:
+        return to_json(result)
+    except (TypeError, ValueError, RecursionError) as error:
+        raise TypeError(f"result isn't JSON: {error}") from None
+
+
+def _schedule_key(storage_key: str, event: str) -> str:
+    return to_json(["schedule", *json.loads(storage_key), event])
+
+
+def _scope_of(name: str, cap: dict) -> str:
+    return cap.get("scope") or name
+
+
+def _clip(text, limit: int) -> str:
+    text = str(text)
+    return text[:limit] + "…" if len(text) > limit else text
+
+
+def _now_iso() -> str:
+    from ._builtins import iso_utc
+    return iso_utc(datetime.now())

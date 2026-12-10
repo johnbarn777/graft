@@ -1,7 +1,7 @@
 # The Graft Protocol — `graft/0.2` (draft)
 
 Graft is a protocol, not just a library. This document defines the Graft
-Protocol so that any host language (Node today, Python next) can implement it,
+Protocol so that any host language (Node and Python today) can implement it,
 and any feature runs on any Graft-compatible host.
 
 The key words MUST, SHOULD and MAY are used as in RFC 2119.
@@ -94,7 +94,10 @@ A Graft-compatible host MUST guarantee:
    one WebAssembly instance per feature.
 4. **Limits per run** of a command or event handler: CPU time, wall-clock time,
    memory, and number of capability calls. Recommended defaults: 5000 ms,
-   32 MB, 1000 calls.
+   32 MB, 1000 calls. The memory limit MUST hold however the feature
+   allocates. The QuickJS WebAssembly build both SDKs use can't measure its own
+   allocations, so its own memory limit never trips; the SDKs cap the
+   instance's WebAssembly memory instead, at the engine's 16 MB plus the limit.
 5. **Calls only during a run.** Capability calls made when no command or event
    handler is running MUST be refused.
 6. **Timeout is final.** A feature that exceeds its wall-clock limit MUST be
@@ -133,17 +136,27 @@ For every call the host MUST check, in order, and audit the outcome:
    immediately.
 6. The input parses as JSON. The keys `__proto__`, `constructor` and
    `prototype` are rejected at any depth.
+   Numbers are JavaScript numbers (doubles), in every host language.
 7. The input matches the declared shape. Unknown fields are rejected.
 
 Built-ins skip steps 3–5 (they need no `needs` entry or scope), except
 `net.fetch`, which has its own checks in section 8.
 
-Then the host calls the capability with `(input, { user, feature, featureId })`.
-The capability MUST apply the host's normal per-user authorization for `user`.
+Then the host calls the capability with `(input, { user, feature, featureId })`,
+spelled in the host language's own style (`who.feature_id` in Python). The
+capability MUST apply the host's normal per-user authorization for `user`.
 
 **Errors.** Refusals from steps 1–7 and plain errors deliberately thrown by a
 capability reach the feature with their message. Any other error MUST reach the
 feature only as a generic "internal error". The detail goes to the audit log.
+Each SDK names its "plain error": `new Error(message)` in Node,
+`CapabilityError(message)` or a bare `Exception(message)` in Python.
+
+**Results.** A capability's result MUST be serialized to JSON inside the audited
+call. A result that isn't JSON (a BigInt or a cycle in Node; a set or an
+arbitrary object in Python) is an internal error. Non-finite numbers aren't
+JSON: Node writes them as `null`, as `JSON.stringify` does, and Python refuses
+them as an internal error. Capabilities SHOULD NOT return them.
 
 **Audit.** Every call, including refused ones, produces an entry:
 `{ at, user, feature, featureId, capability, ok, ms, error?, detail? }`. Field sizes
@@ -197,6 +210,8 @@ with `body` as text. Before each request, the host MUST check that:
 3. `canGrant(user, "net:<domain>")` still returns `true`;
 4. the method is GET, HEAD, POST, PUT, PATCH or DELETE, with no body on GET or
    HEAD, and no `Cookie`, `Host`, `Proxy-Authorization` or framing headers.
+   Header names MUST be valid HTTP tokens, so a name like `"Cookie\n"` or
+   `" Host"` can't slip past the list into a lenient HTTP client.
 
 The host MUST NOT follow redirects (a 3xx is returned with its `location`), send
 cookies or ambient credentials, or return `Set-Cookie`. Responses are capped
@@ -228,8 +243,8 @@ or null.
 A host SDK is Graft-compatible if it passes every MUST-level case of the
 conformance suite in [`conformance/`](../conformance/README.md). The cases are
 JSON: a fake surface, feature sources, steps and expected outcomes. Any SDK can
-run them with a small runner of its own; the Node runner is
-`conformance/run.js`.
+run them with a small runner of its own: `conformance/run.js` for Node and
+`python/conformance_runner.py` for Python. Both SDKs pass every case.
 
 The suite is checked against broken hosts as well as the reference. Each of
 these mistakes, introduced on purpose, fails at least one case:
@@ -237,7 +252,11 @@ these mistakes, introduced on purpose, fails at least one case:
 - unchecked `needs`, no revocation re-check, or leaked internal errors;
 - events broadcast to every user, or storage keyed by a feature's own name;
 - a byte quota counted in characters, followed redirects, or no request cap;
-- ticks that re-fire, or calls allowed while a feature loads.
+- ticks that re-fire, or calls allowed while a feature loads;
+- a memory limit that only the engine enforces (it never trips; see 4.4).
+
+The Python SDK keeps 26 such broken copies as a standing test
+(`python/tests/test_mutations.py`).
 
 ## Changes in 0.2
 

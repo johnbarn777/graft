@@ -240,6 +240,37 @@
       ]
     },
     {
+      "name": "limits: the memory cap holds for a bounded allocation well past it, and a small one still fits",
+      "spec": "4.4",
+      "steps": [
+        {
+          "install": "f",
+          "limits": {
+            "ms": 4000,
+            "memoryMB": 8
+          },
+          "source": [
+            "const fill = (n) => { const a = []; for (let i = 0; i < n; i++) a.push(\"x\".repeat(100000) + i); return a.length; };",
+            "export const commands = { big: () => fill(700), small: () => fill(20) };"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "big",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "small",
+          "expect": {
+            "result": 20
+          }
+        }
+      ]
+    },
+    {
       "name": "limits: capability calls per run are capped",
       "spec": "4.4",
       "steps": [

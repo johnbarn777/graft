@@ -1,0 +1,114 @@
+# Graft for Python
+
+A Python host SDK for the Graft Protocol `graft/0.2`. It passes the same
+conformance suite as the Node SDK, and runs features in the same engine: the
+`quickjs.wasm` here is byte-for-byte the QuickJS WebAssembly build the Node
+SDK loads, driven through [wasmtime](https://pypi.org/project/wasmtime/).
+Features are JavaScript in every host, so a feature written against a Node
+host runs unchanged here.
+
+```python
+import asyncio, graft
+
+notes = graft.surface(
+    name="Notes",
+    capabilities={
+        "notes.list": {"does": "List the user's notes.", "scope": "notes:read",
+                       "run": lambda input, who: db.notes_for(who.user)},
+    },
+)
+
+async def main():
+    feature = await notes.install(source, user="ana", grant=["notes:read"])
+    print(await feature.run("Count my notes"))
+
+asyncio.run(main())
+```
+
+Then give `notes.describe()` (GRAFT.md) to whoever writes the feature, person
+or agent. It's the same document the Node SDK renders.
+
+## Setup
+
+Python 3.11 or later (tested on 3.13 and 3.14), and one dependency:
+
+```bash
+python3 -m venv python/.venv
+```
+
+```bash
+python/.venv/bin/pip install wasmtime
+```
+
+## Commands
+
+```bash
+python/.venv/bin/python python/conformance_runner.py
+```
+
+```bash
+python/.venv/bin/python -m unittest discover -s python/tests
+```
+
+```bash
+python/.venv/bin/python examples/notes/demo.py
+```
+
+The first prints the conformance report. The second runs the conformance
+suite, the Node-parity checks, the security-review regressions and the
+broken-SDK harness (about 20 s). The
+third is the notes demo with a Python host; it checks that GRAFT.md and
+graft.json match the Node host's.
+
+## The API, next to Node's
+
+| Node | Python |
+| --- | --- |
+| `surface({ name, capabilities, canGrant, ... })` | `graft.surface(name=..., capabilities=..., can_grant=..., ...)` |
+| `await s.install(source, { user, grant, name, limits })` | `await s.install(source, user=..., grant=..., name=..., limits=...)` |
+| `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
+| `await s.tick()`, `s.describe()`, `s.contract` | the same |
+| `s.commands(user)`, `s.features(user)`, `s.auditLog` | `s.commands(user)`, `s.features(user)`, `s.audit_log` |
+| `await feature.run(command, input)` | the same |
+| `feature.giveBack({ why, request })` | `feature.give_back(why=..., request=...)` |
+| `limits: { ms, memoryMB, calls }` | `limits={"ms": ..., "memory_mb": ..., "calls": ...}` |
+| capability `run(input, { user, feature, featureId })` | `run(input, who)` with `who.user`, `who.feature`, `who.feature_id` |
+| `throw new Error(message)` reaches the feature | `raise graft.CapabilityError(message)`, or a bare `Exception(message)` |
+
+Python-specific choices:
+
+- **Async.** `install`, `emit`, `tick` and `run` are coroutines, for
+  `asyncio`. A capability's `run` and the `can_grant` policy may be plain
+  functions or coroutines.
+- **Errors.** Everything the host should show or log raises
+  `graft.GraftError`, with a message that names the fix. Any capability
+  exception other than `CapabilityError` or a bare `Exception` reaches the
+  feature only as "internal error"; its traceback goes to the audit log.
+- **Results** must be JSON-safe: dicts, lists, strings, numbers, booleans,
+  None. A set, an arbitrary object, or NaN is an internal error.
+- **Time.** `now` returns a `datetime`. A naive one is the host's local time;
+  an aware one keeps its own zone for `day`, `month` and `hour`.
+- **Store.** A `dict` works, or any object with `get(key)` and
+  `set(key, text)`, and optionally `delete(key)`, sync or async.
+- **Fetch.** Pass `fetch=async (graft.FetchRequest) -> graft.FetchResponse`
+  to route `net.fetch` through your own client. The default uses the
+  standard library in a thread, with no redirects and no cookies.
+- **Scheduling.** With `schedule=True`, the once-a-minute clock starts with
+  the first `install` (which runs inside your event loop). `close()` stops it.
+
+## How the sandbox works
+
+`graft/_quickjs.py` loads `quickjs.wasm` (quickjs-emscripten 0.32,
+release-sync) and supplies the 20 imports its emscripten glue would: clock,
+heap growth, stdout, and the host-call and interrupt callbacks. Each feature
+gets its own wasmtime store and linear memory. That's about 0.6 ms per feature
+once the module is compiled, which happens once per process and takes about
+65 ms. A stopped feature's store is simply dropped, so pending promises can't
+crash the engine.
+
+The imports and exports have minified names, mapped in `_quickjs.py` from the
+glue. Upgrading the wasm means regenerating those two tables and the
+`WASM_SHA256` pin. `tests/test_sdk.py` checks that the vendored file still
+matches the one in `node_modules`.
+
+`QUICKJS-LICENSE` covers `quickjs.wasm` (MIT).

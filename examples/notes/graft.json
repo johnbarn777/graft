@@ -58,7 +58,7 @@
     },
     {
       "name": "storage.set",
-      "does": "Save a JSON value under a key. Private to this feature and user; 256 KB in total.",
+      "does": "Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature.",
       "input": {
         "key": "string",
         "value": "any"

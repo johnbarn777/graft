@@ -35,14 +35,19 @@ API, and `docs/SPEC.md` before changing behavior.
   `examples/notes/GRAFT.md`.
 - `node examples/actual-budget/verify.js`: independent checks of the
   agent-built Actual features.
+- `python/.venv/bin/python -m unittest discover -s python/tests`: the Python
+  SDK's tests: the conformance suite, Node parity, and the broken-SDK harness.
+  Set up once with `python3 -m venv python/.venv` and
+  `python/.venv/bin/pip install wasmtime`.
 
 ## Before you finish a change
 
-- Run `npm test`, and keep the spec and the generated GRAFT.md files in step
-  with the code.
+- Run `npm test` and the Python tests, and keep the spec and the generated
+  GRAFT.md files in step with the code. Behavior changes land in both SDKs.
 - For behavior or security changes, add a conformance case and check that it
   fails when the reference SDK is broken in that way.
 - Commit locally. Don't push, publish, create remote repos or contact
   maintainers unless the owner asks.
 
-Plain ESM JavaScript with JSDoc, no build step. Node >= 20.
+Plain ESM JavaScript with JSDoc, no build step. Node >= 20. The Python SDK in
+`python/` needs Python >= 3.11 and wasmtime, nothing else.

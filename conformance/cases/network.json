@@ -388,7 +388,7 @@
       ]
     },
     {
-      "name": "headers that carry credentials or change routing are refused",
+      "name": "headers that carry credentials or change routing are refused, however the name is dressed up",
       "spec": "8, Network",
       "steps": [
         {
@@ -435,6 +435,45 @@
             "url": "https://api.example.com/",
             "headers": {
               "Proxy-Authorization": "x"
+            }
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "headers": {
+              "Cookie\n": "a=b"
+            }
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "headers": {
+              " Host": "a=b"
+            }
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "headers": {
+              "Cookie:": "a=b"
             }
           },
           "expect": {

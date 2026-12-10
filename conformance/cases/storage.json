@@ -111,6 +111,7 @@
           "  proto: () => graft.storage.set({ key: \"__proto__\", value: 1 }),",
           "  empty: () => graft.storage.set({ key: \"\", value: 1 }),",
           "  long: () => graft.storage.set({ key: \"k\".repeat(201), value: 1 }),",
+          "  newline: () => graft.storage.set({ key: \"a\\n\", value: 1 }),",
           "  deep: () => graft.storage.set(JSON.parse('{\"key\":\"ok\",\"value\":{\"__proto__\":{\"x\":1}}}'))",
           "};"
         ] },
@@ -118,6 +119,7 @@
         { "run": "f", "command": "proto", "expect": { "error": [] } },
         { "run": "f", "command": "empty", "expect": { "error": [] } },
         { "run": "f", "command": "long", "expect": { "error": [] } },
+        { "run": "f", "command": "newline", "expect": { "error": [] } },
         { "run": "f", "command": "deep", "expect": { "error": ["__proto__"] } }
       ]
     },
