@@ -1,0 +1,110 @@
+# Vision
+
+## The thesis
+
+Software used to be finished goods. You bought it, and you waited for the vendor
+to build what you needed. Coding agents end that. When anyone can describe a
+feature and get working code in minutes, the bottleneck is no longer *writing*
+the feature. It's having **a safe place to put it**.
+
+Today there are two bad options:
+
+1. **Wait for the vendor.** Your request joins a backlog of thousands.
+2. **Fork, scrape, or hack around it.** It breaks on the next update, it isn't
+   supported, and security teams hate it.
+
+Graft is the third option: the company opens **seams** in its product, and
+users, power users and in-house teams grow their own features on them. The
+company keeps its roots.
+
+## Expose, don't open-source
+
+Companies hear "let users write features" and think "give away the code". They
+don't have to. Graft asks a company to *expose* capabilities, not *publish*
+them.
+
+| What a company keeps private | What it exposes through Graft |
+| --- | --- |
+| Google's ranking algorithm | `search.query(text)` |
+| Adobe's PDF engine and licensed libraries | `pdf.extractText(file)` |
+| Salesforce's institutional data model | `accounts.find(filter)` |
+| A proprietary ML model | `ai.summarize(text)` |
+
+A capability is a sealed box with a slot in it. Users can put things in and
+take things out. They can't see inside.
+
+## Why companies should want this
+
+- **Extensibility is lock-in.** Salesforce, Shopify, Figma, VS Code and
+  Obsidian grew moats out of what their users built on them. Every feature a
+  customer grafts on is a reason not to leave.
+- **Free product research.** The features users build for themselves are the
+  roadmap, already validated, already written.
+- **Fewer one-off requests.** "Can you add a button that..." becomes "Here's
+  the seam, go build it."
+- **A new revenue line.** Enterprise customers will pay for supported,
+  governed, audited extensibility.
+
+## IT stops maintaining, starts building
+
+The same shift applies inside companies. Today an internal cloud team
+maintains infrastructure. A ServiceNow team keeps the instance running. They
+are caretakers.
+
+With Graft and coding agents they become product teams: the cloud team ships
+features for *their company's* AWS console and CLI; the ServiceNow team builds
+workflows no vendor would ever prioritize. The vendor's product becomes a
+platform each customer shapes to fit.
+
+## What makes Graft different
+
+Anyone can have this idea. Platforms with plugin systems already exist. Our
+edge is that **it is easy, on both sides, by default**:
+
+- **For companies:** one file declares the surface. No platform team, no
+  plugin marketplace to build, no new security model to invent.
+- **For users:** describe the feature to your coding agent. The surface
+  explains itself (`GRAFT.md`), so the agent writes a working feature on the
+  first try.
+- **For security teams:** features run in a sealed sandbox with no network,
+  no file system, and no access beyond what was granted. Every call is logged.
+
+We follow three rules, borrowed from the best of Apple:
+
+1. **Less is more.** Three nouns: *Surface*, *Feature*, *Grant*. If a concept
+   doesn't earn its place, it goes.
+2. **Simple by default, deep when needed.** Ten lines to start. Policy, limits
+   and audit are there when you reach for them.
+3. **Meet people where they are.** Features are plain JavaScript. The contract
+   is a Markdown file an agent can read. Errors say what to do next.
+
+## Business model
+
+| Tier | For | Price |
+| --- | --- | --- |
+| **Open** | Open-source projects and individuals | Free, forever (Apache-2.0 core) |
+| **Team** | Companies opening their product to their users | Per active surface |
+| **Enterprise** | Companies whose customers build on them, and the IT teams doing it | Contract |
+
+The paid tiers add what companies need to say yes: a hosted feature registry,
+review and approval workflows, SSO, audit export, version migration tooling,
+and a support channel for features built by customers.
+
+## The honest risks
+
+Writing these down so we design against them, not around them.
+
+- **"Ease of use" alone is not a moat.** Stripe proved developer experience can
+  win a market, but only paired with trust. Our durable moat has to be the
+  contract standard and the network of surfaces and features built on it.
+- **Breaking changes.** When a host changes, features break. Surfaces are
+  versioned, and deprecations are announced through the contract so agents can
+  migrate features automatically. This must be solved early.
+- **Support burden.** Companies fear owning bugs in code they didn't write.
+  The answer is a clear line: the company supports the *surface*, the author
+  supports the *feature*. Enterprise tiers move that line, for a price.
+- **Incumbents.** Salesforce, Atlassian and Shopify already sell this. The open
+  space is everyone else: the mid-market SaaS company and the internal tool
+  that can't afford a platform team.
+- **Security is the first question every buyer asks.** One sandbox escape ends
+  the company. The sandbox is non-negotiable and gets the most scrutiny.

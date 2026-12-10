@@ -1,0 +1,100 @@
+# Graft
+
+**Let people grow their own features on your app. Keep your roots.**
+
+Coding agents mean anyone can write a feature in minutes. What they can't do is
+put it in *your* product. Graft is the safe place to put it: you open a few
+seams, your users (and your customers' IT teams) build on them, and your
+proprietary core never leaves your hands.
+
+## For companies: open a surface
+
+```js
+import { surface } from "graft-sdk";
+
+export const notes = surface({
+  name: "Notes",
+  capabilities: {
+    "notes.list": {
+      does: "List the user's notes.",
+      scope: "notes:read",
+      run: (_, { user }) => db.notesFor(user),
+    },
+    "ai.summarize": {
+      does: "Summarize text using our own model.",
+      scope: "ai",
+      input: { text: "string" },
+      run: ({ text }) => ourPrivateModel(text), // the model stays private
+    },
+  },
+  events: { "note.saved": "The user saved a note. Payload: { id, title, body }" },
+});
+```
+
+You expose *capabilities*, not code. Nothing has to be open-sourced.
+
+## For users: describe it, and let your agent write it
+
+`notes.describe()` writes **GRAFT.md**, the whole contract in one file. Give it
+to Claude or any coding agent and ask for what you want. You get back one plain
+JavaScript file:
+
+```js
+export const name = "TODO tagger";
+export const needs = ["notes.list"];
+
+export const commands = {
+  "Show my TODOs": async () => {
+    const notes = await graft.notes.list();
+    return notes.filter((n) => n.body.includes("TODO"));
+  },
+};
+```
+
+## Install, run, react
+
+```js
+const feature = await notes.install(source, { user: "ana", grant: ["notes:read"] });
+
+await feature.run("Show my TODOs");
+await notes.emit("note.saved", note, { user: "ana" });
+notes.commands("ana"); // for your command palette
+notes.auditLog;        // every call: who, what, outcome
+```
+
+## Safe by default
+
+- **Sealed.** Each feature runs in its own WebAssembly sandbox. No network, no
+  files, no imports. The only way out is `graft`.
+- **Declared and granted.** Features list what they need; users grant scopes;
+  your `canGrant` policy decides who may grant what.
+- **Acting as the user.** A feature can never do more than the person who
+  installed it, and only sees their events.
+- **Bounded and recorded.** CPU, time and memory limits. Every call audited.
+
+## Try it
+
+```bash
+npm install
+```
+
+```bash
+npm run demo
+```
+
+```bash
+npm test
+```
+
+The demo installs a helpful feature and a malicious one, and shows every attack
+being stopped.
+
+## Learn more
+
+- [Vision](docs/VISION.md): why this should exist, who it's for, how it makes money, and the honest risks.
+- [Architecture](docs/ARCHITECTURE.md): the three nouns, the trust model, and the roadmap.
+
+## Status
+
+Early. v0 is an embeddable Node library that proves the model end to end.
+Free and open source under Apache-2.0, forever.

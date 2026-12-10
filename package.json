@@ -1,0 +1,26 @@
+{
+  "name": "graft-sdk",
+  "version": "0.1.0",
+  "main": "src/index.js",
+  "scripts": {
+    "test": "node --test",
+    "demo": "node examples/notes/demo.js"
+  },
+  "keywords": [
+    "extensibility",
+    "plugins",
+    "sandbox",
+    "agents"
+  ],
+  "license": "Apache-2.0",
+  "description": "Let people grow their own features on your app. Keep your roots.",
+  "dependencies": {
+    "quickjs-emscripten": "^0.32.0"
+  },
+  "type": "module",
+  "exports": "./src/index.js",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}

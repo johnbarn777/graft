@@ -1,0 +1,62 @@
+# Building features for Notes
+
+A simple notes app. Each user has their own notes, each with an id, a title and a body.
+
+This file is the complete contract for writing features on Notes (surface version 1.0.0).
+If you are a coding agent: everything you need is here. Do not guess at APIs not listed below.
+
+## A feature is one JavaScript file
+
+```js
+export const name = "My feature";
+
+// Every capability you call must be listed here.
+export const needs = ["notes.list"];
+
+// Commands appear in Notes's UI. Each receives an input object and may return JSON.
+export const commands = {
+  "Do the thing": async (input) => {
+    const result = await graft.notes.list();
+    return result;
+  },
+};
+
+// Event handlers run when something happens in Notes.
+export const on = {
+  "note.saved": async (payload) => {
+    console.log("got", payload);
+  },
+};
+```
+
+## Rules
+
+- Call Notes only through the global `graft` object: `graft.<capability>(input)`, or `graft.call("<capability>", input)`.
+- Every capability you call must be in `needs`, and its scope must be granted at install.
+- Capabilities are async: always `await` them. Inputs and results are plain JSON.
+- There is no `fetch`, `require`, `import`, file system, or timers. Only `graft` and standard JavaScript.
+- `console.log` works; output goes to the feature's log.
+- Each command or event handler has a time and memory limit. Keep work small.
+- Your feature acts as the user who installed it, and sees only what they can see.
+
+## Capabilities
+
+| Call | What it does | Input | Scope |
+| --- | --- | --- | --- |
+| `graft.notes.list` | List the user's notes. | — | `notes:read` |
+| `graft.notes.get` | Get one note by id. | `{ id: string }` | `notes:read` |
+| `graft.notes.update` | Change a note's title and/or body. Returns the updated note. | `{ id: string, title?: string, body?: string }` | `notes:write` |
+| `graft.ai.summarize` | Summarize text in one line using Notes' own model. | `{ text: string }` | `ai` |
+
+Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.
+
+## Events
+
+| Event | What it means |
+| --- | --- |
+| `note.saved` | The user saved a note. Payload: `{ id, title, body }`. |
+
+## Installing
+
+The person installing your feature grants the scopes it needs, for example: `["notes:read"]`.
+Ask only for what you use.

@@ -1,0 +1,62 @@
+// A stand-in for a company's product: a notes app with private data and a
+// "proprietary" summarizer. Everything above the surface stays private.
+import { surface } from "../../src/index.js";
+
+const db = new Map([
+  ["ana", [
+    { id: "n1", title: "Launch plan", body: "TODO book venue. Ship the beta on Friday. TODO email press." },
+    { id: "n2", title: "Groceries", body: "Eggs, rice, coffee." },
+  ]],
+  ["bo", [{ id: "n3", title: "Bo's secret", body: "Only Bo should ever see this." }]],
+]);
+
+const proUsers = new Set(["ana"]);
+
+function proprietarySummarize(text) {
+  const first = text.split(/(?<=\.)\s/)[0];
+  return first.length > 80 ? first.slice(0, 77) + "..." : first;
+}
+
+export const notes = surface({
+  name: "Notes",
+  about: "A simple notes app. Each user has their own notes, each with an id, a title and a body.",
+  version: "1.0.0",
+  capabilities: {
+    "notes.list": {
+      does: "List the user's notes.",
+      scope: "notes:read",
+      run: (_, { user }) => db.get(user) ?? [],
+    },
+    "notes.get": {
+      does: "Get one note by id.",
+      scope: "notes:read",
+      input: { id: "string" },
+      run: ({ id }, { user }) => {
+        const note = (db.get(user) ?? []).find((n) => n.id === id);
+        if (!note) throw new Error(`No note "${id}"`);
+        return note;
+      },
+    },
+    "notes.update": {
+      does: "Change a note's title and/or body. Returns the updated note.",
+      scope: "notes:write",
+      input: { id: "string", title: "string?", body: "string?" },
+      run: ({ id, ...change }, { user }) => {
+        const note = (db.get(user) ?? []).find((n) => n.id === id);
+        if (!note) throw new Error(`No note "${id}"`);
+        return Object.assign(note, change);
+      },
+    },
+    "ai.summarize": {
+      does: "Summarize text in one line using Notes' own model.",
+      scope: "ai",
+      input: { text: "string" },
+      run: ({ text }) => proprietarySummarize(text),
+    },
+  },
+  events: {
+    "note.saved": "The user saved a note. Payload: `{ id, title, body }`.",
+  },
+  // Company policy: the proprietary AI model is a Pro feature.
+  canGrant: (user, scope) => scope !== "ai" || proUsers.has(user),
+});
