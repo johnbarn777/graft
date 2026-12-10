@@ -62,7 +62,15 @@ await feature.run("Show my TODOs");
 await notes.emit("note.saved", note, { user: "ana" });
 notes.commands("ana"); // for your command palette
 notes.auditLog;        // every call: who, what, outcome
+feature.giveBack({ why: "..." }); // a proposal for maintainers: code + real usage
 ```
+
+## Developer mode for every app
+
+Users and their agents build the features they need today. Maintainers don't
+host, support, or answer for them. When a feature proves itself, its author
+gives it back: working code plus how much it was actually used. Maintainers
+integrate it, take inspiration from it, or throw it away.
 
 ## Safe by default
 
@@ -91,13 +99,18 @@ npm test
 The demo installs a helpful feature and a malicious one, and shows every attack
 being stopped.
 
+**A real app:** [`examples/actual-budget`](examples/actual-budget) opens a Graft
+surface on [Actual Budget](https://github.com/actualbudget/actual) using only its
+official API, with no fork. An agent then built features for real requests from its
+backlog, working only from GRAFT.md.
+
 ## Learn more
 
 - [Vision](docs/VISION.md): why this should exist, who it's for, how it makes money, and the honest risks.
 - [Architecture](docs/ARCHITECTURE.md): the three nouns, the trust model, and the roadmap.
-- [Spec](docs/SPEC.md): the `graft/0.1` protocol any host SDK implements, so features run on any conforming host.
+- [The Graft Protocol](docs/SPEC.md): the `graft/0.1` spec any host SDK implements, so features run on any Graft-compatible host.
 
 ## Status
 
-Early. v0 is the reference Node SDK and a draft spec. A Python SDK is next.
+Early. v0 is the reference Node SDK and a draft of the Graft Protocol. A Python SDK is next.
 Free and open source under Apache-2.0, forever.

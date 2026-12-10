@@ -19,6 +19,54 @@ Graft is the third option: the company opens **seams** in its product, and
 users, power users and in-house teams grow their own features on them. The
 company keeps its roots.
 
+## Developer mode for every app
+
+Phones have a developer mode. Browsers have devtools. Graft is that switch for
+any application: flip it, and users can extend the app themselves.
+
+```
+   user + agent                    the app                     maintainers
+ ┌──────────────┐   install    ┌──────────────┐   give back   ┌──────────────┐
+ │ describe it, │ ───────────▶ │ runs sandbox-│ ────────────▶ │ integrate,   │
+ │ agent writes │              │ ed, for them │  code + real  │ inspire, or  │
+ │ the feature  │ ◀─────────── │ alone        │  usage data   │ throw away   │
+ └──────────────┘  try, fix    └──────────────┘               └──────────────┘
+```
+
+1. **Users take control back.** If the app doesn't do what you need, you and
+   your agent build it today, without waiting, forking, or asking permission.
+2. **Maintainers carry no burden.** A grafted feature belongs to the person who
+   built it. Maintainers don't host it, support it, or answer for it. The line
+   is clear: maintainers support the *surface*, authors support the *feature*.
+3. **Maintainers still get the feature list.** Any feature can be given back as
+   a proposal: working code, the capabilities it uses, and how often it actually
+   ran. That's a feature request that arrives built and proven by real use.
+   Maintainers can integrate it, take inspiration from it, or throw it away.
+   It's their call, and it costs them nothing until they make it.
+
+Today feature requests are wishes that queue. With Graft they arrive as working
+software with evidence attached.
+
+## Agent-centric, always
+
+Graft is designed for agents first, because that's how most features will be
+written. Every part has to work for an agent with no help:
+
+- **The contract explains itself.** `GRAFT.md` is the whole API in one file.
+  An agent needs nothing else.
+- **Errors name the fix.** "Add `notes.update` to needs" lets an agent correct
+  itself in one step.
+- **The loop runs without a human.** Write, try against real data, read the
+  result, fix, then give back. An agent can drive every step, and a person only
+  decides what to build and what to grant.
+- **Safety doesn't depend on review.** People don't read code their agent
+  wrote. Trust comes from the sandbox and the grants, never from someone having
+  read the diff.
+
+How Graft differs from MCP: MCP is an agent *operating* an app during a
+conversation. A Graft feature is what the agent *leaves behind*: it's
+installed, runs without an agent present, and stays sandboxed and audited.
+
 ## Expose, don't open-source
 
 Companies hear "let users write features" and think "give away the code". They
@@ -92,11 +140,11 @@ plain JavaScript, and written by an agent from one Markdown file.
 
 ## A protocol, not a product
 
-Graft is a specification ([SPEC.md](SPEC.md)) with reference SDKs, the way LSP
-and MCP are. A protocol is what turns a tool into a category: once a surface
+Graft is a specification, [the Graft Protocol](SPEC.md), with reference SDKs,
+the way LSP and MCP are. A protocol is what turns a tool into a category: once a surface
 publishes a Graft contract, every agent and every feature can work with it.
 Features are always JavaScript, whatever language the host is written in, so
-the same feature runs on a Node host or a Python host.
+the same feature runs on any Graft-compatible host, Node or Python.
 
 ## Who it's for, in order
 

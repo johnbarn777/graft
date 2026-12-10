@@ -1,0 +1,69 @@
+// Developer mode: try a feature against a fresh copy of the sample budget.
+// Built for agents: every run starts from the same data, and the output says
+// what happened, what the feature called, and what went wrong.
+//
+//   node try.js                                    write GRAFT.md, list sample accounts
+//   node try.js features/x.js                      install it, list its commands and events
+//   node try.js features/x.js "Command" '{"a":1}'  run a command with JSON input
+//   node try.js features/x.js --sync               run a bank sync, deliver transactions.imported
+//   flags, anywhere: --grant scope,scope (default: every scope)   --give-back ["why"] --request <issue url> (print a proposal for maintainers)
+import { readFile, writeFile } from "node:fs/promises";
+import { openActual, USER } from "./host.js";
+
+const args = process.argv.slice(2);
+const flag = (name, takesValue) => {
+  const i = args.indexOf(name);
+  if (i === -1) return undefined;
+  const value = takesValue && args[i + 1] && !args[i + 1].startsWith("--") ? args.splice(i + 1, 1)[0] : true;
+  args.splice(i, 1);
+  return value;
+};
+const grantFlag = flag("--grant", true);
+const sync = flag("--sync", false);
+const giveBack = flag("--give-back", true);
+const request = flag("--request", true);
+const [file, command, json] = args;
+const show = (label, value) => console.log(`\n## ${label}\n` + (typeof value === "string" ? value : JSON.stringify(value, null, 2)));
+
+const app = await openActual();
+let exitCode = 0;
+try {
+  const { graft } = app;
+  if (!file) {
+    await writeFile(new URL("GRAFT.md", import.meta.url), graft.describe());
+    console.log("Wrote GRAFT.md.");
+    show("Sample accounts", (await graft.capabilities["accounts.list"].run({}, { user: USER })).map(({ id, name, offBudget, balance }) => ({ id, name, offBudget, balance })));
+  } else {
+    const grant = typeof grantFlag === "string" ? grantFlag.split(",") : ["*"];
+    const feature = await graft.install(await readFile(file, "utf8"), { user: USER, grant });
+    console.log(`Installed "${feature.name}" (needs: ${feature.needs.join(", ") || "nothing"})`);
+    console.log(`Commands: ${feature.commands.map((c) => JSON.stringify(c)).join(", ") || "none"}`);
+    console.log(`Events: ${feature.on.join(", ") || "none"}`);
+
+    const before = graft.auditLog.length;
+    if (sync) {
+      const { imported, deliveries } = await app.bankSync();
+      show("Bank sync imported", imported);
+      show("Event deliveries", deliveries);
+      if (deliveries.some((d) => !d.ok)) exitCode = 1;
+    }
+    if (command) {
+      try {
+        show(`Result of "${command}"`, await feature.run(command, json ? JSON.parse(json) : {}));
+      } catch (error) {
+        show(`"${command}" failed`, error.message);
+        exitCode = 1;
+      }
+    }
+    if (feature.logs.length) show("Feature log", feature.logs.map((l) => `${l.level}: ${l.text}`).join("\n"));
+    const calls = graft.auditLog.slice(before);
+    if (calls.length) show("Capability calls", calls.map((e) => `${e.ok ? "ok  " : "FAIL"} ${e.capability} (${e.ms}ms)${e.error ? " — " + e.error : ""}`).join("\n"));
+    if (giveBack) show("Give back", feature.giveBack({ why: typeof giveBack === "string" ? giveBack : undefined, request: typeof request === "string" ? request : undefined }));
+  }
+} catch (error) {
+  console.error(`\n## Error\n${error.message}`);
+  exitCode = 1;
+} finally {
+  await app.close();
+}
+process.exit(exitCode);

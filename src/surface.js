@@ -139,7 +139,7 @@ class Surface {
       throw new Error(`${name ?? shape?.name ?? "Feature"} ${error.message}`);
     }
 
-    feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, id: `f${this.#nextId++}` });
+    feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, id: `f${this.#nextId++}` });
     this.#features.add(feature);
     return feature;
   }
@@ -147,19 +147,21 @@ class Surface {
   /**
    * Tell one user's features that something happened. Delivered only to
    * features that user installed, so no one sees another user's data.
+   * Handlers run one at a time, in install order, so features that react to
+   * the same event never race each other.
    */
   async emit(event, payload, { user } = {}) {
     if (!own(this.events, event)) throw new Error(`${this.name} has no event "${event}"`);
     if (!user) throw new Error(`emit("${event}") needs the user it concerns: emit(event, payload, { user })`);
-    const listeners = [...this.#features].filter((f) => f.user === user && f.on.includes(event));
-    return Promise.all(
-      listeners.map((f) =>
-        f.sandbox.invoke("event", event, payload).then(
-          (result) => ({ feature: f.name, id: f.id, ok: true, result }),
-          (error) => ({ feature: f.name, id: f.id, ok: false, error: error.message }),
-        ),
-      ),
-    );
+    const deliveries = [];
+    for (const f of [...this.#features].filter((f) => f.user === user && f.on.includes(event))) {
+      try {
+        deliveries.push({ feature: f.name, id: f.id, ok: true, result: await f._invoke("event", event, payload) });
+      } catch (error) {
+        deliveries.push({ feature: f.name, id: f.id, ok: false, error: error.message });
+      }
+    }
+    return deliveries;
   }
 
   /** Every command available to a user, for your command palette or menu. */
@@ -231,8 +233,11 @@ class Surface {
 
 class Feature {
   logs = [];
+  stats = { installedAt: new Date().toISOString(), runs: 0, failures: 0, lastRunAt: null, byEntry: {} };
+  #source;
 
-  constructor({ surface, sandbox, user, grant, shape, name, id }) {
+  constructor({ surface, sandbox, user, grant, shape, name, source, id }) {
+    this.#source = source;
     this.id = id;
     this.surface = surface;
     this.sandbox = sandbox;
@@ -249,7 +254,71 @@ class Feature {
     if (!this.commands.includes(command)) {
       return Promise.reject(new Error(`${this.name} has no command "${command}". It has: ${this.commands.join(", ") || "none"}`));
     }
-    return this.sandbox.invoke("command", command, input);
+    return this._invoke("command", command, input);
+  }
+
+  async _invoke(kind, name, payload) {
+    const key = `${kind}:${name}`;
+    this.stats.runs++;
+    this.stats.lastRunAt = new Date().toISOString();
+    this.stats.byEntry[key] = (this.stats.byEntry[key] ?? 0) + 1;
+    try {
+      return await this.sandbox.invoke(kind, name, payload);
+    } catch (error) {
+      this.stats.failures++;
+      throw error;
+    }
+  }
+
+  /**
+   * Package this feature as a proposal for the app's maintainers: what it does,
+   * what it touches, how it was actually used, and its code. They can integrate
+   * it, take inspiration from it, or throw it away.
+   *
+   * @param {{ why?: string, request?: string }} [context]  Why it was built; a link to the original request.
+   */
+  giveBack({ why, request } = {}) {
+    const s = this.surface;
+    const calls = new Map();
+    for (const e of s.auditLog) {
+      if (e.featureId !== this.id) continue;
+      const row = calls.get(e.capability) ?? { calls: 0, failures: 0 };
+      row.calls++;
+      if (!e.ok) row.failures++;
+      calls.set(e.capability, row);
+    }
+    const scopeOf = (name) => s.capabilities[name]?.scope ?? name;
+    const touches = this.needs
+      .map((n) => `| \`${n}\` | \`${scopeOf(n)}\` | ${calls.get(n)?.calls ?? 0} | ${calls.get(n)?.failures ?? 0} |`)
+      .join("\n");
+    const entries = Object.entries(this.stats.byEntry).map(([k, n]) => `${k.replace(":", " ")} ×${n}`).join(", ") || "none yet";
+    return `# Feature proposal: ${this.name}
+
+> Built on ${s.name} (surface ${s.version}, ${SPEC}) and given back by its author.
+> Maintainers: integrate it, take inspiration from it, or close it. It runs sandboxed today and needs nothing from you.
+${why ? `\n**Why:** ${why}\n` : ""}${request ? `\n**Original request:** ${request}\n` : ""}
+## What it does
+
+- **Commands:** ${this.commands.map((c) => `"${c}"`).join(", ") || "none"}
+- **Reacts to:** ${this.on.map((e) => `\`${e}\``).join(", ") || "nothing"}
+
+## What it touches
+
+| Capability | Scope | Calls | Failures |
+| --- | --- | --- | --- |
+${touches || "| — | — | — | — |"}
+
+## Real use
+
+- Installed ${this.stats.installedAt}, last run ${this.stats.lastRunAt ?? "never"}
+- ${this.stats.runs} run${this.stats.runs === 1 ? "" : "s"}, ${this.stats.failures} failed: ${entries}
+
+## Code
+
+\`\`\`js
+${this.#source.trim()}
+\`\`\`
+`;
   }
 
   uninstall() {

@@ -1,8 +1,8 @@
-# Graft Specification — `graft/0.1` (draft)
+# The Graft Protocol — `graft/0.1` (draft)
 
-Graft is a protocol, not just a library. This document defines it so that any
-host language (Node today, Python next) can implement it, and any feature runs
-on any conforming host.
+Graft is a protocol, not just a library. This document defines the Graft
+Protocol so that any host language (Node today, Python next) can implement it,
+and any feature runs on any Graft-compatible host.
 
 The key words MUST, SHOULD and MAY are used as in RFC 2119.
 
@@ -70,7 +70,7 @@ Inside the sandbox, the host provides:
 
 ## 4. Sandbox rules
 
-A conforming host MUST guarantee:
+A Graft-compatible host MUST guarantee:
 
 1. **No ambient authority.** No network, file system, module imports, timers,
    or host objects. The `graft` bridge is the only way out.
@@ -132,14 +132,32 @@ MUST be bounded.
 `emit(event, payload, { user })` MUST deliver only to features installed by
 `user`. A host MUST NOT broadcast one user's event to another user's features.
 
+Handlers for the same event MUST run one at a time, in install order, so
+features that react to the same event never race each other.
+
 ## 8. Conformance
 
-A host SDK conforms if it passes the conformance suite. Today that's
+A host SDK is Graft-compatible if it passes the conformance suite. Today that's
 `test/graft.test.js` in the reference implementation. It will move to a
 language-neutral suite of feature files and expected outcomes, so a Python SDK
 can run the same cases.
 
 ## Open questions for 0.2
+
+Most of these came from the Actual Budget proof of concept, where an agent
+built six features from the contract alone (see `examples/actual-budget/RESULTS.md`).
+
+- **Network as a granted capability:** `net.fetch`, limited to an allowlist of
+  domains per grant. Needed for AI and integrations, without ambient network.
+- **Scheduled events:** for example `month.started` or a cron-style timer, for
+  recurring work like depreciation or a nightly sync.
+- **Feature storage:** a small per-feature key-value store for settings and
+  learned state. Agents otherwise smuggle settings into the host's data (for
+  example, transaction notes).
+- **Command input shapes:** commands declare their input the way capabilities
+  do, so hosts can render a form and agents can call them correctly.
+- **"Before" hooks:** events that let a feature act before the host commits a
+  change (for example, before an import creates new payees), not only after.
 
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.

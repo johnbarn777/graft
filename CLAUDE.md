@@ -6,6 +6,9 @@ and their coding agents can safely build features on them. Read
 
 ## Principles (these decide close calls)
 
+- **Agent-centric, always.** Most features will be written by agents. GRAFT.md
+  must be enough on its own, every error must name the fix, and every step of
+  the loop (write, try, give back) must be drivable by an agent.
 - **Ease of use is the product.** Every API addition must make the ten-line
   example no longer. Prefer a sensible default over a new option.
 - **Three nouns: Surface, Feature, Grant.** Adding a fourth needs a strong case.

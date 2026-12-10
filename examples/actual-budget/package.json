@@ -1,0 +1,8 @@
+{
+  "name": "graft-actual-budget-poc",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@actual-app/api": "^26.12.0"
+  }
+}

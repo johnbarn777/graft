@@ -1,5 +1,8 @@
 # Architecture
 
+This describes the reference Node SDK. The rules every Graft-compatible host
+follows are in [the Graft Protocol](SPEC.md).
+
 ## Three nouns
 
 | Noun | Who writes it | What it is |
@@ -70,10 +73,17 @@ it in a repo, point Claude or any agent at it, and ask for a feature.
 ## Lifecycle
 
 ```
-describe ──▶ write feature ──▶ install (grant) ──▶ run command / receive event ──▶ uninstall
- GRAFT.md      agent or human     checks needs,        sandboxed, audited
-                                  scopes, policy
+describe ──▶ write ──▶ try ──▶ install (grant) ──▶ run / receive events ──▶ give back
+GRAFT.md     agent     dev mode   needs, scopes,     sandboxed, audited     proposal for
+                       on sample  policy                                    maintainers
+                       data
 ```
+
+**Give back.** `feature.giveBack({ why, request })` packages a feature as a
+Markdown proposal for the app's maintainers: what it does, the capabilities and
+scopes it touches, how often it actually ran and failed (from the audit log),
+and its code. Maintainers integrate it, take inspiration from it, or throw it
+away. Until they decide, it costs them nothing.
 
 ## What v0 is and isn't
 
@@ -95,3 +105,19 @@ sandboxes next to the app. That's enough to prove the model end to end.
    contract.
 6. **Scaffolding.** `npx graft new feature` and `npx graft add` to cut setup to
    one command on each side.
+7. **Graft on Graft (dogfooding).** After the Actual Budget proof of concept,
+   Graft opens a surface on its own tooling. Its extensions are ordinary
+   sandboxed features, under the same needs, grants and audit as any other.
+   Candidate seams:
+   - policy checks that run before install (for example, flag any feature that
+     wants `transactions:write`);
+   - audit exporters;
+   - give-back formatters that file proposals as GitHub issues or Linear
+     tickets (these need the planned 0.2 network capability);
+   - dev-mode helpers for the try runner, such as custom sample data.
+
+   Pair this with a language-neutral conformance suite (feature files plus
+   expected outcomes), so "Graft-compatible" is proven by a second
+   implementation, not just by the reference SDK's own tests. A protocol that
+   tells every app to open seams should open its own, and building it tests
+   whether the protocol is general.

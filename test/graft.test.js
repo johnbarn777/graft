@@ -224,3 +224,18 @@ test("review: logs are bounded and features get host-assigned ids", async () => 
   a.uninstall();
   b.uninstall();
 });
+
+test("giveBack packages a feature for maintainers with real usage", async () => {
+  const { s } = app();
+  const src = feature(`export const needs = ["echo"]; export const commands = { go: (i) => graft.echo({ text: i.t }) };`);
+  const f = await s.install(src, { user: "u", grant: ["basic"] });
+  await f.run("go", { t: "a" });
+  await f.run("go", { t: 1 }).catch(() => {});
+  const md = f.giveBack({ why: "I needed it", request: "https://example.com/issues/1" });
+  assert.match(md, /# Feature proposal: T/);
+  assert.match(md, /\| `echo` \| `basic` \| 2 \| 1 \|/);
+  assert.match(md, /2 runs, 1 failed/);
+  assert.match(md, /I needed it/);
+  assert.ok(md.includes(src.trim()));
+  f.uninstall();
+});
