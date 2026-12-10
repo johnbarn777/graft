@@ -1,5 +1,7 @@
 # Vision
 
+> **MCP lets agents use apps. Graft lets agents extend them.**
+
 ## The thesis
 
 Software used to be finished goods. You bought it, and you waited for the vendor
@@ -78,17 +80,81 @@ We follow three rules, borrowed from the best of Apple:
 3. **Meet people where they are.** Features are plain JavaScript. The contract
    is a Markdown file an agent can read. Errors say what to do next.
 
+## Today, extensibility is a luxury
+
+The incumbents prove people will pay to extend software. But they sell
+extensibility as a premium: Salesforce's custom code needs its upper editions,
+ServiceNow licenses custom apps separately, and Shopify reserves its deepest
+hooks for Plus. Each needs its own language and certified specialists.
+
+Graft's job is to make extensibility ordinary: available on every product, in
+plain JavaScript, and written by an agent from one Markdown file.
+
+## A protocol, not a product
+
+Graft is a specification ([SPEC.md](SPEC.md)) with reference SDKs, the way LSP
+and MCP are. A protocol is what turns a tool into a category: once a surface
+publishes a Graft contract, every agent and every feature can work with it.
+Features are always JavaScript, whatever language the host is written in, so
+the same feature runs on a Node host or a Python host.
+
+## Who it's for, in order
+
+1. **Open source, to spread the standard.** Free forever. Prove it on popular
+   projects' "won't fix" backlogs: the long tail of requests maintainers
+   rightly refuse to put in the core.
+2. **Software companies, as the business.** Mid-market SaaS companies that get
+   flooded with requests and can't afford a platform team. Graft gives them
+   what Salesforce charges for, as a revenue line of their own.
+3. **Teams stuck on locked platforms, through portability.** See below.
+
+We recommend the model that grew Shopify's ecosystem to companies adopting
+Graft: **extending is free, and only the deepest seams are premium.** The
+`canGrant` policy is how a company draws that line.
+
 ## Business model
 
 | Tier | For | Price |
 | --- | --- | --- |
-| **Open** | Open-source projects and individuals | Free, forever (Apache-2.0 core) |
+| **Open** | Open-source projects and individuals | Free, forever (Apache-2.0) |
 | **Team** | Companies opening their product to their users | Per active surface |
 | **Enterprise** | Companies whose customers build on them, and the IT teams doing it | Contract |
 
-The paid tiers add what companies need to say yes: a hosted feature registry,
-review and approval workflows, SSO, audit export, version migration tooling,
-and a support channel for features built by customers.
+Graft itself is always free to adopt. The paid tiers add what companies need to
+say yes: a hosted feature registry, review and approval workflows, SSO, audit
+export, version migration tooling, and a support channel for features built by
+customers.
+
+## Opening locked platforms: portability, not reselling
+
+The sharpest pain sits with teams on Salesforce, ServiceNow and their peers.
+Their lock-in isn't really the license. It's **years of customizations written
+in the vendor's language**. Switching means rewriting all of them, so nobody
+switches.
+
+**What we won't do: buy licenses on customers' behalf.** These licenses are
+per-seat and non-transferable, and reselling requires the vendor's own partner
+programs. Pooling or brokering seats would breach the vendor's terms. It would
+also make us a reseller the vendor controls, put customer data through us, and
+tie up capital in enterprise contracts. The real blocker, fear of an unknown
+vendor, is better answered by design:
+
+- **Runs in the customer's environment.** Graft is open source and
+  self-hosted, so there's nothing new to trust with data.
+- **Uses only access they already pay for**, through the vendor's supported
+  APIs.
+
+**What we will do: standard surfaces with adapters.** Define a neutral surface
+for a category (a CRM surface: `accounts.find`, `contacts.update`, ...) with
+adapters for Salesforce, HubSpot and open-source alternatives. A feature written
+against the standard surface runs on any of them. Once customizations are
+portable, switching costs collapse, and competition returns to the market.
+Terraform did this for clouds and SQL did it for databases.
+
+The hard parts, stated plainly: standard surfaces tend toward the lowest common
+denominator, so they need escape hatches for vendor-specific depth. And vendors
+can restrict or reprice their APIs. This path comes after the protocol is
+proven.
 
 ## The honest risks
 
@@ -103,8 +169,12 @@ Writing these down so we design against them, not around them.
 - **Support burden.** Companies fear owning bugs in code they didn't write.
   The answer is a clear line: the company supports the *surface*, the author
   supports the *feature*. Enterprise tiers move that line, for a price.
-- **Incumbents.** Salesforce, Atlassian and Shopify already sell this. The open
-  space is everyone else: the mid-market SaaS company and the internal tool
-  that can't afford a platform team.
+- **Incumbents profit from the gate.** Platforms that sell extensibility as a
+  premium are the least likely to adopt Graft, since it cuts into that revenue.
+  We don't sell to them first. We make their customers' work portable.
+- **Surface design is the real work.** Graft makes the plumbing trivial, but a
+  badly chosen surface makes every feature on it bad. Helping companies design
+  surfaces (templates, an agent that proposes one from a codebase) may matter
+  more than the runtime.
 - **Security is the first question every buyer asks.** One sandbox escape ends
   the company. The sandbox is non-negotiable and gets the most scrutiny.

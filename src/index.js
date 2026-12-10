@@ -1,1 +1,1 @@
-export { surface } from "./surface.js";
+export { surface, SPEC } from "./surface.js";

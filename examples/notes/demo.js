@@ -5,7 +5,8 @@ const here = new URL(".", import.meta.url);
 const read = (file) => readFile(new URL(file, here), "utf8");
 
 await writeFile(new URL("GRAFT.md", here), notes.describe());
-console.log("Wrote examples/notes/GRAFT.md, the contract a coding agent reads.\n");
+await writeFile(new URL("graft.json", here), JSON.stringify(notes.contract, null, 2) + "\n");
+console.log("Wrote examples/notes/GRAFT.md (for agents) and graft.json (for tools).\n");
 
 console.log("— Ana installs TODO tagger, granting notes:read, notes:write and ai");
 const tagger = await notes.install(await read("features/todo-tagger.js"), {

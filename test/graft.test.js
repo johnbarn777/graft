@@ -138,7 +138,7 @@ test("review: '*' expands to real scopes, each checked by policy", async () => {
 });
 
 test("review: async or throwing policies fail closed", async () => {
-  for (const canGrant of [async () => false, () => "yes", () => { throw new Error("db down"); }]) {
+  for (const canGrant of [async () => false, () => "yes", () => { throw new Error("db down"); }, () => new Promise(() => {})]) {
     const { s } = app({ canGrant });
     await assert.rejects(s.install(feature(""), { user: "u", grant: ["basic"] }), /isn't allowed/);
   }

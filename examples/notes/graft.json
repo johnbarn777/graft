@@ -1,0 +1,46 @@
+{
+  "spec": "graft/0.1",
+  "name": "Notes",
+  "about": "A simple notes app. Each user has their own notes, each with an id, a title and a body.",
+  "version": "1.0.0",
+  "capabilities": [
+    {
+      "name": "notes.list",
+      "does": "List the user's notes.",
+      "scope": "notes:read",
+      "input": {}
+    },
+    {
+      "name": "notes.get",
+      "does": "Get one note by id.",
+      "scope": "notes:read",
+      "input": {
+        "id": "string"
+      }
+    },
+    {
+      "name": "notes.update",
+      "does": "Change a note's title and/or body. Returns the updated note.",
+      "scope": "notes:write",
+      "input": {
+        "id": "string",
+        "title": "string?",
+        "body": "string?"
+      }
+    },
+    {
+      "name": "ai.summarize",
+      "does": "Summarize text in one line using Notes' own model.",
+      "scope": "ai",
+      "input": {
+        "text": "string"
+      }
+    }
+  ],
+  "events": [
+    {
+      "name": "note.saved",
+      "means": "The user saved a note. Payload: `{ id, title, body }`."
+    }
+  ]
+}

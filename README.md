@@ -2,6 +2,8 @@
 
 **Let people grow their own features on your app. Keep your roots.**
 
+*MCP lets agents use apps. Graft lets agents extend them.*
+
 Coding agents mean anyone can write a feature in minutes. What they can't do is
 put it in *your* product. Graft is the safe place to put it: you open a few
 seams, your users (and your customers' IT teams) build on them, and your
@@ -93,8 +95,9 @@ being stopped.
 
 - [Vision](docs/VISION.md): why this should exist, who it's for, how it makes money, and the honest risks.
 - [Architecture](docs/ARCHITECTURE.md): the three nouns, the trust model, and the roadmap.
+- [Spec](docs/SPEC.md): the `graft/0.1` protocol any host SDK implements, so features run on any conforming host.
 
 ## Status
 
-Early. v0 is an embeddable Node library that proves the model end to end.
+Early. v0 is the reference Node SDK and a draft spec. A Python SDK is next.
 Free and open source under Apache-2.0, forever.

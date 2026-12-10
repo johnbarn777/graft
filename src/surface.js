@@ -5,6 +5,8 @@ import { renderGuide } from "./describe.js";
 const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
 const AUDIT_KEEP = 1000;
 const LOGS_KEEP = 100;
+const POLICY_MS = 2000;
+export const SPEC = "graft/0.1";
 const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
 
 /**
@@ -64,6 +66,7 @@ class Surface {
   /** The contract as JSON, for tools. */
   get contract() {
     return {
+      spec: SPEC,
       name: this.name,
       about: this.about,
       version: this.version,
@@ -176,10 +179,14 @@ class Surface {
   }
 
   async #allowed(user, scope) {
+    let timer;
+    const tooSlow = new Promise((resolve) => (timer = setTimeout(resolve, POLICY_MS, false)));
     try {
-      return (await this.canGrant(user, scope)) === true;
+      return (await Promise.race([Promise.resolve().then(() => this.canGrant(user, scope)), tooSlow])) === true;
     } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
