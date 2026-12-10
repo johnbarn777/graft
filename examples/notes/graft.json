@@ -1,5 +1,5 @@
 {
-  "spec": "graft/0.1",
+  "spec": "graft/0.2",
   "name": "Notes",
   "about": "A simple notes app. Each user has their own notes, each with an id, a title and a body.",
   "version": "1.0.0",
@@ -42,5 +42,40 @@
       "name": "note.saved",
       "means": "The user saved a note. Payload: `{ id, title, body }`."
     }
-  ]
+  ],
+  "builtins": [
+    {
+      "name": "time.now",
+      "does": "The current time where the app runs: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", timeZone }. Use this instead of new Date(), which may be UTC.",
+      "input": {}
+    },
+    {
+      "name": "storage.get",
+      "does": "Read a value this feature saved, or null.",
+      "input": {
+        "key": "string"
+      }
+    },
+    {
+      "name": "storage.set",
+      "does": "Save a JSON value under a key. Private to this feature and user; 256 KB in total.",
+      "input": {
+        "key": "string",
+        "value": "any"
+      }
+    },
+    {
+      "name": "storage.delete",
+      "does": "Delete a saved key.",
+      "input": {
+        "key": "string"
+      }
+    },
+    {
+      "name": "storage.keys",
+      "does": "List the keys this feature saved.",
+      "input": {}
+    }
+  ],
+  "network": []
 }

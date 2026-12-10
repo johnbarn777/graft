@@ -1,0 +1,153 @@
+// Built-in capabilities and events every Graft-compatible host provides
+// (Graft Protocol 0.2): time, per-feature storage, granted network access,
+// and scheduled events. Hosts don't write these; they only switch on network
+// and scheduling.
+
+export const RESERVED_CAPABILITY_PREFIXES = ["net.", "storage.", "time."];
+export const RESERVED_EVENT_PREFIX = "every.";
+
+export const STORAGE_MAX_BYTES = 256 * 1024;
+export const FETCH_MAX_BYTES = 1024 * 1024;
+const KEY = /^[\w.:-]{1,200}$/;
+const NO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+export const BUILTIN_CAPABILITIES = {
+  "time.now": {
+    does: "The current time where the app runs: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", timeZone }. Use this instead of new Date(), which may be UTC.",
+    input: {},
+  },
+  "storage.get": { does: "Read a value this feature saved, or null.", input: { key: "string" } },
+  "storage.set": { does: `Save a JSON value under a key. Private to this feature and user; ${STORAGE_MAX_BYTES / 1024} KB in total.`, input: { key: "string", value: "any" } },
+  "storage.delete": { does: "Delete a saved key.", input: { key: "string" } },
+  "storage.keys": { does: "List the keys this feature saved.", input: {} },
+  "net.fetch": {
+    does:
+      "Make an HTTPS request to a domain this feature declared in `network` and the user granted. " +
+      "Returns { status, ok, headers, body } with body as text (parse JSON yourself). Redirects are not followed: " +
+      "a 3xx comes back with headers.location.",
+    input: { url: "string", method: "string?", headers: "object?", body: "string?" },
+  },
+};
+
+export const TIME_EVENTS = {
+  "every.hour": "Fires once at the start of every hour. Payload: `{ at, day, month, hour }`.",
+  "every.day": "Fires once at the start of every day. Payload: `{ at, day, month, hour }`.",
+  "every.month": "Fires once at the start of every month. Payload: `{ at, day, month, hour }`.",
+};
+
+const pad = (n) => String(n).padStart(2, "0");
+
+export function clockOf(date) {
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const hour = pad(date.getHours());
+  return {
+    payload: { at: date.toISOString(), day, month: day.slice(0, 7), hour },
+    periods: { "every.hour": `${day}T${hour}`, "every.day": day, "every.month": day.slice(0, 7) },
+  };
+}
+
+export function timeNow(date = new Date()) {
+  const { payload } = clockOf(date);
+  return { at: payload.at, day: payload.day, month: payload.month, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+}
+
+/** Per-feature key-value storage over a host-provided store with get(key) and set(key, text). */
+export function createStorage(store) {
+  const locks = new Map();
+  return (namespace, op, input, fail) => {
+    const run = (locks.get(namespace) ?? Promise.resolve()).then(async () => {
+      if ("key" in input && (!KEY.test(input.key) || NO_KEYS.has(input.key))) {
+        fail(`${op}: keys are 1–200 letters, digits, or . _ : -`);
+      }
+      const raw = await store.get(namespace);
+      const data = Object.assign(Object.create(null), raw ? JSON.parse(raw) : {});
+      if (op === "storage.get") return Object.hasOwn(data, input.key) ? data[input.key] : null;
+      if (op === "storage.keys") return Object.keys(data);
+      if (op === "storage.delete") delete data[input.key];
+      if (op === "storage.set") data[input.key] = input.value;
+      const text = JSON.stringify(data);
+      if (text.length > STORAGE_MAX_BYTES) fail(`storage.set: this feature's storage would exceed ${STORAGE_MAX_BYTES / 1024} KB`);
+      await store.set(namespace, text);
+      return { ok: true };
+    });
+    locks.set(namespace, run.catch(() => {}));
+    return run;
+  };
+}
+
+/** A host pattern is "example.com" or "*.example.com": lowercase, no scheme, port or path. */
+export function isHostPattern(pattern) {
+  return typeof pattern === "string" && /^(\*\.)?([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(pattern);
+}
+
+export function hostMatches(host, pattern) {
+  return pattern.startsWith("*.") ? host.endsWith(pattern.slice(1)) : host === pattern;
+}
+
+/** Is everything `pattern` can match also matched by one of `allowed`? */
+export function isCovered(pattern, allowed) {
+  const base = pattern.startsWith("*.") ? pattern.slice(1) : pattern;
+  return allowed.some((a) => a === pattern || (a.startsWith("*.") && base.endsWith(a.slice(1)) && base !== a.slice(1)));
+}
+
+const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);
+const BLOCKED_HEADERS = new Set(["cookie", "host", "proxy-authorization", "connection", "content-length", "transfer-encoding"]);
+
+/** Validate a net.fetch request; returns { url, host, init } or calls fail(). */
+export function prepareFetch(input, fail) {
+  let url;
+  try {
+    url = new URL(input.url);
+  } catch {
+    fail("net.fetch: url is not a valid URL");
+  }
+  if (url.protocol !== "https:") fail("net.fetch: only https:// URLs are allowed");
+  if (url.username || url.password) fail("net.fetch: URLs can't contain credentials");
+  if (url.port && url.port !== "443") fail("net.fetch: only the default HTTPS port is allowed");
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  const method = (input.method ?? "GET").toUpperCase();
+  if (!METHODS.has(method)) fail(`net.fetch: method must be one of ${[...METHODS].join(", ")}`);
+  if (input.body !== undefined && (method === "GET" || method === "HEAD")) fail(`net.fetch: a ${method} request can't have a body`);
+  const headers = {};
+  for (const [name, value] of Object.entries(input.headers ?? {})) {
+    if (typeof value !== "string") fail(`net.fetch: header "${name}" must be a string`);
+    if (BLOCKED_HEADERS.has(name.toLowerCase())) fail(`net.fetch: the "${name}" header isn't allowed`);
+    headers[name] = value;
+  }
+  return { url, host, init: { method, headers, body: input.body, redirect: "manual", credentials: "omit" } };
+}
+
+/** Run a prepared request with a timeout and a cap on the response size. */
+export async function runFetch(fetchImpl, { url, host, init }, ms) {
+  let response;
+  try {
+    response = await fetchImpl(url.href, { ...init, signal: AbortSignal.timeout(ms) });
+  } catch (error) {
+    const reason = error?.name === "TimeoutError" || error?.name === "AbortError" ? "timed out" : (error?.cause?.code ?? "failed");
+    throw new Error(`net.fetch: request to ${host} ${reason}`);
+  }
+  const body = await readCapped(response, FETCH_MAX_BYTES, host);
+  const headers = {};
+  response.headers.forEach((value, name) => {
+    if (name !== "set-cookie") headers[name] = value;
+  });
+  return { status: response.status, ok: response.ok, headers, body };
+}
+
+async function readCapped(response, max, host) {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`net.fetch: response from ${host} is larger than ${max / 1024 / 1024} MB`);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}

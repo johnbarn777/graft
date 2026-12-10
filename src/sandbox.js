@@ -32,6 +32,7 @@ const DESCRIBE = `JSON.stringify({
   needs: Array.isArray(__graft_feature.needs) ? __graft_feature.needs.map(String) : [],
   commands: Object.keys(__graft_feature.commands || {}),
   on: Object.keys(__graft_feature.on || {}),
+  network: Array.isArray(__graft_feature.network) ? __graft_feature.network.map(String) : [],
 })`;
 
 /**

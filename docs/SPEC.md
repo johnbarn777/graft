@@ -1,4 +1,4 @@
-# The Graft Protocol — `graft/0.1` (draft)
+# The Graft Protocol — `graft/0.2` (draft)
 
 Graft is a protocol, not just a library. This document defines the Graft
 Protocol so that any host language (Node today, Python next) can implement it,
@@ -21,7 +21,7 @@ Every surface MUST be describable as a contract, published as JSON
 
 ```json
 {
-  "spec": "graft/0.1",
+  "spec": "graft/0.2",
   "name": "Notes",
   "about": "One or two sentences about the app.",
   "version": "1.0.0",
@@ -31,12 +31,23 @@ Every surface MUST be describable as a contract, published as JSON
   ],
   "events": [
     { "name": "note.saved", "means": "The user saved a note. Payload: { id, title, body }." }
-  ]
+  ],
+  "builtins": [ { "name": "storage.get", "does": "...", "input": { "key": "string" } } ],
+  "network": ["api.anthropic.com"]
 }
 ```
 
+`events` includes the scheduled events (section 8) when the host runs them.
+`builtins` lists the built-in capabilities the host offers; `net.fetch` appears
+only if `network` is non-empty.
+
 - **Names:** capability names MUST match `^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$`. The
-  name `call`, and names starting with `call.`, are reserved.
+  name `call`, and names starting with `call.`, `net.`, `storage.` or `time.`,
+  are reserved. Event names starting with `every.` are reserved.
+- **Network:** domains features may be granted. Each entry is a lowercase host
+  (`api.example.com`) or a wildcard for its subdomains (`*.example.com`, which
+  does not match `example.com` itself). No schemes, ports, paths or IP
+  addresses. Empty by default.
 - **Scope:** a string. If omitted, it defaults to the capability name.
 - **Input:** an object that maps each field to one of `string`, `number`,
   `boolean`, `object`, `array` or `any`. A `?` suffix marks a field optional.
@@ -56,7 +67,8 @@ WebAssembly).
 
 ```js
 export const name = "TODO tagger";          // optional, display only
-export const needs = ["notes.update"];      // every capability the feature calls
+export const needs = ["notes.update"];      // every host capability the feature calls
+export const network = ["api.example.com"]; // optional: domains it calls with graft.net.fetch
 export const commands = { "Tag": async (input) => { /* ... */ } };
 export const on = { "note.saved": async (payload) => { /* ... */ } };
 ```
@@ -65,6 +77,7 @@ Inside the sandbox, the host provides:
 
 - `graft.<capability>(input)` and `graft.call(name, input)`. These are async
   and return the capability's JSON result.
+- The built-ins of section 8, under the same `graft` object.
 - `console.log`, `console.info`, `console.warn` and `console.error`, which write
   to the feature's log.
 
@@ -73,7 +86,8 @@ Inside the sandbox, the host provides:
 A Graft-compatible host MUST guarantee:
 
 1. **No ambient authority.** No network, file system, module imports, timers,
-   or host objects. The `graft` bridge is the only way out.
+   or host objects. The `graft` bridge is the only way out, and network access
+   exists only through the granted `net.fetch` built-in.
 2. **JSON-only boundary.** Values cross as JSON text. No host object, function
    or prototype enters the sandbox.
 3. **Isolation.** Features cannot reach each other's state. The reference uses
@@ -91,16 +105,21 @@ A Graft-compatible host MUST guarantee:
 `install(source, { user, grant })`:
 
 1. `grant: ["*"]` MUST expand to every scope of the surface before any check.
+   It MUST NOT include network scopes: each domain is granted explicitly as
+   `net:<domain>`.
 2. For each granted scope, the host MUST call the policy
    `canGrant(user, scope)`. Only a literal `true` allows. Errors, other values
    and unresolved promises deny. Policy fails closed.
 3. Every entry in `needs` MUST be an existing capability (an own property, not
    inherited) whose scope was granted.
-4. Every key in `on` MUST be an existing event.
-5. Any failure rejects the install, with a message naming the fix.
+4. Every key in `on` MUST be an existing event. Scheduled events are valid only
+   if the host runs them.
+5. Every entry in `network` MUST be a valid domain pattern, covered by the
+   surface's `network` list, and granted as `net:<entry>`.
+6. Any failure rejects the install, with a message naming the fix.
 
 The host MUST assign each installed feature an id. Feature-chosen names are for
-display only.
+display only, and MUST NOT be used to key storage or permissions.
 
 ## 6. Capability calls
 
@@ -115,6 +134,9 @@ For every call the host MUST check, in order, and audit the outcome:
 6. The input parses as JSON. The keys `__proto__`, `constructor` and
    `prototype` are rejected at any depth.
 7. The input matches the declared shape. Unknown fields are rejected.
+
+Built-ins skip steps 3–5 (they need no `needs` entry or scope), except
+`net.fetch`, which has its own checks in section 8.
 
 Then the host calls the capability with `(input, { user, feature, featureId })`.
 The capability MUST apply the host's normal per-user authorization for `user`.
@@ -135,30 +157,82 @@ MUST be bounded.
 Handlers for the same event MUST run one at a time, in install order, so
 features that react to the same event never race each other.
 
-## 8. Conformance
+## 8. Built-ins
+
+Every Graft-compatible host provides these. They carry no authority over the
+host's data, so they need no grant, with the one exception of the network.
+
+### Time
+
+`time.now` returns `{ at, day, month, timeZone }`, with `day` and `month` in the
+host's local time. Features MUST be told to use it instead of the sandbox clock.
+
+### Storage
+
+`storage.get`, `storage.set`, `storage.delete` and `storage.keys` give each
+feature a private JSON key-value store.
+
+- Storage is keyed by **user and the host's name for the feature**: the `name`
+  passed at install, or, without one, a hash of the source. A feature MUST NOT be
+  able to choose its own storage key.
+- Keys match `^[\w.:-]{1,200}$`, excluding prototype keys. The default quota is
+  256 KB per feature and user.
+- Operations on one store run one at a time.
+- Hosts choose where storage lives. In-memory is allowed but SHOULD be
+  documented as lost on restart.
+
+### Network
+
+`net.fetch({ url, method?, headers?, body? })` returns `{ status, ok, headers, body }`,
+with `body` as text. Before each request, the host MUST check that:
+
+1. the URL is `https:` on the default port, with no credentials in it;
+2. the host matches a domain the feature declared, the user granted as
+   `net:<domain>`, and the surface allows;
+3. `canGrant(user, "net:<domain>")` still returns `true`;
+4. the method is GET, HEAD, POST, PUT, PATCH or DELETE, with no body on GET or
+   HEAD, and no `Cookie`, `Host`, `Proxy-Authorization` or framing headers.
+
+The host MUST NOT follow redirects (a 3xx is returned with its `location`), send
+cookies or ambient credentials, or return `Set-Cookie`. Responses are capped
+(1 MB in the reference) and bounded by the run's time limit. Each request is
+audited like any capability call.
+
+### Scheduled events
+
+When the host enables scheduling, features may listen for `every.hour`,
+`every.day` and `every.month`, with payload `{ at, day, month, hour }` in local
+time.
+
+- An event fires once per period, starting with the first period after install.
+- A period missed while the host was down fires once, not once per missed
+  period.
+- Deliveries follow install order and act as each feature's own user.
+
+## 9. Conformance
 
 A host SDK is Graft-compatible if it passes the conformance suite. Today that's
-`test/graft.test.js` in the reference implementation. It will move to a
+`test/graft.test.js` and `test/builtins.test.js` in the reference implementation. It will move to a
 language-neutral suite of feature files and expected outcomes, so a Python SDK
 can run the same cases.
 
-## Open questions for 0.2
+## Changes in 0.2
 
-Most of these came from the Actual Budget proof of concept, where an agent
-built six features from the contract alone (see `examples/actual-budget/RESULTS.md`).
+Network access, storage, time and scheduled events (section 8) came from the
+Actual Budget proof of concept, where an agent built six features from the
+contract alone (see `examples/actual-budget/RESULTS.md`). Event handlers now
+run one at a time in install order.
 
-- **Network as a granted capability:** `net.fetch`, limited to an allowlist of
-  domains per grant. Needed for AI and integrations, without ambient network.
-- **Scheduled events:** for example `month.started` or a cron-style timer, for
-  recurring work like depreciation or a nightly sync.
-- **Feature storage:** a small per-feature key-value store for settings and
-  learned state. Agents otherwise smuggle settings into the host's data (for
-  example, transaction notes).
+## Open questions for 0.3
+
+- **Host-held secrets:** the user stores an API key with the host, and the host
+  adds it to requests for one domain. The feature never sees the key, so it
+  can't leak it anywhere else.
+- **Per-user time zones** for `time.now` and scheduled events.
 - **Command input shapes:** commands declare their input the way capabilities
   do, so hosts can render a form and agents can call them correctly.
 - **"Before" hooks:** events that let a feature act before the host commits a
   change (for example, before an import creates new payees), not only after.
-
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.
 - Surface versioning and deprecation in the contract, plus automated feature

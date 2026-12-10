@@ -1,4 +1,9 @@
+import { createHash } from "node:crypto";
 import { Sandbox } from "./sandbox.js";
+import {
+  BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
+  clockOf, timeNow, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
+} from "./builtins.js";
 import { checkShape, renderShape, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
 
@@ -6,7 +11,7 @@ const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
 const AUDIT_KEEP = 1000;
 const LOGS_KEEP = 100;
 const POLICY_MS = 2000;
-export const SPEC = "graft/0.1";
+export const SPEC = "graft/0.2";
 const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
 
 /**
@@ -23,6 +28,11 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   Company policy: may this user grant this scope? Checked at install and on every call. Only `true` allows.
  * @param {(entry: AuditEntry) => void} [spec.audit]  Called for every capability call.
  * @param {{ ms?: number, memoryMB?: number, calls?: number }} [spec.limits]  Per run of a command or event handler.
+ * @param {string[]} [spec.network]  Domains features may be granted, e.g. ["api.anthropic.com", "*.github.com"]. Default: none.
+ * @param {boolean} [spec.schedule]  Run scheduled events (every.hour, every.day, every.month). Default: false.
+ * @param {{ get(key: string): any, set(key: string, value: string): any }} [spec.store]
+ *   Where feature storage lives. Default: in memory (lost on restart). A Map works; so does any async key-value store.
+ * @param {typeof fetch} [spec.fetch]  The fetch used for net.fetch, e.g. to route through a proxy. Default: global fetch.
  *
  * @typedef {object} Capability
  * @property {string} does                   What it does, in a sentence.
@@ -43,15 +53,29 @@ class Refusal extends Error {}
 class Surface {
   #features = new Set();
   #nextId = 1;
+  #storage;
+  #clock = null;
+  #lastFired = new Map();
   auditLog = [];
 
-  constructor({ name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {} }) {
+  constructor({
+    name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
+    network = [], schedule = false, store = new Map(), fetch = globalThis.fetch,
+  }) {
     if (!name) throw new Error("A surface needs a name");
     for (const [key, cap] of Object.entries(capabilities)) {
       if (!NAME.test(key)) throw new Error(`Capability name "${key}" should look like "notes.list"`);
       if (key === "call" || key.startsWith("call.")) throw new Error(`"call" is reserved; rename capability "${key}"`);
+      const reserved = RESERVED_CAPABILITY_PREFIXES.find((p) => key.startsWith(p));
+      if (reserved) throw new Error(`"${reserved}" names are built in; rename capability "${key}"`);
       if (typeof cap.run !== "function") throw new Error(`Capability "${key}" needs a run(input, who) function`);
       if (!cap.does) throw new Error(`Capability "${key}" needs a one-sentence "does" description`);
+    }
+    for (const event of Object.keys(events)) {
+      if (event.startsWith(RESERVED_EVENT_PREFIX)) throw new Error(`"${RESERVED_EVENT_PREFIX}" events are built in; rename event "${event}"`);
+    }
+    for (const pattern of network) {
+      if (!isHostPattern(pattern)) throw new Error(`network entry "${pattern}" should be a domain like "api.example.com" or "*.example.com"`);
     }
     this.name = name;
     this.about = about;
@@ -61,6 +85,24 @@ class Surface {
     this.canGrant = canGrant;
     this.onAudit = audit;
     this.limits = { ...DEFAULT_LIMITS, ...limits };
+    this.network = [...network];
+    this.schedule = schedule;
+    this.fetchImpl = fetch;
+    this.#storage = createStorage(store);
+    if (schedule) {
+      this.#clock = setInterval(() => this.tick().catch(() => {}), 60_000);
+      this.#clock.unref?.();
+    }
+  }
+
+  /** Built-in capabilities this surface offers, by name. */
+  get builtins() {
+    return Object.fromEntries(Object.entries(BUILTIN_CAPABILITIES).filter(([name]) => name !== "net.fetch" || this.network.length));
+  }
+
+  /** Every event features may listen for, including scheduled ones. */
+  get allEvents() {
+    return { ...this.events, ...(this.schedule ? TIME_EVENTS : {}) };
   }
 
   /** The contract as JSON, for tools. */
@@ -76,7 +118,9 @@ class Surface {
         scope: scopeOf(name, cap),
         input: cap.input ?? {},
       })),
-      events: Object.entries(this.events).map(([name, means]) => ({ name, means })),
+      events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means })),
+      builtins: Object.entries(this.builtins).map(([name, b]) => ({ name, does: b.does, input: b.input })),
+      network: this.network,
     };
   }
 
@@ -92,7 +136,11 @@ class Surface {
 
   /**
    * Install a feature for one user. `grant: ["*"]` means every scope this
-   * surface has, each still subject to `canGrant`.
+   * surface has, each still subject to `canGrant`. Network access is never
+   * included in "*": grant each domain as "net:<domain>".
+   *
+   * Pass a stable `name` so the feature's storage survives updates. Without
+   * one, storage is tied to this exact source code.
    *
    * @param {string} source  The feature's JavaScript (an ES module).
    * @param {{ user: string, grant?: string[], name?: string, limits?: { ms?: number, memoryMB?: number, calls?: number } }} options
@@ -109,7 +157,7 @@ class Surface {
     const sandbox = await Sandbox.create({
       source,
       filename: `${name ?? "feature"}.js`,
-      capabilityNames: Object.keys(this.capabilities),
+      capabilityNames: [...Object.keys(this.capabilities), ...Object.keys(this.builtins)],
       limits: { ...this.limits, ...limits },
       onCall: (capability, input, refusal) =>
         feature
@@ -132,15 +180,26 @@ class Surface {
         if (!granted.has(scope)) throw new Error(`needs "${need}", which requires the "${scope}" scope. Grant it, or remove "${need}" from needs.`);
       }
       for (const event of shape.on) {
-        if (!own(this.events, event)) throw new Error(`listens for "${clip(event, 100)}", but ${this.name} has no such event. Available: ${Object.keys(this.events).join(", ") || "none"}`);
+        if (!own(this.allEvents, event)) {
+          const hint = event.startsWith(RESERVED_EVENT_PREFIX) && !this.schedule ? ` ${this.name} doesn't run scheduled events.` : "";
+          throw new Error(`listens for "${clip(event, 100)}", but ${this.name} has no such event.${hint} Available: ${Object.keys(this.allEvents).join(", ") || "none"}`);
+        }
+      }
+      for (const pattern of shape.network) {
+        if (!isHostPattern(pattern)) throw new Error(`network entry "${clip(pattern, 100)}" should be a domain like "api.example.com"`);
+        if (!isCovered(pattern, this.network)) throw new Error(`wants network access to "${pattern}", which ${this.name} doesn't allow. Allowed: ${this.network.join(", ") || "none"}`);
+        if (!granted.has(`net:${pattern}`)) throw new Error(`wants network access to "${pattern}". Grant "net:${pattern}", or remove it from network.`);
       }
     } catch (error) {
       sandbox.dispose();
       throw new Error(`${name ?? shape?.name ?? "Feature"} ${error.message}`);
     }
 
-    feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, id: `f${this.#nextId++}` });
+    const storageKey = `${user}\u0000${name ? `name:${name}` : `source:${createHash("sha256").update(source).digest("hex")}`}`;
+    feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id: `f${this.#nextId++}` });
     this.#features.add(feature);
+    const { periods } = clockOf(new Date());
+    for (const event of feature.on) if (event in TIME_EVENTS) this.#lastFired.set(`${feature.id}|${event}`, periods[event]);
     return feature;
   }
 
@@ -176,8 +235,39 @@ class Surface {
     return [...this.#features].filter((f) => f.user === user);
   }
 
+  /**
+   * Fire any scheduled events that are due. Runs every minute on its own when
+   * `schedule: true`; call it yourself to drive time from your own scheduler or tests.
+   * Missed periods fire once, not once per missed period.
+   */
+  async tick(now = new Date()) {
+    const { payload, periods } = clockOf(now);
+    const deliveries = [];
+    for (const f of [...this.#features]) {
+      for (const event of f.on) {
+        if (!(event in TIME_EVENTS)) continue;
+        const key = `${f.id}|${event}`;
+        if (this.#lastFired.get(key) === periods[event]) continue;
+        this.#lastFired.set(key, periods[event]);
+        try {
+          deliveries.push({ feature: f.name, id: f.id, event, ok: true, result: await f._invoke("event", event, payload) });
+        } catch (error) {
+          deliveries.push({ feature: f.name, id: f.id, event, ok: false, error: error.message });
+        }
+      }
+    }
+    return deliveries;
+  }
+
+  /** Stop the scheduler. */
+  close() {
+    if (this.#clock) clearInterval(this.#clock);
+    this.#clock = null;
+  }
+
   _forget(feature) {
     this.#features.delete(feature);
+    for (const event of Object.keys(TIME_EVENTS)) this.#lastFired.delete(`${feature.id}|${event}`);
   }
 
   async #allowed(user, scope) {
@@ -197,20 +287,18 @@ class Surface {
     const entry = { at: new Date().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, capability: clip(capability, 100), ok: false, ms: 0 };
     try {
       if (refusal) throw new Refusal(refusal);
+      if (NAME.test(capability) && own(this.builtins, capability)) {
+        const result = await this.#builtin(feature, capability, parseInput(capability, rawInput));
+        entry.ok = true;
+        return result;
+      }
       const cap = NAME.test(capability) ? own(this.capabilities, capability) : undefined;
       if (!cap) throw new Refusal(`${this.name} has no capability "${clip(capability, 100)}"`);
       if (!feature.needs.includes(capability)) throw new Refusal(`Add "${capability}" to this feature's needs to use it`);
       const scope = scopeOf(capability, cap);
       if (!feature.grant.has(scope)) throw new Refusal(`"${capability}" requires the "${scope}" scope, which wasn't granted`);
       if (!(await this.#allowed(feature.user, scope))) throw new Refusal(`${feature.user} is no longer allowed to use "${scope}"`);
-      let input;
-      let forbidden = null;
-      try {
-        input = JSON.parse(rawInput, (key, value) => (FORBIDDEN.has(key) ? ((forbidden = key), undefined) : value));
-      } catch {
-        throw new Refusal(`${capability}: input must be JSON`);
-      }
-      if (forbidden) throw new Refusal(`${capability}: field name "${forbidden}" is not allowed`);
+      const input = parseInput(capability, rawInput);
       const problem = checkShape(input, cap.input ?? {});
       if (problem) throw new Refusal(`${capability}: ${problem}`);
       const result = await cap.run(input, { user: feature.user, feature: feature.name, featureId: feature.id });
@@ -229,6 +317,35 @@ class Surface {
       } catch {}
     }
   }
+
+  async #builtin(feature, name, input) {
+    const problem = checkShape(input, BUILTIN_CAPABILITIES[name].input);
+    if (problem) throw new Refusal(`${name}: ${problem}`);
+    const fail = (message) => {
+      throw new Refusal(message);
+    };
+    if (name === "time.now") return timeNow();
+    if (name.startsWith("storage.")) return this.#storage(feature.storageKey, name, input, fail);
+    const request = prepareFetch(input, fail);
+    const pattern = feature.network.find((p) => hostMatches(request.host, p) && feature.grant.has(`net:${p}`));
+    if (!pattern || !this.network.some((p) => hostMatches(request.host, p))) {
+      fail(`net.fetch: ${request.host} isn't allowed for this feature. Add it to network and grant "net:${request.host}"${this.network.length ? ` (${this.name} allows: ${this.network.join(", ")})` : ""}`);
+    }
+    if (!(await this.#allowed(feature.user, `net:${pattern}`))) fail(`${feature.user} is no longer allowed to use "net:${pattern}"`);
+    return runFetch(this.fetchImpl, request, this.limits.ms);
+  }
+}
+
+function parseInput(capability, rawInput) {
+  let forbidden = null;
+  let input;
+  try {
+    input = JSON.parse(rawInput, (key, value) => (FORBIDDEN.has(key) ? ((forbidden = key), undefined) : value));
+  } catch {
+    throw new Refusal(`${capability}: input must be JSON`);
+  }
+  if (forbidden) throw new Refusal(`${capability}: field name "${forbidden}" is not allowed`);
+  return input;
 }
 
 class Feature {
@@ -236,8 +353,9 @@ class Feature {
   stats = { installedAt: new Date().toISOString(), runs: 0, failures: 0, lastRunAt: null, byEntry: {} };
   #source;
 
-  constructor({ surface, sandbox, user, grant, shape, name, source, id }) {
+  constructor({ surface, sandbox, user, grant, shape, name, source, storageKey, id }) {
     this.#source = source;
+    this.storageKey = storageKey;
     this.id = id;
     this.surface = surface;
     this.sandbox = sandbox;
@@ -247,6 +365,7 @@ class Feature {
     this.needs = shape.needs;
     this.commands = shape.commands;
     this.on = shape.on;
+    this.network = shape.network;
   }
 
   /** Run one of this feature's commands. */
@@ -288,9 +407,10 @@ class Feature {
       calls.set(e.capability, row);
     }
     const scopeOf = (name) => s.capabilities[name]?.scope ?? name;
-    const touches = this.needs
-      .map((n) => `| \`${n}\` | \`${scopeOf(n)}\` | ${calls.get(n)?.calls ?? 0} | ${calls.get(n)?.failures ?? 0} |`)
-      .join("\n");
+    const touches = [
+      ...this.needs.map((n) => `| \`${n}\` | \`${scopeOf(n)}\` | ${calls.get(n)?.calls ?? 0} | ${calls.get(n)?.failures ?? 0} |`),
+      ...this.network.map((d) => `| \`net.fetch\` → ${d} | \`net:${d}\` | ${calls.get("net.fetch")?.calls ?? 0} | ${calls.get("net.fetch")?.failures ?? 0} |`),
+    ].join("\n");
     const entries = Object.entries(this.stats.byEntry).map(([k, n]) => `${k.replace(":", " ")} ×${n}`).join(", ") || "none yet";
     return `# Feature proposal: ${this.name}
 
