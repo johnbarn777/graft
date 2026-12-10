@@ -265,6 +265,24 @@ thread.
   proposals in `examples/actual-budget/proposals/`. **This is outward-facing:
   only with the owner's explicit go-ahead.**
 
+#### Added 2026-12-09: adoption, sharing and hosts
+
+From [LANDSCAPE.md](LANDSCAPE.md), [ADOPTION.md](ADOPTION.md),
+[SHARING.md](SHARING.md) and [HOSTS.md](HOSTS.md). Where this differs from the
+order above, this is newer.
+
+| Work | Where it goes | Done when |
+| --- | --- | --- |
+| Installed features survive a restart | New, next to phase 6 | A restarted host runs them again with the same grants |
+| Record a hash and origin per install, also in audit entries | New, next to phase 6 | An audit entry says which code ran |
+| Human approval for single writes (capabilities marked read, write, destructive) | Phase 6 | The call fails with "waiting for approval" and succeeds on retry. It never waits inside a run |
+| `graft try` never touches real data | Phase 7 | The shared runner only uses sample data |
+| MCP server for a surface | Phase 9, moved ahead of phase 8 | An agent can read the guide, try and request install; a person approves grants |
+| Surface generator from code, OpenAPI or MCP | New, before phase 11 | A generated Actual surface is compared with the hand-written one |
+| Sharing: `inspect`, install from Git at a commit, update, roll back | Phase 11, before the registry | A second user installs a shared feature with their own grants |
+| Second host | Phase 11: try the ADOPTION.md shortlist (Ghostfolio next) before Excalidraw | One feature built from GRAFT.md alone |
+| Rust SDK | After protocol 0.3 settles, or when a real Rust host asks | It passes every conformance case |
+
 ## 5. Working agreements for agents in this repo
 
 - **Commands:**

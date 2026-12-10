@@ -63,9 +63,12 @@ written. Every part has to work for an agent with no help:
   wrote. Trust comes from the sandbox and the grants, never from someone having
   read the diff.
 
-How Graft differs from MCP: MCP is an agent *operating* an app during a
-conversation. A Graft feature is what the agent *leaves behind*: it's
-installed, runs without an agent present, and stays sandboxed and audited.
+How Graft fits with MCP: **MCP is the way in, Graft is what stays.** An agent
+reaches an app over MCP, and it can even save the code it writes on its own
+side. A Graft feature is different because the *app* holds and runs it: it
+works with no agent present, inside limits the company sets per feature, and
+can be given back. So Graft complements MCP, and every surface should also be
+reachable as an MCP server (planned). See [LANDSCAPE.md](LANDSCAPE.md).
 
 ## Expose, don't open-source
 
@@ -108,14 +111,16 @@ platform each customer shapes to fit.
 
 ## What makes Graft different
 
-Anyone can have this idea. Platforms with plugin systems already exist. Our
-edge is that **it is easy, on both sides, by default**:
+Anyone can have this idea. Platforms with plugin systems already exist, and so
+do libraries and gateways that let agents write code. Our line: **open your own
+app, and you don't have to trust what users or their agents write.** And it is
+**easy, on both sides, by default**:
 
 - **For companies:** one file declares the surface. No platform team, no
   plugin marketplace to build, no new security model to invent.
 - **For users:** describe the feature to your coding agent. The surface
-  explains itself (`GRAFT.md`), so the agent writes a working feature on the
-  first try.
+  explains itself (`GRAFT.md`), so the agent can write a working feature from
+  it alone, trying and fixing as it goes.
 - **For security teams:** features run in a sealed sandbox with no network,
   no file system, and no access beyond what was granted. Every call is logged.
 
@@ -160,6 +165,19 @@ We recommend the model that grew Shopify's ecosystem to companies adopting
 Graft: **extending is free, and only the deepest seams are premium.** The
 `canGrant` policy is how a company draws that line.
 
+## How it spreads
+
+The hard part is getting the first hosts. Start with open-source apps,
+including new stand-ins for paid products, whose users ask for what the paid
+one does. Cut their setup with a surface generator that drafts a surface from
+code or an API spec for a person to review. Details and a shortlist are in
+[ADOPTION.md](ADOPTION.md). Support for more host languages is in
+[HOSTS.md](HOSTS.md).
+
+Features should also spread **between users**. A feature is one file, so it can
+live in a Git repository and be installed by anyone on the same app, with their
+own grants. The design is in [SHARING.md](SHARING.md).
+
 ## Business model
 
 | Tier | For | Price |
@@ -199,6 +217,11 @@ against the standard surface runs on any of them. Once customizations are
 portable, switching costs collapse, and competition returns to the market.
 Terraform did this for clouds and SQL did it for databases.
 
+**We also won't ship a reverse-engineering module.** Vendor terms can forbid
+it (Salesforce's do), official APIs make it unnecessary, and it would cost us
+the trust of the companies we ask to open up. The reasons are in
+[ADOPTION.md](ADOPTION.md).
+
 The hard parts, stated plainly: standard surfaces tend toward the lowest common
 denominator, so they need escape hatches for vendor-specific depth. And vendors
 can restrict or reprice their APIs. This path comes after the protocol is
@@ -217,6 +240,11 @@ Writing these down so we design against them, not around them.
 - **Support burden.** Companies fear owning bugs in code they didn't write.
   The answer is a clear line: the company supports the *surface*, the author
   supports the *feature*. Enterprise tiers move that line, for a price.
+- **Platforms build it themselves.** Notion already hosts custom code, and
+  Cloudflare sells the sandbox. Our answer has to be an open contract that
+  works on any app, with grants and give-back. A sandbox alone is not a moat.
+- **Shipping basics.** Nothing is published, installed features don't survive a
+  restart, and there is no approval of single actions yet.
 - **Incumbents profit from the gate.** Platforms that sell extensibility as a
   premium are the least likely to adopt Graft, since it cuts into that revenue.
   We don't sell to them first. We make their customers' work portable.
