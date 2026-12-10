@@ -226,6 +226,7 @@ async def run_case(c, make_surface=graft.surface):
     fetch_log = {"calls": [], "in_flight": 0, "peak": 0}
     state = {"policy": c["surface"].get("policy", {}), "clock": local_time(c["surface"].get("clock", "2026-12-09T09:00"))}
     marks = {}
+    secret_store = {}
     d = c["surface"]
 
     def build():
@@ -237,6 +238,8 @@ async def run_case(c, make_surface=graft.surface):
             schedule=d.get("schedule", False),
             limits=_limits(d.get("limits")),
             store=store,
+            secrets=d.get("secrets", {}),
+            secret_store=secret_store,
             fetch=fake_fetch(d.get("fetch", []), fetch_log),
             can_grant=lambda user, scope: policy_check(state["policy"], user, scope),
             now=lambda: state["clock"],
@@ -278,6 +281,11 @@ async def run_case(c, make_surface=graft.surface):
                     return [{"feature": alias(x["id"]), "command": x["command"], "does": x["does"], "input": x["input"]}
                             for x in s.commands(step["commands"])]
                 problem = check_outcome(expect, await attempt(commands))
+            elif kind == "secret":
+                sec = step["secret"]
+                problem = check_outcome(expect, await attempt(lambda: s.set_secret(sec.get("user", "u"), sec["name"], sec["value"])))
+            elif kind == "secrets":
+                problem = check_outcome(expect, await attempt(lambda: s.secrets(step["secrets"])))
             elif kind == "uninstall":
                 features.pop(step["uninstall"]).uninstall()
             elif kind == "emit":
@@ -323,12 +331,17 @@ async def run_case(c, make_surface=graft.surface):
                         problem = f"expected {a['count']} audit entries matching {_show(a['where'])}, found {n}"
                     if "atLeast" in a and n < a["atLeast"]:
                         problem = f"expected at least {a['atLeast']} audit entries matching {_show(a['where'])}, found {n}"
+                if "nowhere" in a and a["nowhere"] in json.dumps(entries, ensure_ascii=False, default=str):
+                    problem = f"the audit log must not contain {_show(a['nowhere'])}"
             elif kind == "fetched":
                 f = step["fetched"]
                 if "count" in f and len(fetch_log["calls"]) != f["count"]:
                     problem = f"expected {f['count']} requests to reach the network, got {len(fetch_log['calls'])}"
                 elif "last" in f:
                     problem = mismatch(f["last"], fetch_log["calls"][-1] if fetch_log["calls"] else None, "last request")
+                elif "lastHeaders" in f:
+                    problem = exact(f["lastHeaders"], fetch_log["calls"][-1]["headers"] if fetch_log["calls"] else None,
+                                    "last request's headers")
                 elif "peakAtMost" in f and fetch_log["peak"] > f["peakAtMost"]:
                     problem = f"{fetch_log['peak']} requests were in flight at once; at most {f['peakAtMost']} allowed"
             elif kind == "store":

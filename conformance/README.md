@@ -26,6 +26,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/storage.json` | Section 8, Storage |
 | `cases/time.json` | Section 8, Time |
 | `cases/network.json` | Section 8, Network (a fake network; nothing leaves the machine) |
+| `cases/secrets.json` | Section 8, Secrets: keys the host adds to requests, never shown to features |
 | `cases/schedule.json` | Section 8, Scheduled events (a fake clock) |
 | `cases/surface.json` | Reserved names and allowlist validation |
 
@@ -63,6 +64,7 @@ warning, not a failure.
 | `clock` | The fake clock's start, `"YYYY-MM-DDTHH:MM"` in the host's local time. Default `2026-12-09T09:00`. Time built-ins and scheduled events MUST read this clock. |
 | `policy` | The `canGrant` policy, below. |
 | `fetch` | The fake network, below. |
+| `secrets` | `{ "<name>": { domain, does, header?, prefix? } }`, as the SDK takes them. Stored values live apart from `store`, and survive `restart`. |
 
 When the case gives `surfaceError: [words]` instead of steps, building the
 surface must fail with a message that contains each word.
@@ -109,6 +111,8 @@ the alias given in `install`.
 | `install: alias, source, user?, grant?, name?, limits?` | Install a feature. `source` is a string or an array of lines. `user` defaults to `"u"`. |
 | `run: alias, command, input?` | Run a command. |
 | `commands: user` | List the commands the host offers that user, as `{ feature: alias, command, does, input }`. Check them with `expect.result`. |
+| `secret: { user?, name, value }` | Store a user's secret value (`null` removes it). `user` defaults to `"u"`. |
+| `secrets: user` | List the surface's secrets for that user, as `{ name, does, domain, stored }`. |
 | `uninstall: alias` | Uninstall. |
 | `emit: event, user?, payload?` | `expect.deliveries` lists the deliveries. |
 | `tick: "YYYY-MM-DDTHH:MM" \| null` | Set the clock (or leave it), then deliver what's due. `expect.deliveries` lists the deliveries. |
@@ -117,8 +121,8 @@ the alias given in `install`.
 | `restart: true` | Drop the surface and every feature, keep the store, and build a new surface. |
 | `sleep: ms` | Wait. |
 | `mark: name` | Remember the current audit log length. |
-| `audit: { since?, last?, where?, count? \| atLeast? }` | Partial matches on audit entries. `errorIncludes` matches a substring of `error`. |
-| `fetched: { count } \| { last } \| { peakAtMost }` | Check requests on the fake network. |
+| `audit: { since?, last?, where?, count? \| atLeast?, nowhere? }` | Partial matches on audit entries. `errorIncludes` matches a substring of `error`. `nowhere` is text no entry may contain. |
+| `fetched: { count } \| { last } \| { lastHeaders } \| { peakAtMost }` | Check requests on the fake network. `lastHeaders` must equal the last request's headers exactly. |
 | `store: { size }` | Check the number of entries in the host's store. SHOULD-level only. |
 
 **Expectations**

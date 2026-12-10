@@ -15,6 +15,7 @@ def render_guide(contract: dict) -> str:
     name, about, version, spec = contract["name"], contract["about"], contract["version"], contract["spec"]
     capabilities, events, builtins, network = (
         contract["capabilities"], contract["events"], contract["builtins"], contract["network"])
+    secrets = contract.get("secrets") or []
     example = capabilities[0] if capabilities else None
     if example:
         example_call = f"await graft.{example['name']}({'{ /* … */ }' if example['input'] else ''})"
@@ -31,6 +32,10 @@ def render_guide(contract: dict) -> str:
     net_decl = (
         f'\n// Domains you call with graft.net.fetch. The user must grant each one as "net:<domain>".\n'
         f'export const network = ["{network[0]}"];\n' if has_net else ""
+    ) + (
+        f"\n// Keys the user stored with {name}, which it adds to your requests. You never see them.\n"
+        f'// The user must grant each one as "secret:<name>". Remove this line if you use none.\n'
+        f'export const secrets = ["{secrets[0]["name"]}"];\n' if secrets else ""
     )
     first_event = (
         f'\n  "{host_events[0]["name"]}": async (payload) => {{\n    console.log("got", payload);\n  }},\n'
@@ -47,6 +52,15 @@ def render_guide(contract: dict) -> str:
         f"\n**Network:** {name} allows {', '.join(f'`{d}`' for d in network)}. Only HTTPS on the default port. "
         "Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. "
         'Network access is never granted by "*": the user grants each domain.\n' if has_net else ""
+    ) + (
+        f"\n**Secrets:** keys the user stores with {name}. List the ones you use in `secrets`, and pass "
+        f'`secret: "<name>"` to `graft.net.fetch`: {name} adds the key to that request, in the header below, and '
+        "only for the secret's own domain. Don't set that header yourself. Your feature never sees the key: if a "
+        "response repeats it, it reads `[secret]`. If the user hasn't stored it yet, the request fails and says so. "
+        'The user grants each secret as `"secret:<name>"`, never by "*".\n\n'
+        "| Secret | What it is | Sent only to | Header |\n| --- | --- | --- | --- |\n"
+        + "\n".join(f"| `{s['name']}` | {s['does']} | `{s['domain']}` | `{s['header']}` |" for s in secrets) + "\n"
+        if secrets else ""
     )
     if host_events:
         event_table = "| Event | What it means |\n| --- | --- |\n" + "\n".join(
@@ -61,7 +75,8 @@ def render_guide(contract: dict) -> str:
         if time_events else ""
     )
     scopes_hint = f", for example: `{json.dumps(example_scopes, separators=(',', ':'))}`" if example_scopes else ""
-    net_hint = ', plus `"net:<domain>"` for each network domain' if has_net else ""
+    net_hint = (', plus `"net:<domain>"` for each network domain' if has_net else "") + (
+        ' and `"secret:<name>"` for each secret' if secrets else "")
     needs_list = f'"{example["name"]}"' if example else ""
 
     return f"""# Building features for {name}

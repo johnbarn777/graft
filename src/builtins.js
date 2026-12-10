@@ -1,7 +1,7 @@
 // Built-in capabilities and events every Graft-compatible host provides
-// (Graft Protocol 0.2): time, per-feature storage, granted network access,
-// and scheduled events. Hosts don't write these; they only switch on network
-// and scheduling.
+// (Graft Protocol 0.3): time, per-feature storage, granted network access with
+// host-held secrets, and scheduled events. Hosts don't write these; they only
+// switch on network, secrets and scheduling.
 
 export const RESERVED_CAPABILITY_PREFIXES = ["net.", "storage.", "time."];
 export const RESERVED_EVENT_PREFIX = "every.";
@@ -31,8 +31,9 @@ export const BUILTIN_CAPABILITIES = {
     does:
       "Make an HTTPS request to a domain this feature declared in `network` and the user granted. " +
       "Returns { status, ok, headers, body } with body as text (parse JSON yourself). Redirects are not followed: " +
-      "a 3xx comes back with headers.location.",
-    input: { url: "string", method: "string?", headers: "object?", body: "string?" },
+      "a 3xx comes back with headers.location. Pass `secret` to have the app add the user's stored key for that " +
+      "secret's domain (see Secrets); you never see the key.",
+    input: { url: "string", method: "string?", headers: "object?", body: "string?", secret: "string?" },
   },
 };
 
@@ -124,6 +125,42 @@ export function hostMatches(host, pattern) {
 export function isCovered(pattern, allowed) {
   const base = pattern.startsWith("*.") ? pattern.slice(1) : pattern;
   return allowed.some((a) => a === pattern || (a.startsWith("*.") && base.endsWith(a.slice(1)) && base !== a.slice(1)));
+}
+
+const SECRET_NAME = /^[a-zA-Z]\w{0,63}$/;
+const SECRET_VALUE = /^[\x20-\x7e]{8,4096}$/;
+export const REDACTED = "[secret]";
+
+/**
+ * Check one secret a surface declares and fill in its defaults, or throw an
+ * error naming the fix. A secret goes to one exact host the surface allows,
+ * in one header.
+ */
+export function secretSpec(name, spec, network) {
+  if (!SECRET_NAME.test(name)) throw new Error(`Secret name "${name}" should be a plain name like "github"`);
+  if (!spec || typeof spec !== "object") throw new Error(`Secret "${name}" should be { domain, does }`);
+  const { domain, does, header = "Authorization" } = spec;
+  const prefix = spec.prefix ?? (String(header).toLowerCase() === "authorization" ? "Bearer " : "");
+  if (!does || typeof does !== "string") throw new Error(`Secret "${name}" needs a one-sentence "does" description, for the user storing it`);
+  if (!isHostPattern(domain) || domain.startsWith("*.")) throw new Error(`Secret "${name}" needs a domain: one exact host like "api.example.com", no wildcard`);
+  if (!network.some((p) => hostMatches(domain, p))) throw new Error(`Secret "${name}" goes to ${domain}, which isn't in network. Add "${domain}" to network`);
+  if (typeof header !== "string" || !TOKEN.test(header) || BLOCKED_HEADERS.has(header.toLowerCase())) {
+    throw new Error(`Secret "${name}" has header ${JSON.stringify(header)}; use a header name like "Authorization" or "X-Api-Key"`);
+  }
+  if (typeof prefix !== "string" || !/^[\x20-\x7e]*$/.test(prefix)) throw new Error(`Secret "${name}" needs a prefix of plain text, like "Bearer "`);
+  return { domain, does, header, prefix };
+}
+
+/** Why a secret value can't be stored, or null. Values go into a header, so they're plain ASCII. */
+export function secretValueProblem(value) {
+  if (typeof value !== "string" || !SECRET_VALUE.test(value)) return "a secret is 8 to 4096 plain ASCII characters, with no line breaks";
+  return null;
+}
+
+/** A response with every copy of the secret's value replaced, so the feature never reads it. */
+export function redact(response, value) {
+  const scrub = (text) => text.split(value).join(REDACTED);
+  return { ...response, headers: Object.fromEntries(Object.entries(response.headers).map(([k, v]) => [k, scrub(v)])), body: scrub(response.body) };
 }
 
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]);

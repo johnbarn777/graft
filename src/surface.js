@@ -3,7 +3,7 @@ import { Sandbox } from "./sandbox.js";
 import {
   BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
   clockOf, timeNow, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
-  limiter, NET_PER_FEATURE, NET_PER_SURFACE,
+  limiter, NET_PER_FEATURE, NET_PER_SURFACE, secretSpec, secretValueProblem, redact,
 } from "./builtins.js";
 import { checkShape, renderShape, commandProblem, commandInputProblem, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
@@ -33,6 +33,12 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @param {boolean} [spec.schedule]  Run scheduled events (every.hour, every.day, every.month). Default: false.
  * @param {{ get(key: string): any, set(key: string, value: string): any }} [spec.store]
  *   Where feature storage lives. Default: in memory (lost on restart). A Map works; so does any async key-value store.
+ * @param {Record<string, { domain: string, does: string, header?: string, prefix?: string }>} [spec.secrets]
+ *   Keys users store with you, which you add to features' requests for one domain, e.g.
+ *   { github: { domain: "api.github.com", does: "A GitHub token." } }. Sent as `Authorization: Bearer <key>`
+ *   unless you set `header` (and `prefix`, "" by default for other headers). Features never see the key.
+ * @param {{ get(key: string): any, set(key: string, value: string): any, delete?(key: string): any }} [spec.secretStore]
+ *   Where users' secret values live, apart from feature storage. Default: in memory (lost on restart).
  * @param {typeof fetch} [spec.fetch]  The fetch used for net.fetch, e.g. to route through a proxy. Default: global fetch.
  * @param {() => Date} [spec.now]  The clock for time.now and scheduled events. Default: the system clock. Replace it to simulate time.
  *
@@ -57,6 +63,7 @@ class Surface {
   #nextId = 1;
   #storage;
   #store;
+  #secretStore;
   #netSlots = limiter(NET_PER_SURFACE);
   #clock = null;
   #lastFired = new Map();
@@ -65,6 +72,7 @@ class Surface {
   constructor({
     name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
     network = [], schedule = false, store = new Map(), fetch = globalThis.fetch, now = () => new Date(),
+    secrets = {}, secretStore = new Map(),
   }) {
     if (!name) throw new Error("A surface needs a name");
     for (const [key, cap] of Object.entries(capabilities)) {
@@ -81,6 +89,8 @@ class Surface {
     for (const pattern of network) {
       if (!isHostPattern(pattern)) throw new Error(`network entry "${pattern}" should be a domain like "api.example.com" or "*.example.com"`);
     }
+    this.secretSpecs = Object.create(null);
+    for (const [key, spec] of Object.entries(secrets)) this.secretSpecs[key] = secretSpec(key, spec, network);
     this.name = name;
     this.about = about;
     this.version = version;
@@ -94,6 +104,7 @@ class Surface {
     this.fetchImpl = fetch;
     this.now = now;
     this.#store = store;
+    this.#secretStore = secretStore;
     this.#storage = createStorage(store);
     if (schedule) {
       this.#clock = setInterval(() => this.tick().catch(() => {}), 60_000);
@@ -127,6 +138,7 @@ class Surface {
       events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means })),
       builtins: Object.entries(this.builtins).map(([name, b]) => ({ name, does: b.does, input: b.input })),
       network: this.network,
+      secrets: Object.entries(this.secretSpecs).map(([name, s]) => ({ name, does: s.does, domain: s.domain, header: s.header })),
     };
   }
 
@@ -141,9 +153,42 @@ class Surface {
   }
 
   /**
+   * Store, replace or (with null) remove a user's value for one of this
+   * surface's secrets. Features that user installs, granted "secret:<name>",
+   * can then have it added to their requests to the secret's domain. They
+   * never see it.
+   */
+  async setSecret(user, name, value) {
+    if (!user) throw new Error("setSecret() needs the user whose secret it is: setSecret(user, name, value)");
+    if (!own(this.secretSpecs, name)) throw new Error(`${this.name} has no secret "${clip(name, 100)}". Declare it in surface({ secrets }). Declared: ${Object.keys(this.secretSpecs).join(", ") || "none"}`);
+    const key = JSON.stringify([user, name]);
+    if (value == null) {
+      if (typeof this.#secretStore.delete === "function") await this.#secretStore.delete(key);
+      else await this.#secretStore.set(key, "");
+      return;
+    }
+    const problem = secretValueProblem(value);
+    if (problem) throw new Error(`The "${name}" secret wasn't stored: ${problem}`);
+    await this.#secretStore.set(key, value);
+  }
+
+  /** This surface's secrets and whether a user has stored each one, for your settings screen. Never the values. */
+  async secrets(user) {
+    const list = [];
+    for (const [name, s] of Object.entries(this.secretSpecs)) list.push({ name, does: s.does, domain: s.domain, stored: Boolean(await this.#secretValue(user, name)) });
+    return list;
+  }
+
+  async #secretValue(user, name) {
+    const value = await this.#secretStore.get(JSON.stringify([user, name]));
+    return typeof value === "string" && value ? value : null;
+  }
+
+  /**
    * Install a feature for one user. `grant: ["*"]` means every scope this
-   * surface has, each still subject to `canGrant`. Network access is never
-   * included in "*": grant each domain as "net:<domain>".
+   * surface has, each still subject to `canGrant`. Network access and secrets
+   * are never included in "*": grant each domain as "net:<domain>" and each
+   * secret as "secret:<name>".
    *
    * Pass a stable `name` so the feature's storage survives updates. Without
    * one, storage is tied to this exact source code.
@@ -195,6 +240,12 @@ class Surface {
         if (!isHostPattern(pattern)) throw new Error(`network entry "${clip(pattern, 100)}" should be a domain like "api.example.com"`);
         if (!isCovered(pattern, this.network)) throw new Error(`wants network access to "${pattern}", which ${this.name} doesn't allow. Allowed: ${this.network.join(", ") || "none"}`);
         if (!granted.has(`net:${pattern}`)) throw new Error(`wants network access to "${pattern}". Grant "net:${pattern}", or remove it from network.`);
+      }
+      for (const secret of shape.secrets) {
+        const spec = own(this.secretSpecs, secret);
+        if (!spec) throw new Error(`uses the secret "${clip(secret, 100)}", but ${this.name} has no such secret. Available: ${Object.keys(this.secretSpecs).join(", ") || "none"}`);
+        if (!granted.has(`secret:${secret}`)) throw new Error(`uses the "${secret}" secret. Grant "secret:${secret}", or remove it from secrets.`);
+        if (!shape.network.some((p) => hostMatches(spec.domain, p))) throw new Error(`uses the "${secret}" secret, which only goes to ${spec.domain}. Add "${spec.domain}" to network.`);
       }
       for (const command of shape.commands) {
         const problem = commandProblem(command);
@@ -364,7 +415,26 @@ class Surface {
       fail(`net.fetch: ${request.host} isn't allowed for this feature. Add it to network and grant "net:${request.host}"${this.network.length ? ` (${this.name} allows: ${this.network.join(", ")})` : ""}`);
     }
     if (!(await this.#allowed(feature.user, `net:${pattern}`))) fail(`${feature.user} is no longer allowed to use "net:${pattern}"`);
-    return feature.netSlots(() => this.#netSlots(() => runFetch(this.fetchImpl, request, this.limits.ms)));
+    const value = input.secret === undefined ? null : await this.#attachSecret(feature, input.secret, request, entry, fail);
+    const response = await feature.netSlots(() => this.#netSlots(() => runFetch(this.fetchImpl, request, this.limits.ms)));
+    return value ? redact(response, value) : response;
+  }
+
+  /** Add a user's secret to a request, after every check; returns the value so the response can be scrubbed of it. */
+  async #attachSecret(feature, name, request, entry, fail) {
+    entry.detail += ` with secret ${clip(name, 100)}`;
+    const spec = NAME.test(name) ? own(this.secretSpecs, name) : undefined;
+    if (!spec || !feature.secrets.includes(name) || !feature.grant.has(`secret:${name}`)) {
+      fail(`net.fetch: this feature can't use the secret "${clip(name, 100)}". Add it to secrets and grant "secret:${clip(name, 100)}"`);
+    }
+    if (request.host !== spec.domain) fail(`net.fetch: the "${name}" secret only goes to ${spec.domain}, not ${request.host}`);
+    if (!(await this.#allowed(feature.user, `secret:${name}`))) fail(`${feature.user} is no longer allowed to use "secret:${name}"`);
+    const theirs = Object.keys(request.init.headers).find((h) => h.toLowerCase() === spec.header.toLowerCase());
+    if (theirs) fail(`net.fetch: don't set the "${theirs}" header yourself; the "${name}" secret sets it`);
+    const value = await this.#secretValue(feature.user, name);
+    if (!value) fail(`net.fetch: ${feature.user} hasn't stored the "${name}" secret. Ask them to add it in ${this.name}`);
+    request.init.headers[spec.header] = spec.prefix + value;
+    return value;
   }
 }
 
@@ -413,6 +483,7 @@ class Feature {
     this._commandSpecs = new Map(shape.commands.map((c) => [c.name, { does: c.does == null ? null : clip(c.does, 500), input: c.input ?? null }]));
     this.on = shape.on;
     this.network = shape.network;
+    this.secrets = shape.secrets;
   }
 
   /**
@@ -454,15 +525,20 @@ class Feature {
     const calls = new Map();
     for (const e of s.auditLog) {
       if (e.featureId !== this.id) continue;
-      const row = calls.get(e.capability) ?? { calls: 0, failures: 0 };
-      row.calls++;
-      if (!e.ok) row.failures++;
-      calls.set(e.capability, row);
+      const secret = e.detail?.match(/ with secret (\S+)$/)?.[1];
+      for (const key of [e.capability, secret && `secret ${secret}`]) {
+        if (!key) continue;
+        const row = calls.get(key) ?? { calls: 0, failures: 0 };
+        row.calls++;
+        if (!e.ok) row.failures++;
+        calls.set(key, row);
+      }
     }
     const scopeOf = (name) => s.capabilities[name]?.scope ?? name;
     const touches = [
       ...this.needs.map((n) => `| \`${n}\` | \`${scopeOf(n)}\` | ${calls.get(n)?.calls ?? 0} | ${calls.get(n)?.failures ?? 0} |`),
       ...this.network.map((d) => `| \`net.fetch\` → ${d} | \`net:${d}\` | ${calls.get("net.fetch")?.calls ?? 0} | ${calls.get("net.fetch")?.failures ?? 0} |`),
+      ...this.secrets.map((n) => `| \`net.fetch\` with secret \`${n}\` | \`secret:${n}\` | ${calls.get(`secret ${n}`)?.calls ?? 0} | ${calls.get(`secret ${n}`)?.failures ?? 0} |`),
     ].join("\n");
     const takes = (input) => (input ? ` ${renderShape(input)}` : "");
     const entries = Object.entries(this.stats.byEntry).map(([k, n]) => `${k.replace(":", " ")} ×${n}`).join(", ") || "none yet";

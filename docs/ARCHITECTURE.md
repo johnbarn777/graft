@@ -59,7 +59,11 @@ A feature can never do more than the person who installed it.
 7. **Quiet about internals.** A capability that throws a plain `Error` sends its
    message to the feature. Any other error (a driver error, a `TypeError`)
    reaches the feature as "internal error"; the detail stays in the audit log.
-8. **Recorded.** Every capability call, refused ones included, is written to the
+8. **Keys stay with the host.** A user stores an API key with the host once.
+   A feature granted `secret:<name>` can have it added to a request to that
+   secret's one domain, never read it: echoes in responses read `[secret]`,
+   and the audit log names the secret, not its value.
+9. **Recorded.** Every capability call, refused ones included, is written to the
    audit log: who, which feature (by host-assigned id), which capability,
    outcome, and duration. Logs and entries are size-bounded.
 

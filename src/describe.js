@@ -1,6 +1,6 @@
 /** Render a surface's contract as GRAFT.md: the whole API, for people and coding agents. */
 export function renderGuide(contract, renderShape) {
-  const { name, about, version, spec, capabilities, events, builtins, network } = contract;
+  const { name, about, version, spec, capabilities, events, builtins, network, secrets = [] } = contract;
   const example = capabilities[0];
   const exampleCall = example ? `await graft.${example.name}(${Object.keys(example.input).length ? "{ /* … */ }" : ""})` : "null";
   const exampleScopes = example ? [example.scope] : [];
@@ -21,7 +21,7 @@ export const name = "My feature";
 
 // Every ${name} capability you call must be listed here. Built-ins (time, storage${hasNet ? ", net" : ""}) need no listing.
 export const needs = [${example ? `"${example.name}"` : ""}];
-${hasNet ? `\n// Domains you call with graft.net.fetch. The user must grant each one as "net:<domain>".\nexport const network = ["${network[0]}"];\n` : ""}
+${hasNet ? `\n// Domains you call with graft.net.fetch. The user must grant each one as "net:<domain>".\nexport const network = ["${network[0]}"];\n` : ""}${secrets.length ? `\n// Keys the user stored with ${name}, which it adds to your requests. You never see them.\n// The user must grant each one as "secret:<name>". Remove this line if you use none.\nexport const secrets = ["${secrets[0].name}"];\n` : ""}
 // Commands appear in ${name}'s UI. Declare each one's input with the capability input types:
 // ${name} shows a form for it, and refuses input that doesn't fit before run is called.
 export const commands = {
@@ -68,14 +68,14 @@ Available to every feature, with no \`needs\` entry.
 | Call | What it does | Input |
 | --- | --- | --- |
 ${builtins.map(row).join("\n")}
-${hasNet ? `\n**Network:** ${name} allows ${network.map((d) => `\`${d}\``).join(", ")}. Only HTTPS on the default port. Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. Network access is never granted by "*": the user grants each domain.\n` : ""}
+${hasNet ? `\n**Network:** ${name} allows ${network.map((d) => `\`${d}\``).join(", ")}. Only HTTPS on the default port. Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. Network access is never granted by "*": the user grants each domain.\n` : ""}${secrets.length ? `\n**Secrets:** keys the user stores with ${name}. List the ones you use in \`secrets\`, and pass \`secret: "<name>"\` to \`graft.net.fetch\`: ${name} adds the key to that request, in the header below, and only for the secret's own domain. Don't set that header yourself. Your feature never sees the key: if a response repeats it, it reads \`[secret]\`. If the user hasn't stored it yet, the request fails and says so. The user grants each secret as \`"secret:<name>"\`, never by "*".\n\n| Secret | What it is | Sent only to | Header |\n| --- | --- | --- | --- |\n${secrets.map((s) => `| \`${s.name}\` | ${s.does} | \`${s.domain}\` | \`${s.header}\` |`).join("\n")}\n` : ""}
 ## Events
 
 ${hostEvents.length ? `| Event | What it means |\n| --- | --- |\n${hostEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}` : "This surface has no app events yet."}
 ${timeEvents.length ? `\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires once, not once per missed period: compare \`previous\` with the current period to catch up. Delivery is at most once: a handler that fails is not retried, so keep track of finished work in \`graft.storage\`.\n\n| Event | When |\n| --- | --- |\n${timeEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}\n` : ""}
 ## Installing
 
-The person installing your feature grants the scopes it needs${exampleScopes.length ? `, for example: \`${JSON.stringify(exampleScopes)}\`` : ""}${hasNet ? `, plus \`"net:<domain>"\` for each network domain` : ""}.
+The person installing your feature grants the scopes it needs${exampleScopes.length ? `, for example: \`${JSON.stringify(exampleScopes)}\`` : ""}${hasNet ? `, plus \`"net:<domain>"\` for each network domain` : ""}${secrets.length ? ` and \`"secret:<name>"\` for each secret` : ""}.
 Ask only for what you use.
 `;
 }

@@ -69,6 +69,8 @@ graft.json match the Node host's.
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
 | `await s.tick()`, `s.describe()`, `s.contract` | the same |
 | `s.commands(user)`, `s.features(user)`, `s.auditLog` | `s.commands(user)`, `s.features(user)`, `s.audit_log` |
+| `secrets: {...}`, `secretStore` | `secrets={...}`, `secret_store=...` |
+| `await s.setSecret(user, name, value)`, `await s.secrets(user)` | `await s.set_secret(user, name, value)`, `await s.secrets(user)` |
 | `await feature.run(command, input)` | the same |
 | `feature.giveBack({ why, request })` | `feature.give_back(why=..., request=...)` |
 | `limits: { ms, memoryMB, calls }` | `limits={"ms": ..., "memory_mb": ..., "calls": ...}` |

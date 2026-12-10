@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` in progress: 0.2 plus command input shapes | `npm test`: 140 tests, 100 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 100 of 100; `python -m unittest discover -s python/tests`: 20 tests |
-| Spec | `graft/0.3` draft, sections 1–9; 1 of the 4 0.3 items done | [SPEC.md](SPEC.md) |
-| Conformance suite | 100 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 100. Deliberately broken copies are caught: 22 of 22 for Node (ad hoc), 30 of 30 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Reference Node SDK | Graft Protocol `graft/0.3` in progress: 0.2 plus command input shapes and host-held secrets | `npm test`: 161 tests, 120 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 120 of 120; `python -m unittest discover -s python/tests`: 22 tests |
+| Spec | `graft/0.3` draft, sections 1–9; 2 of the 4 0.3 items done | [SPEC.md](SPEC.md) |
+| Conformance suite | 120 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 120. Deliberately broken copies are caught: 42 of 42 for Node (ad hoc), 37 of 37 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone | `node examples/actual-budget/verify.js`: 8 of 8 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -34,7 +34,8 @@ Commits so far, oldest first:
 - the conformance suite;
 - this design doc;
 - the Python SDK, with the memory-limit fix in both SDKs;
-- command input shapes (0.3, item 1).
+- command input shapes (0.3, item 1);
+- host-held secrets (0.3, item 2).
 
 ## 2. Code map
 
@@ -43,7 +44,7 @@ src/
   index.js       public entry: surface(), SPEC
   surface.js     Surface (install, emit, tick, call checks, audit) and Feature (run, giveBack, uninstall)
   sandbox.js     one QuickJS WebAssembly instance per feature; the JSON bridge; limits and kill
-  builtins.js    time.now, storage.*, net.fetch, scheduled-event clock, limiter
+  builtins.js    time.now, storage.*, net.fetch, secret checks and redaction, scheduled-event clock, limiter
   shape.js       input shape checks; forbidden prototype keys; command declarations
   describe.js    renders GRAFT.md, the agent contract
 test/            node:test suites; conformance.test.js runs conformance/cases
@@ -114,6 +115,7 @@ None of these may break. Each has a test or conformance case.
 | Storage and permissions are keyed by host-assigned identity, never a feature's own name | A malicious feature could otherwise name itself after another and read its data | `storageKey` is a JSON array of user plus install name or source hash; `cases/storage.json` |
 | Events and scheduled events go only to the concerned user's features, one at a time, in install order | No cross-user leaks; no races between features | `emit`, `tick`; `cases/events.json` and `cases/schedule.json` |
 | Nothing host-side grows without bound | One bad feature must not take down the host | Logs capped at 100, audit capped, request caps of 4 per feature and 32 per surface, idle storage locks dropped |
+| A secret's value never enters a sandbox | A feature that could read a key could send it anywhere it may reach | Added host-side to one domain's requests only; responses scrubbed; `cases/secrets.json` |
 | Every error names the fix | Agents read errors; an error that doesn't say what to do costs another round trip | Review in code review; error-word checks in cases |
 
 ### Decisions and their reasons
@@ -148,7 +150,15 @@ Change a decision only by updating this list.
    Hosts may inject a `fetch` that blocks private ranges.
 7. **Compatibility is proven by data-driven cases, each checked against a
    deliberately broken SDK.** A suite that has never failed proves nothing.
-8. **Locked platforms through portability, not license reselling.** Reselling
+8. **Host-held secrets are declared by the surface, opted into per request,
+   and sent as one header to one exact host.** The company decides where each
+   key may go, not the feature; a feature must name the secret on each
+   request, so nothing is attached by ambient authority. Values live in their
+   own `secretStore`, apart from feature storage, so no storage key can ever
+   reach them, and hosts can keep them in a vault. Echoes are scrubbed, but
+   an API that transforms and returns a key would defeat that, so the spec
+   tells hosts to declare secrets only for APIs that don't echo credentials.
+9. **Locked platforms through portability, not license reselling.** Reselling
    seats breaches the vendors' terms. Standard surfaces plus adapters are the
    path (VISION.md).
 
@@ -207,8 +217,20 @@ follows the friction agents actually hit:
    broken Node SDKs, and 4 Python mutations guard it for good. `try.js` prints
    each command's shape. Still to do: an Actual feature rebuilt by a fresh
    agent, with its friction in RESULTS.md.
-2. **Host-held secrets.** The user stores an API key with the host, and the
-   host adds it to requests for one domain. The feature never sees the key.
+2. **Host-held secrets. Done in both SDKs, except the fresh-agent rebuild.**
+   The surface declares `secrets` (`{ domain, does, header?, prefix? }`); the
+   user stores values with `setSecret` (Python `set_secret`), kept in a
+   separate `secretStore`; a feature declares `secrets`, the user grants
+   `secret:<name>` (never by `"*"`), and `net.fetch({ ..., secret })` gets the
+   header added for that exact domain only, with echoes in the response
+   replaced by `[secret]`. Spec: section 8, Secrets. Cases:
+   `cases/secrets.json` (20). Each case fails against at least one of 20
+   broken Node SDKs; 7 Python mutations guard the security rules for good. A
+   Python test renders GRAFT.md and graft.json for a surface with secrets in
+   both SDKs and compares them. Found on the way: `grant: ["*", "net:x"]`
+   drops the explicit `net:` grants, because `"*"` replaces the list
+   (both SDKs). Still to do: a fresh-agent feature, for example a give-back
+   formatter that files an issue with a token.
 3. **Before hooks.** Events where a feature can change or veto a pending host
    action. The Actual friction here was acting before an import creates
    duplicate payees.

@@ -1,7 +1,7 @@
 """Built-in capabilities and events every Graft-compatible host provides
-(Graft Protocol 0.2): time, per-feature storage, granted network access, and
-scheduled events. Hosts don't write these; they only switch on network and
-scheduling."""
+(Graft Protocol 0.3): time, per-feature storage, granted network access with
+host-held secrets, and scheduled events. Hosts don't write these; they only
+switch on network, secrets and scheduling."""
 
 from __future__ import annotations
 
@@ -49,8 +49,9 @@ BUILTIN_CAPABILITIES = {
     "net.fetch": {
         "does": "Make an HTTPS request to a domain this feature declared in `network` and the user granted. "
         "Returns { status, ok, headers, body } with body as text (parse JSON yourself). Redirects are not followed: "
-        "a 3xx comes back with headers.location.",
-        "input": {"url": "string", "method": "string?", "headers": "object?", "body": "string?"},
+        "a 3xx comes back with headers.location. Pass `secret` to have the app add the user's stored key for that "
+        "secret's domain (see Secrets); you never see the key.",
+        "input": {"url": "string", "method": "string?", "headers": "object?", "body": "string?", "secret": "string?"},
     },
 }
 
@@ -248,6 +249,49 @@ class FetchResponse:
 class Prepared:
     request: FetchRequest
     host: str
+
+
+_SECRET_NAME = re.compile(r"[a-zA-Z]\w{0,63}", re.ASCII)
+_SECRET_VALUE = re.compile(r"[\x20-\x7e]{8,4096}")
+_PLAIN = re.compile(r"[\x20-\x7e]*")
+REDACTED = "[secret]"
+
+
+def secret_spec(name, spec, network) -> dict:
+    """Check one secret a surface declares and fill in its defaults, or raise ValueError
+    naming the fix. A secret goes to one exact host the surface allows, in one header."""
+    if not isinstance(name, str) or not _SECRET_NAME.fullmatch(name):
+        raise ValueError(f'Secret name "{name}" should be a plain name like "github"')
+    if not isinstance(spec, dict):
+        raise ValueError(f'Secret "{name}" should be {{ domain, does }}')
+    domain, does, header = spec.get("domain"), spec.get("does"), spec.get("header", "Authorization")
+    prefix = spec.get("prefix")
+    if prefix is None:
+        prefix = "Bearer " if str(header).lower() == "authorization" else ""
+    if not does or not isinstance(does, str):
+        raise ValueError(f'Secret "{name}" needs a one-sentence "does" description, for the user storing it')
+    if not is_host_pattern(domain) or domain.startswith("*."):
+        raise ValueError(f'Secret "{name}" needs a domain: one exact host like "api.example.com", no wildcard')
+    if not any(host_matches(domain, p) for p in network):
+        raise ValueError(f'Secret "{name}" goes to {domain}, which isn\'t in network. Add "{domain}" to network')
+    if not isinstance(header, str) or not _TOKEN.fullmatch(header) or header.lower() in BLOCKED_HEADERS:
+        raise ValueError(f'Secret "{name}" has header {json.dumps(header)}; use a header name like "Authorization" or "X-Api-Key"')
+    if not isinstance(prefix, str) or not _PLAIN.fullmatch(prefix):
+        raise ValueError(f'Secret "{name}" needs a prefix of plain text, like "Bearer "')
+    return {"domain": domain, "does": does, "header": header, "prefix": prefix}
+
+
+def secret_value_problem(value) -> str | None:
+    """Why a secret value can't be stored, or None. Values go into a header, so they're plain ASCII."""
+    if not isinstance(value, str) or not _SECRET_VALUE.fullmatch(value):
+        return "a secret is 8 to 4096 plain ASCII characters, with no line breaks"
+    return None
+
+
+def redact(response: dict, value: str) -> dict:
+    """A response with every copy of the secret's value replaced, so the feature never reads it."""
+    return {**response, "headers": {k: v.replace(value, REDACTED) for k, v in response["headers"].items()},
+            "body": response["body"].replace(value, REDACTED)}
 
 
 def prepare_fetch(value: dict, timeout: float) -> Prepared:

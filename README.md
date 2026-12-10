@@ -80,6 +80,8 @@ integrate it, take inspiration from it, or throw it away.
   your `canGrant` policy decides who may grant what.
 - **Acting as the user.** A feature can never do more than the person who
   installed it, and only sees their events.
+- **Keys stay with you.** A user stores an API key with your app once; features
+  can have it added to requests for one domain, but never read it.
 - **Bounded and recorded.** CPU, time and memory limits. Every call audited.
 
 ## Try it

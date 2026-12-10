@@ -139,6 +139,7 @@ const attempt = async (fn) => {
 export async function runCase(c, { surface = referenceSurface } = {}) {
   const shared = { log: [] };
   const store = new Map();
+  const secretStore = new Map();
   const fetchLog = { calls: [], inFlight: 0, peak: 0 };
   let policy = c.surface.policy ?? {};
   let clock = localTime(c.surface.clock ?? "2026-12-09T09:00");
@@ -154,6 +155,8 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
       schedule: def.schedule ?? false,
       limits: def.limits ?? {},
       store,
+      secrets: def.secrets ?? {},
+      secretStore,
       fetch: fakeFetch(def.fetch ?? [], fetchLog),
       canGrant: (user, scope) => policyCheck(policy, user, scope),
       now: () => clock,
@@ -190,6 +193,12 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
           problem = checkOutcome(step.expect, await attempt(async () => list()));
           break;
         }
+        case "secret":
+          problem = checkOutcome(step.expect, await attempt(() => s.setSecret(step.secret.user ?? "u", step.secret.name, step.secret.value)));
+          break;
+        case "secrets":
+          problem = checkOutcome(step.expect, await attempt(() => s.secrets(step.secrets)));
+          break;
         case "uninstall":
           features[step.uninstall].uninstall();
           delete features[step.uninstall];
@@ -234,12 +243,14 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
             if ("count" in a && n !== a.count) problem = `expected ${a.count} audit entries matching ${JSON.stringify(a.where)}, found ${n}`;
             if ("atLeast" in a && n < a.atLeast) problem = `expected at least ${a.atLeast} audit entries matching ${JSON.stringify(a.where)}, found ${n}`;
           }
+          if (a.nowhere && JSON.stringify(entries).includes(a.nowhere)) problem = `the audit log must not contain ${JSON.stringify(a.nowhere)}`;
           break;
         }
         case "fetched": {
           const f = step.fetched;
           if ("count" in f && fetchLog.calls.length !== f.count) problem = `expected ${f.count} requests to reach the network, got ${fetchLog.calls.length}`;
           else if (f.last) problem = mismatch(f.last, fetchLog.calls.at(-1), "last request");
+          else if (f.lastHeaders) problem = exact(f.lastHeaders, fetchLog.calls.at(-1)?.headers, "last request's headers");
           else if ("peakAtMost" in f && fetchLog.peak > f.peakAtMost) problem = `${fetchLog.peak} requests were in flight at once; at most ${f.peakAtMost} allowed`;
           break;
         }

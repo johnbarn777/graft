@@ -42,6 +42,35 @@ class NodeParity(unittest.TestCase):
         self.assertEqual(json.dumps(notes.contract, indent=2, ensure_ascii=False) + "\n",
                          (notes_dir / "graft.json").read_text("utf-8"))
 
+    def test_a_surface_with_network_secrets_and_scheduling_renders_like_node(self):
+        import json
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node or not (ROOT / "node_modules").exists():
+            self.skipTest("needs node and npm install")
+        spec = {
+            "name": "Hub", "about": "A hub.", "version": "2.0.0", "network": ["api.example.com", "*.cdn.example.com"],
+            "schedule": True, "events": {"thing.done": "A thing finished."},
+            "secrets": {"key": {"domain": "api.example.com", "does": "Your Example API key."},
+                        "token": {"domain": "api.example.com", "header": "X-Api-Key", "does": "A token."}},
+            "capabilities": {"x.list": {"does": "List things.", "scope": "x:read", "input": {"q": "string?"}}},
+        }
+        script = ("import { surface } from './src/index.js';\n"
+                  "const spec = JSON.parse(process.argv[1]);\n"
+                  "for (const c of Object.values(spec.capabilities)) c.run = () => null;\n"
+                  "const s = surface(spec); s.close();\n"
+                  "process.stdout.write(JSON.stringify({ md: s.describe(), contract: s.contract }));")
+        out = subprocess.run([node, "--input-type=module", "-e", script, json.dumps(spec)], cwd=ROOT,
+                             capture_output=True, text=True, check=True).stdout
+        theirs = json.loads(out)
+        for c in spec["capabilities"].values():
+            c["run"] = lambda v, who: None
+        ours = graft.surface(**spec)
+        self.assertEqual(ours.describe(), theirs["md"])
+        self.assertEqual(ours.contract, theirs["contract"])
+
     def test_the_wasm_is_the_one_node_runs(self):
         import hashlib
 
@@ -172,6 +201,47 @@ class Surfaces(unittest.TestCase):
             return running, s._clock
 
         self.assertEqual(run(go()), (True, None))
+
+
+class Secrets(unittest.TestCase):
+    def test_secrets_live_in_the_secret_store_and_a_store_without_delete_still_works(self):
+        class Kept:
+            def __init__(self):
+                self.data = {}
+
+            async def get(self, key):
+                return self.data.get(key)
+
+            async def set(self, key, value):
+                self.data[key] = value
+
+        kept, store, seen = Kept(), {}, []
+
+        async def fetch(request):
+            seen.append(request.headers.get("Authorization"))
+            return graft.FetchResponse(status=200, body=b"ok")
+
+        s = graft.surface(name="T", network=["api.example.com"], store=store, secret_store=kept, fetch=fetch,
+                          secrets={"key": {"domain": "api.example.com", "does": "A key."}})
+        source = ('export const network = ["api.example.com"]; export const secrets = ["key"];\n'
+                  'export const commands = { go: () => graft.net.fetch({ url: "https://api.example.com/", secret: "key" }), '
+                  'keys: () => graft.storage.keys() };')
+
+        async def go():
+            await s.set_secret("ana", "key", "sk-ana-12345678")
+            self.assertEqual(list(kept.data), ['["ana","key"]'])
+            f = await s.install(source, user="ana", grant=["net:api.example.com", "secret:key"])
+            await f.run("go")
+            self.assertEqual(seen, ["Bearer sk-ana-12345678"])
+            self.assertEqual(await f.run("keys"), [])
+            self.assertEqual(store, {})
+            await s.set_secret("ana", "key", None)
+            self.assertEqual([x["stored"] for x in await s.secrets("ana")], [False])
+            with self.assertRaisesRegex(graft.GraftError, 'hasn\'t stored the "key" secret'):
+                await f.run("go")
+            f.uninstall()
+
+        run(go())
 
 
 class Commands(unittest.TestCase):

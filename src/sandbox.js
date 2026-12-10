@@ -50,6 +50,7 @@ const DESCRIBE = `JSON.stringify({
   }),
   on: Object.keys(__graft_feature.on || {}),
   network: Array.isArray(__graft_feature.network) ? __graft_feature.network.map(String) : [],
+  secrets: Array.isArray(__graft_feature.secrets) ? __graft_feature.secrets.map(String) : [],
 })`;
 
 /**

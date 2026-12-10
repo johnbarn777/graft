@@ -288,3 +288,28 @@ test("review: storage of an unnamed feature is removed on uninstall", async () =
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(store.size, 0);
 });
+
+test("secrets live in the host's secretStore, apart from feature storage, and a store without delete still works", async () => {
+  const kept = new Map();
+  const secretStore = { get: async (k) => kept.get(k), set: async (k, v) => void kept.set(k, v) };
+  const store = new Map();
+  const seen = [];
+  const s = surface({
+    name: "T", network: ["api.example.com"], store, secretStore,
+    secrets: { key: { domain: "api.example.com", does: "A key." } },
+    fetch: async (url, init) => (seen.push(init.headers.Authorization), new Response("ok")),
+  });
+  await s.setSecret("ana", "key", "sk-ana-12345678");
+  assert.deepEqual([...kept.keys()], ['["ana","key"]']);
+  const f = await s.install(feature(`export const network = ["api.example.com"]; export const secrets = ["key"];
+    export const commands = { go: () => graft.net.fetch({ url: "https://api.example.com/", secret: "key" }), keys: () => graft.storage.keys() };`),
+  { user: "ana", grant: ["net:api.example.com", "secret:key"] });
+  await f.run("go");
+  assert.deepEqual(seen, ["Bearer sk-ana-12345678"]);
+  assert.deepEqual(await f.run("keys"), []);
+  assert.equal(store.size, 0);
+  await s.setSecret("ana", "key", null);
+  assert.deepEqual((await s.secrets("ana")).map((x) => x.stored), [false]);
+  await assert.rejects(f.run("go"), /hasn't stored the "key" secret/);
+  f.uninstall();
+});

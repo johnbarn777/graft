@@ -33,7 +33,11 @@ Every surface MUST be describable as a contract, published as JSON
     { "name": "note.saved", "means": "The user saved a note. Payload: { id, title, body }." }
   ],
   "builtins": [ { "name": "storage.get", "does": "...", "input": { "key": "string" } } ],
-  "network": ["api.anthropic.com"]
+  "network": ["api.anthropic.com"],
+  "secrets": [
+    { "name": "anthropic", "does": "Your Anthropic API key.", "domain": "api.anthropic.com",
+      "header": "x-api-key" }
+  ]
 }
 ```
 
@@ -48,6 +52,8 @@ only if `network` is non-empty.
   (`api.example.com`) or a wildcard for its subdomains (`*.example.com`, which
   does not match `example.com` itself). No schemes, ports, paths or IP
   addresses. Empty by default.
+- **Secrets:** keys users store with the host, each sent to one domain
+  (section 8, Secrets). Empty by default.
 - **Scope:** a string. If omitted, it defaults to the capability name.
 - **Input:** an object that maps each field to one of `string`, `number`,
   `boolean`, `object`, `array` or `any`. A `?` suffix marks a field optional.
@@ -70,6 +76,7 @@ WebAssembly).
 export const name = "TODO tagger";          // optional, display only
 export const needs = ["notes.update"];      // every host capability the feature calls
 export const network = ["api.example.com"]; // optional: domains it calls with graft.net.fetch
+export const secrets = ["example"];         // optional: host-held secrets it has added to requests
 export const commands = {
   "Tag": {
     does: "Tag every note that mentions a word.",   // optional
@@ -142,8 +149,8 @@ A Graft-compatible host MUST guarantee:
 `install(source, { user, grant })`:
 
 1. `grant: ["*"]` MUST expand to every scope of the surface before any check.
-   It MUST NOT include network scopes: each domain is granted explicitly as
-   `net:<domain>`.
+   It MUST NOT include network or secret scopes: each domain is granted
+   explicitly as `net:<domain>`, and each secret as `secret:<name>`.
 2. For each granted scope, the host MUST call the policy
    `canGrant(user, scope)`. Only a literal `true` allows. Errors, other values
    and unresolved promises deny. Policy fails closed.
@@ -152,7 +159,9 @@ A Graft-compatible host MUST guarantee:
 4. Every key in `on` MUST be an existing event. Scheduled events are valid only
    if the host runs them. Every command MUST be declared as section 3 allows.
 5. Every entry in `network` MUST be a valid domain pattern, covered by the
-   surface's `network` list, and granted as `net:<entry>`.
+   surface's `network` list, and granted as `net:<entry>`. Every entry in
+   `secrets` MUST be a secret the surface declares, granted as
+   `secret:<name>`, whose domain the feature's `network` covers.
 6. Any failure rejects the install, with a message naming the fix.
 
 The host MUST assign each installed feature an id. Feature-chosen names are for
@@ -207,7 +216,8 @@ features that react to the same event never race each other.
 ## 8. Built-ins
 
 Every Graft-compatible host provides these. They carry no authority over the
-host's data, so they need no grant, with the one exception of the network.
+host's data, so they need no grant, with the exceptions of the network and
+secrets.
 
 ### Time
 
@@ -235,7 +245,7 @@ feature a private JSON key-value store.
 
 ### Network
 
-`net.fetch({ url, method?, headers?, body? })` returns `{ status, ok, headers, body }`,
+`net.fetch({ url, method?, headers?, body?, secret? })` returns `{ status, ok, headers, body }`,
 with `body` as text. Before each request, the host MUST check that:
 
 1. the URL is `https:` on the default port, with no credentials in it;
@@ -251,12 +261,50 @@ The host MUST NOT follow redirects (a 3xx is returned with its `location`), send
 cookies or ambient credentials, or return `Set-Cookie`. Responses are capped
 (1 MB in the reference) and bounded by the run's time limit. Requests in flight
 MUST be limited per feature and per surface (4 and 32 in the reference). Each
-request is audited like any capability call, with its method and host.
+request is audited like any capability call, with its method and host, and
+the name of any secret it used.
 
 Hosts check names, not addresses. A company that allows a wildcard on a shared
 suffix (`*.vercel.app`) should know that any tenant's name, including one that
 resolves to a private address, will be reachable. Hosts MAY pass a `fetch` that
 refuses private address ranges.
+
+### Secrets
+
+A user stores an API key with the host once, and features they grant can have
+it added to requests for one domain. The feature never sees the key, so it
+can't send it anywhere else.
+
+- **Declared by the surface.** Each secret has a name (`^[a-zA-Z]\w{0,63}$`),
+  a `does` sentence for the user storing it, one exact `domain` (no wildcard)
+  that the surface's `network` allows, and a `header`. The header defaults to
+  `Authorization` with the prefix `Bearer `; any other header has no prefix
+  unless the surface sets one. The header MUST be a valid HTTP token and not one
+  section 8, Network, blocks.
+- **Stored by the user, through the host.** A value is 8 to 4096 printable
+  ASCII characters. The host keeps values apart from feature storage, keyed by
+  user and secret name, so no storage key can reach them. Hosts choose where
+  they live (the reference: `secretStore`, in memory by default), and MUST let
+  host code list which secrets a user has stored without returning the values.
+- **Declared and granted by the feature.** A feature lists the secrets it uses
+  in `secrets`; the user grants each as `secret:<name>` (section 5).
+- **Opt in per request.** The host adds a secret only to a `net.fetch` that
+  names it with `secret: "<name>"`, after the checks of section 8, Network.
+  It MUST refuse the request, and send nothing, unless:
+  1. the feature declared the secret and the user granted `secret:<name>`;
+  2. the request's host is exactly the secret's domain;
+  3. `canGrant(user, "secret:<name>")` still returns `true`;
+  4. the feature didn't set the secret's header itself (in any letter case);
+  5. the installing user has stored a value. The refusal names the secret and
+     tells the feature to ask the user to add it.
+- **Never shown.** Before the response reaches the feature, every occurrence
+  of the value in its body and header values MUST be replaced with
+  `[secret]`. The value MUST NOT appear in errors or the audit log.
+
+Redaction catches a server that repeats the key as it was sent, not one that
+encodes or transforms it. Hosts should declare secrets only for APIs that
+don't echo credentials. Query-string keys aren't supported: the key goes in a
+header only.
 
 ### Scheduled events
 
@@ -289,9 +337,12 @@ these mistakes, introduced on purpose, fails at least one case:
 - ticks that re-fire, or calls allowed while a feature loads;
 - command inputs left unchecked, malformed command shapes accepted at install,
   or a shape the host can't see;
+- a secret sent to another host, granted by `"*"`, used without being declared
+  or granted, kept after revocation, overridden by the feature's own header,
+  shared between users, or left in a response;
 - a memory limit that only the engine enforces (it never trips; see 4.4).
 
-The Python SDK keeps 30 such broken copies as a standing test
+The Python SDK keeps 37 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## Changes in 0.3 (in progress)
@@ -304,6 +355,11 @@ one change at a time.
   and lists each command's description and shape, so it can render a form. A
   plain function still works and takes any input, so 0.2 features run
   unchanged. A feature that declares a command this way needs a 0.3 host.
+- **Host-held secrets (done):** a surface declares `secrets`; users store
+  values with the host; features declare `secrets`, the user grants
+  `secret:<name>`, and `net.fetch({ ..., secret })` has the host add the key
+  for that secret's domain only (section 8, Secrets). `net.fetch` gained the
+  optional `secret` field, and the contract a `secrets` list.
 
 ## Changes in 0.2
 
@@ -314,9 +370,6 @@ run one at a time in install order.
 
 ## Open questions for 0.3
 
-- **Host-held secrets:** the user stores an API key with the host, and the host
-  adds it to requests for one domain. The feature never sees the key, so it
-  can't leak it anywhere else.
 - **Per-user time zones** for `time.now` and scheduled events.
 - **"Before" hooks:** events that let a feature act before the host commits a
   change (for example, before an import creates new payees), not only after.

@@ -14,7 +14,7 @@ from datetime import datetime
 from ._builtins import (
     BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
     TIME_EVENTS, Refusal, Storage, StoreAdapter, clock_of, default_fetch, host_matches, is_covered,
-    is_host_pattern, maybe_await, prepare_fetch, run_fetch, time_now, to_json,
+    is_host_pattern, maybe_await, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
 )
 from ._describe import render_guide
 from ._sandbox import Sandbox
@@ -65,6 +65,10 @@ def surface(**spec) -> "Surface":
         store=None,                          # where feature storage lives; a dict works; default in memory
         fetch=None,                          # async (FetchRequest) -> FetchResponse; default: the standard library
         now=None,                            # () -> datetime; replace it to simulate time
+        secrets={"github": {"domain": "api.github.com", "does": "A GitHub token."}},
+                                             # keys users store with you, added to features' requests for one
+                                             # domain; Authorization: Bearer unless you set header (and prefix)
+        secret_store=None,                   # where users' secret values live, apart from storage; default in memory
     )
 
     A capability's `run(input, who)` may be sync or async and must return JSON-safe data.
@@ -74,7 +78,8 @@ def surface(**spec) -> "Surface":
 
 class Surface:
     def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
-                 audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None):
+                 audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None,
+                 secrets=None, secret_store=None):
         if not name:
             raise GraftError("A surface needs a name: surface(name=\"My app\", ...)")
         capabilities = dict(capabilities or {})
@@ -105,6 +110,10 @@ class Surface:
         unknown = set(limits or {}) - set(DEFAULT_LIMITS)
         if unknown:
             raise GraftError(f"Unknown limit {sorted(unknown)[0]!r}; use ms, memory_mb, calls")
+        try:
+            self.secret_specs = {k: secret_spec(k, v, network) for k, v in dict(secrets or {}).items()}
+        except ValueError as error:
+            raise GraftError(str(error)) from None
 
         self.name = name
         self.about = about
@@ -120,6 +129,7 @@ class Surface:
         self.now = now or datetime.now
         self.audit_log: list[dict] = []
         self._store = StoreAdapter({} if store is None else store)
+        self._secret_store = StoreAdapter({} if secret_store is None else secret_store)
         self._storage = Storage(self._store)
         self._features: list[Feature] = []
         self._next_id = 1
@@ -154,6 +164,8 @@ class Surface:
             "events": [{"name": k, "means": v} for k, v in self.all_events.items()],
             "builtins": [{"name": k, "does": b["does"], "input": b["input"]} for k, b in self.builtins.items()],
             "network": list(self.network),
+            "secrets": [{"name": k, "does": s["does"], "domain": s["domain"], "header": s["header"]}
+                        for k, s in self.secret_specs.items()],
         }
 
     @property
@@ -167,10 +179,44 @@ class Surface:
 
     # ── install ─────────────────────────────────────────────────────────────
 
+    # ── secrets ─────────────────────────────────────────────────────────────
+
+    async def set_secret(self, user: str, name: str, value: str | None):
+        """Store, replace or (with None) remove a user's value for one of this surface's secrets.
+        Features that user installs, granted "secret:<name>", can then have it added to their
+        requests to the secret's domain. They never see it."""
+        if not user:
+            raise GraftError("set_secret() needs the user whose secret it is: set_secret(user, name, value)")
+        if not isinstance(name, str) or name not in self.secret_specs:
+            raise GraftError(f'{self.name} has no secret "{_clip(name, 100)}". Declare it in surface(secrets=...). '
+                             f'Declared: {", ".join(self.secret_specs) or "none"}')
+        key = to_json([user, name])
+        if value is None:
+            if self._secret_store.can_delete:
+                await self._secret_store.delete(key)
+            else:
+                await self._secret_store.set(key, "")
+            return
+        problem = secret_value_problem(value)
+        if problem:
+            raise GraftError(f'The "{name}" secret wasn\'t stored: {problem}')
+        await self._secret_store.set(key, value)
+
+    async def secrets(self, user: str) -> list[dict]:
+        """This surface's secrets and whether a user has stored each one, for your settings screen. Never the values."""
+        return [{"name": k, "does": s["does"], "domain": s["domain"], "stored": bool(await self._secret_value(user, k))}
+                for k, s in self.secret_specs.items()]
+
+    async def _secret_value(self, user: str, name: str) -> str | None:
+        value = await self._secret_store.get(to_json([user, name]))
+        return value if isinstance(value, str) and value else None
+
+    # ── install ─────────────────────────────────────────────────────────────
+
     async def install(self, source: str, *, user: str, grant=(), name: str | None = None, limits=None) -> "Feature":
         """Install a feature for one user. `grant=["*"]` means every scope this surface has,
-        each still subject to `can_grant`. Network access is never included in "*": grant each
-        domain as "net:<domain>". Pass a stable `name` so the feature's storage survives updates;
+        each still subject to `can_grant`. Network access and secrets are never included in "*":
+        grant each domain as "net:<domain>" and each secret as "secret:<name>". Pass a stable `name` so the feature's storage survives updates;
         without one, storage is tied to this exact source code."""
         if not user:
             raise GraftError('install() needs the user the feature acts for: install(source, user="ana")')
@@ -235,6 +281,16 @@ class Surface:
                                      f'Allowed: {", ".join(self.network) or "none"}')
                 if f"net:{pattern}" not in granted:
                     raise GraftError(f'wants network access to "{pattern}". Grant "net:{pattern}", or remove it from network.')
+            for secret in shape["secrets"]:
+                spec = self.secret_specs.get(secret) if isinstance(secret, str) else None
+                if spec is None:
+                    raise GraftError(f'uses the secret "{_clip(secret, 100)}", but {self.name} has no such secret. '
+                                     f'Available: {", ".join(self.secret_specs) or "none"}')
+                if f"secret:{secret}" not in granted:
+                    raise GraftError(f'uses the "{secret}" secret. Grant "secret:{secret}", or remove it from secrets.')
+                if not any(host_matches(spec["domain"], p) for p in shape["network"]):
+                    raise GraftError(f'uses the "{secret}" secret, which only goes to {spec["domain"]}. '
+                                     f'Add "{spec["domain"]}" to network.')
             for command in shape["commands"]:
                 problem = command_problem(command)
                 if problem:
@@ -431,8 +487,31 @@ class Surface:
             raise Refusal(f'net.fetch: {host} isn\'t allowed for this feature. Add it to network and grant "net:{host}"{allows}')
         if not await self._allowed(feature.user, f"net:{pattern}"):
             raise Refusal(f'{feature.user} is no longer allowed to use "net:{pattern}"')
+        secret = None if value.get("secret") is None else await self._attach_secret(feature, value["secret"], prepared, entry)
         async with feature.net_slots, self._net_slots:
-            return await run_fetch(self.fetch_impl, prepared)
+            response = await run_fetch(self.fetch_impl, prepared)
+        return redact(response, secret) if secret else response
+
+    async def _attach_secret(self, feature: "Feature", name: str, prepared, entry: dict) -> str:
+        """Add a user's secret to a request, after every check; returns the value so the response can be scrubbed of it."""
+        entry["detail"] += f" with secret {_clip(name, 100)}"
+        spec = self.secret_specs.get(name) if _NAME.fullmatch(name) else None
+        if spec is None or name not in feature.secrets or f"secret:{name}" not in feature.grant:
+            raise Refusal(f'net.fetch: this feature can\'t use the secret "{_clip(name, 100)}". '
+                          f'Add it to secrets and grant "secret:{_clip(name, 100)}"')
+        if prepared.host != spec["domain"]:
+            raise Refusal(f'net.fetch: the "{name}" secret only goes to {spec["domain"]}, not {prepared.host}')
+        if not await self._allowed(feature.user, f"secret:{name}"):
+            raise Refusal(f'{feature.user} is no longer allowed to use "secret:{name}"')
+        headers = prepared.request.headers
+        theirs = next((h for h in headers if h.lower() == spec["header"].lower()), None)
+        if theirs:
+            raise Refusal(f'net.fetch: don\'t set the "{theirs}" header yourself; the "{name}" secret sets it')
+        value = await self._secret_value(feature.user, name)
+        if not value:
+            raise Refusal(f'net.fetch: {feature.user} hasn\'t stored the "{name}" secret. Ask them to add it in {self.name}')
+        headers[spec["header"]] = spec["prefix"] + value
+        return value
 
 
 class Feature:
@@ -454,6 +533,7 @@ class Feature:
         }
         self.on = shape["on"]
         self.network = shape["network"]
+        self.secrets = shape["secrets"]
         self.logs: list[dict] = []
         self.stats = {"installed_at": _now_iso(), "runs": 0, "failures": 0, "last_run_at": None, "by_entry": {}}
 
@@ -488,10 +568,14 @@ class Feature:
         for e in s.audit_log:
             if e["feature_id"] != self.id:
                 continue
-            row = calls.setdefault(e["capability"], [0, 0])
-            row[0] += 1
-            if not e["ok"]:
-                row[1] += 1
+            secret = re.search(r" with secret (\S+)$", e.get("detail") or "")
+            for key in (e["capability"], secret and f"secret {secret.group(1)}"):
+                if not key:
+                    continue
+                row = calls.setdefault(key, [0, 0])
+                row[0] += 1
+                if not e["ok"]:
+                    row[1] += 1
 
         def scope_of(n):
             return (s.capabilities.get(n) or {}).get("scope") or n
@@ -502,6 +586,8 @@ class Feature:
         touches = "\n".join(
             [f"| `{n}` | `{scope_of(n)}` | {count(n, 0)} | {count(n, 1)} |" for n in self.needs]
             + [f"| `net.fetch` → {d} | `net:{d}` | {count('net.fetch', 0)} | {count('net.fetch', 1)} |" for d in self.network]
+            + [f"| `net.fetch` with secret `{n}` | `secret:{n}` | {count(f'secret {n}', 0)} | {count(f'secret {n}', 1)} |"
+               for n in self.secrets]
         )
         entries = ", ".join(f"{k.replace(':', ' ', 1)} ×{n}" for k, n in self.stats["by_entry"].items()) or "none yet"
         st = self.stats
