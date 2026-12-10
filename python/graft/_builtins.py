@@ -19,6 +19,7 @@ from collections.abc import MutableMapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo, available_timezones
 from pathlib import Path
 
 RESERVED_CAPABILITY_PREFIXES = ("net.", "storage.", "time.")
@@ -34,7 +35,7 @@ _NO_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 
 BUILTIN_CAPABILITIES = {
     "time.now": {
-        "does": 'The current time where the app runs: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. '
+        "does": 'The current time in the user\'s time zone: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. '
         "Use this instead of new Date(), which may be UTC.",
         "input": {},
     },
@@ -57,7 +58,8 @@ BUILTIN_CAPABILITIES = {
 }
 
 _PAYLOAD = (
-    "Payload: `{ at, day, month, hour, previous }` in local time: `day`/`month` are the period that just started, "
+    "Payload: `{ at, day, month, hour, timeZone, previous }` in the user's time zone: `day`/`month` are the period "
+    "that just started, "
     "`hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null)."
 )
 TIME_EVENTS = {
@@ -89,12 +91,29 @@ def iso_utc(dt: datetime) -> str:
     return u.strftime("%Y-%m-%dT%H:%M:%S.") + f"{u.microsecond // 1000:03d}Z"
 
 
-def clock_of(dt: datetime):
-    local = _local(dt)
+_ZONES: frozenset | None = None
+_ZONE = re.compile(r"[A-Za-z][\w+-]*(/[\w+-]+){0,2}", re.ASCII)
+
+
+def zone_problem(zone) -> str | None:
+    """Why `zone` isn't an IANA time zone name, naming the fix, or None."""
+    fix = 'use an IANA name like "America/New_York"'
+    if not isinstance(zone, str) or not _ZONE.fullmatch(zone):
+        return f"{json.dumps(zone, default=str, ensure_ascii=False)[:80]} isn't a time zone name; {fix}"
+    global _ZONES
+    if _ZONES is None:
+        _ZONES = frozenset(available_timezones() - {"Factory"})
+    return None if zone in _ZONES else f'"{zone}" isn\'t a known time zone; {fix}'
+
+
+def clock_of(dt: datetime, zone: str | None = None):
+    """The scheduled-event payload and periods for `dt` in `zone` (an IANA name, already checked
+    with zone_problem), or in the host's own zone if zone is None."""
+    local = _local(dt).astimezone(ZoneInfo(zone)) if zone else _local(dt)
     day = local.strftime("%Y-%m-%d")
     hour = local.strftime("%H")
     return (
-        {"at": iso_utc(dt), "day": day, "month": day[:7], "hour": hour},
+        {"at": iso_utc(dt), "day": day, "month": day[:7], "hour": hour, "timeZone": zone or zone_name(dt)},
         {"every.hour": f"{day}T{hour}", "every.day": day, "every.month": day[:7]},
     )
 
@@ -115,9 +134,9 @@ def zone_name(dt: datetime) -> str:
     return _local(dt).tzname() or "UTC"
 
 
-def time_now(dt: datetime):
-    payload, _ = clock_of(dt)
-    return {"at": payload["at"], "day": payload["day"], "month": payload["month"], "timeZone": zone_name(dt)}
+def time_now(dt: datetime, zone: str | None = None):
+    payload, _ = clock_of(dt, zone)
+    return {"at": payload["at"], "day": payload["day"], "month": payload["month"], "timeZone": payload["timeZone"]}
 
 
 # ── storage ─────────────────────────────────────────────────────────────────

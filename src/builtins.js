@@ -16,7 +16,7 @@ const NO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export const BUILTIN_CAPABILITIES = {
   "time.now": {
-    does: "The current time where the app runs: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", timeZone }. Use this instead of new Date(), which may be UTC.",
+    does: "The current time in the user's time zone: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", timeZone }. Use this instead of new Date(), which may be UTC.",
     input: {},
   },
   "storage.get": { does: "Read a value this feature saved, or null.", input: { key: "string" } },
@@ -39,7 +39,7 @@ export const BUILTIN_CAPABILITIES = {
 };
 
 const PAYLOAD =
-  "Payload: `{ at, day, month, hour, previous }` in local time: `day`/`month` are the period that just started, " +
+  "Payload: `{ at, day, month, hour, timeZone, previous }` in the user's time zone: `day`/`month` are the period that just started, " +
   "`hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null).";
 export const TIME_EVENTS = {
   "every.hour": `Fires once per hour, soon after it starts (the app checks about every minute). ${PAYLOAD}`,
@@ -49,18 +49,49 @@ export const TIME_EVENTS = {
 
 const pad = (n) => String(n).padStart(2, "0");
 
-export function clockOf(date) {
-  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  const hour = pad(date.getHours());
+const ZONE = /^[A-Za-z][\w+-]*(\/[\w+-]+){0,2}$/;
+const formats = new Map();
+
+/** Why `zone` isn't an IANA time zone name, naming the fix, or null. */
+export function zoneProblem(zone) {
+  const fix = `use an IANA name like "America/New_York"`;
+  if (typeof zone !== "string" || !ZONE.test(zone)) return `${clipZone(zone)} isn't a time zone name; ${fix}`;
+  try {
+    if (!formats.has(zone)) {
+      formats.set(zone, new Intl.DateTimeFormat("en-US", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" }));
+    }
+    return null;
+  } catch {
+    return `"${zone}" isn't a known time zone; ${fix}`;
+  }
+}
+
+const clipZone = (zone) => JSON.stringify(zone)?.slice(0, 80) ?? String(zone);
+
+/**
+ * The periods and scheduled-event payload for `date` in `zone` (an IANA name,
+ * already checked with zoneProblem), or in the host's own zone if zone is null.
+ */
+export function clockOf(date, zone = null) {
+  let day, hour;
+  if (zone) {
+    const p = Object.fromEntries(formats.get(zone).formatToParts(date).map((x) => [x.type, x.value]));
+    day = `${p.year}-${p.month}-${p.day}`;
+    hour = p.hour;
+  } else {
+    day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    hour = pad(date.getHours());
+  }
+  const timeZone = zone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   return {
-    payload: { at: date.toISOString(), day, month: day.slice(0, 7), hour },
+    payload: { at: date.toISOString(), day, month: day.slice(0, 7), hour, timeZone },
     periods: { "every.hour": `${day}T${hour}`, "every.day": day, "every.month": day.slice(0, 7) },
   };
 }
 
-export function timeNow(date = new Date()) {
-  const { payload } = clockOf(date);
-  return { at: payload.at, day: payload.day, month: payload.month, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+export function timeNow(date = new Date(), zone = null) {
+  const { payload } = clockOf(date, zone);
+  return { at: payload.at, day: payload.day, month: payload.month, timeZone: payload.timeZone };
 }
 
 /** Per-feature key-value storage over a host-provided store with get(key) and set(key, text). */

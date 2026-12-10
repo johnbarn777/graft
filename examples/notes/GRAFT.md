@@ -65,7 +65,7 @@ Available to every feature, with no `needs` entry.
 
 | Call | What it does | Input |
 | --- | --- | --- |
-| `graft.time.now` | The current time where the app runs: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. Use this instead of new Date(), which may be UTC. | — |
+| `graft.time.now` | The current time in the user's time zone: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. Use this instead of new Date(), which may be UTC. | — |
 | `graft.storage.get` | Read a value this feature saved, or null. | `{ key: string }` |
 | `graft.storage.set` | Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature. | `{ key: string, value: any }` |
 | `graft.storage.delete` | Delete a saved key. | `{ key: string }` |

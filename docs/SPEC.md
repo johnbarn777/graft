@@ -276,7 +276,18 @@ secrets.
 ### Time
 
 `time.now` returns `{ at, day, month, timeZone }`, with `day` and `month` in the
-host's local time. Features MUST be told to use it instead of the sandbox clock.
+user's time zone. Features MUST be told to use it instead of the sandbox clock.
+
+The host MAY give each user a time zone: one IANA name for every user, or a
+function from user to name, spelled as in the tz database (`America/New_York`,
+`Asia/Kolkata`). UTC offsets such as `+05:30` are not names.
+
+- A fixed name that isn't a known zone, and a value that is neither a name nor
+  a function, MUST fail when the surface is created.
+- The host MUST use the zone the app runs in when it has no time zone, when the
+  function throws, returns nothing or returns an unknown name, or takes more
+  than 2 seconds. Time keeps working when the user directory doesn't.
+- `timeZone` is the zone used.
 
 ### Storage
 
@@ -363,13 +374,15 @@ header only.
 ### Scheduled events
 
 When the host enables scheduling, features may listen for `every.hour`,
-`every.day` and `every.month`, with payload `{ at, day, month, hour, previous }`
-in local time. `previous` is the last period the event fired for this feature,
+`every.day` and `every.month`, with payload
+`{ at, day, month, hour, timeZone, previous }` in the user's time zone (section
+8, Time), so each user's `every.day` fires at their own midnight. `previous` is the last period the event fired for this feature,
 or null.
 
 - An event fires at most once per period, starting with the first period after
   install. A handler that fails is not retried.
-- Periods only move forward: a clock that goes backwards never re-fires.
+- Periods only move forward: a clock that goes backwards, or a user's zone
+  changing to one that is behind, never re-fires.
 - A period missed while the host was down fires once, not once per missed
   period. The last period fired MUST be persisted with the feature's storage.
 - Deliveries follow install order and act as each feature's own user.
@@ -399,10 +412,11 @@ these mistakes, introduced on purpose, fails at least one case:
 The Python SDK keeps 38 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
-## Changes in 0.3 (in progress)
+## Changes in 0.3
 
 0.3 adds the four items the Actual Budget proof of concept found friction on,
-one change at a time.
+one change at a time. All four are in. 0.3 stays a draft until an agent that
+starts from GRAFT.md alone has built an Actual feature on each.
 
 - **Command input shapes (done):** a command may be `{ does, input, run }`
   (section 3, Commands). The host checks the input before running the command
@@ -419,6 +433,10 @@ one change at a time.
   the host calls `before(name, payload, { user })` and acts on what it returns
   (section 7, Before hooks). Event names starting with `before.` are now
   reserved, and the contract has a `before` list.
+- **Per-user time zones (done):** a host may give each user an IANA time zone,
+  as one name or a function from user to name. `time.now` and scheduled events
+  use it, falling back to the zone the app runs in (section 8, Time).
+  Scheduled-event payloads gained `timeZone`.
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -430,9 +448,8 @@ Actual Budget proof of concept, where an agent built six features from the
 contract alone (see `examples/actual-budget/RESULTS.md`). Event handlers now
 run one at a time in install order.
 
-## Open questions for 0.3
+## Open questions after 0.3
 
-- **Per-user time zones** for `time.now` and scheduled events.
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.
 - Surface versioning and deprecation in the contract, plus automated feature

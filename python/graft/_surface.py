@@ -15,6 +15,7 @@ from ._builtins import (
     BEFORE_PREFIX, BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
     TIME_EVENTS, Refusal, Storage, StoreAdapter, clock_of, default_fetch, host_matches, is_covered,
     is_host_pattern, maybe_await, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
+    zone_problem,
 )
 from ._describe import render_guide
 from ._sandbox import Sandbox
@@ -70,6 +71,9 @@ def surface(**spec) -> "Surface":
         store=None,                          # where feature storage lives; a dict works; default in memory
         fetch=None,                          # async (FetchRequest) -> FetchResponse; default: the standard library
         now=None,                            # () -> datetime; replace it to simulate time
+        time_zone=lambda user: "Europe/Paris",
+                                             # each user's IANA zone for time.now and scheduled events, or
+                                             # one zone for all; default (or on failure): where the app runs
         secrets={"github": {"domain": "api.github.com", "does": "A GitHub token."}},
                                              # keys users store with you, added to features' requests for one
                                              # domain; Authorization: Bearer unless you set header (and prefix)
@@ -84,7 +88,14 @@ def surface(**spec) -> "Surface":
 class Surface:
     def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
                  audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None,
-                 secrets=None, secret_store=None, before=None):
+                 secrets=None, secret_store=None, before=None, time_zone=None):
+        if isinstance(time_zone, str):
+            problem = zone_problem(time_zone)
+            if problem:
+                raise GraftError(f"time_zone: {problem}")
+        elif time_zone is not None and not callable(time_zone):
+            raise GraftError('time_zone should be a zone name like "America/New_York", or a function (user) -> zone')
+        self.time_zone = time_zone
         if not name:
             raise GraftError("A surface needs a name: surface(name=\"My app\", ...)")
         capabilities = dict(capabilities or {})
@@ -345,7 +356,8 @@ class Surface:
         self._next_id += 1
         holder.append(feature)
         self._features.append(feature)
-        _, periods = clock_of(self.now())
+        scheduled = any(event in TIME_EVENTS for event in feature.on)
+        _, periods = clock_of(self.now(), await self._zone_of(user)) if scheduled else (None, None)
         for event in feature.on:
             if event not in TIME_EVENTS:
                 continue
@@ -433,9 +445,15 @@ class Surface:
         `schedule=True` (inside a running event loop); call it yourself to drive time from your
         own scheduler or tests. Missed periods fire once, including periods missed while the
         host was down (the last period fired is kept in the store)."""
-        payload, periods = clock_of(now or self.now())
+        now = now or self.now()
         deliveries = []
+        zones = {}
         for f in list(self._features):
+            if not any(event in TIME_EVENTS for event in f.on):
+                continue
+            if f.user not in zones:
+                zones[f.user] = await self._zone_of(f.user)
+            payload, periods = clock_of(now, zones[f.user])
             for event in f.on:
                 if event not in TIME_EVENTS:
                     continue
@@ -486,6 +504,16 @@ class Surface:
                 asyncio.run(self._store.delete(feature.storage_key))
 
     # ── the call path ───────────────────────────────────────────────────────
+
+    async def _zone_of(self, user: str) -> str | None:
+        """The user's checked time zone, or None for the host's own. Never raises."""
+        if not callable(self.time_zone):
+            return self.time_zone
+        try:
+            zone = await asyncio.wait_for(maybe_await(self.time_zone(user)), POLICY_SECONDS)
+            return zone if zone is not None and not zone_problem(zone) else None
+        except Exception:
+            return None
 
     async def _allowed(self, user: str, scope: str) -> bool:
         """Policy fails closed: only a literal True allows, and it must answer within 2 s."""
@@ -550,7 +578,7 @@ class Surface:
         if problem:
             raise Refusal(f"{name}: {problem}")
         if name == "time.now":
-            return time_now(self.now())
+            return time_now(self.now(), await self._zone_of(feature.user))
         if name.startswith("storage."):
             return await self._storage(feature.storage_key, name, value)
         prepared = prepare_fetch(value, self.limits["ms"] / 1000)

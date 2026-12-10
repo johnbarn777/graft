@@ -89,6 +89,20 @@ test("time.now gives the local day and month", async () => {
   f.uninstall();
 });
 
+test("time zone: a lookup that never answers falls back to the app's zone after 2 s", async () => {
+  const host = surface({ name: "S", now: () => new Date("2026-12-31T20:00:00Z") });
+  const slow = surface({ name: "S", now: () => new Date("2026-12-31T20:00:00Z"), timeZone: () => new Promise(() => {}) });
+  const source = feature(`export const commands = { now: () => graft.time.now() };`);
+  const a = await host.install(source, { user: "u" });
+  const started = Date.now();
+  const b = await slow.install(source, { user: "u", limits: { ms: 5000 } });
+  assert.ok(Date.now() - started < 1000, "install shouldn't wait for a zone it doesn't need");
+  assert.deepEqual(await b.run("now"), await a.run("now"));
+  assert.ok(Date.now() - started < 3000);
+  a.uninstall();
+  b.uninstall();
+});
+
 // ── network ──────────────────────────────────────────────────────────────
 
 test("network: off unless the surface allows it", async () => {

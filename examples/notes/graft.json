@@ -47,7 +47,7 @@
   "builtins": [
     {
       "name": "time.now",
-      "does": "The current time where the app runs: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", timeZone }. Use this instead of new Date(), which may be UTC.",
+      "does": "The current time in the user's time zone: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", timeZone }. Use this instead of new Date(), which may be UTC.",
       "input": {}
     },
     {

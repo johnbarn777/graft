@@ -1,0 +1,389 @@
+{
+  "about": "Section 8, Time: each user's time zone for time.now and scheduled events.",
+  "cases": [
+    {
+      "name": "time.now uses each user's time zone",
+      "surface": {
+        "clock": "2026-12-31T20:00Z",
+        "timeZone": {
+          "ana": "Asia/Tokyo",
+          "ben": "America/Los_Angeles"
+        }
+      },
+      "steps": [
+        {
+          "install": "a",
+          "user": "ana",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "install": "b",
+          "user": "ben",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "run": "a",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "at": "2026-12-31T20:00:00.000Z",
+              "day": "2027-01-01",
+              "month": "2027-01",
+              "timeZone": "Asia/Tokyo"
+            }
+          }
+        },
+        {
+          "run": "b",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "at": "2026-12-31T20:00:00.000Z",
+              "day": "2026-12-31",
+              "month": "2026-12",
+              "timeZone": "America/Los_Angeles"
+            }
+          }
+        }
+      ],
+      "spec": "8, Time"
+    },
+    {
+      "name": "one zone name sets the time zone for every user",
+      "surface": {
+        "clock": "2026-12-31T18:45Z",
+        "timeZone": "Asia/Kolkata"
+      },
+      "steps": [
+        {
+          "install": "a",
+          "user": "ana",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "install": "b",
+          "user": "ben",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "run": "a",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "day": "2027-01-01",
+              "timeZone": "Asia/Kolkata"
+            }
+          }
+        },
+        {
+          "run": "b",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "day": "2027-01-01",
+              "timeZone": "Asia/Kolkata"
+            }
+          }
+        }
+      ],
+      "spec": "8, Time"
+    },
+    {
+      "name": "every.day fires at each user's own midnight",
+      "surface": {
+        "clock": "2026-12-31T10:00Z",
+        "schedule": true,
+        "timeZone": {
+          "ana": "Asia/Tokyo",
+          "ben": "America/Los_Angeles"
+        }
+      },
+      "steps": [
+        {
+          "install": "a",
+          "user": "ana",
+          "source": "export const on = { \"every.day\": (p) => ({ day: p.day, timeZone: p.timeZone, previous: p.previous }) };"
+        },
+        {
+          "install": "b",
+          "user": "ben",
+          "source": "export const on = { \"every.day\": (p) => ({ day: p.day, timeZone: p.timeZone, previous: p.previous }) };"
+        },
+        {
+          "tick": "2026-12-31T14:59Z",
+          "expect": {
+            "deliveries": []
+          }
+        },
+        {
+          "tick": "2026-12-31T15:30Z",
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "a",
+                "ok": true,
+                "result": {
+                  "day": "2027-01-01",
+                  "timeZone": "Asia/Tokyo",
+                  "previous": "2026-12-31"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "tick": "2027-01-01T07:59Z",
+          "expect": {
+            "deliveries": []
+          }
+        },
+        {
+          "tick": "2027-01-01T08:30Z",
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "b",
+                "ok": true,
+                "result": {
+                  "day": "2027-01-01",
+                  "timeZone": "America/Los_Angeles",
+                  "previous": "2026-12-31"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "8, Time"
+    },
+    {
+      "name": "every.hour follows a zone with a half-hour offset",
+      "surface": {
+        "clock": "2026-12-09T03:00Z",
+        "schedule": true,
+        "timeZone": "Asia/Kolkata"
+      },
+      "steps": [
+        {
+          "install": "a",
+          "user": "ana",
+          "source": "export const on = { \"every.hour\": (p) => ({ day: p.day, hour: p.hour, timeZone: p.timeZone }) };"
+        },
+        {
+          "tick": "2026-12-09T03:29Z",
+          "expect": {
+            "deliveries": []
+          }
+        },
+        {
+          "tick": "2026-12-09T03:30Z",
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "a",
+                "ok": true,
+                "result": {
+                  "day": "2026-12-09",
+                  "hour": "09",
+                  "timeZone": "Asia/Kolkata"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "8, Time"
+    },
+    {
+      "name": "a user's zone changing never fires a period twice",
+      "surface": {
+        "clock": "2026-12-31T10:00Z",
+        "schedule": true,
+        "timeZone": {
+          "ana": "Asia/Tokyo"
+        }
+      },
+      "steps": [
+        {
+          "install": "a",
+          "user": "ana",
+          "source": "export const on = { \"every.day\": (p) => ({ day: p.day, timeZone: p.timeZone, previous: p.previous }) };"
+        },
+        {
+          "tick": "2026-12-31T15:30Z",
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "a",
+                "ok": true,
+                "result": {
+                  "day": "2027-01-01",
+                  "timeZone": "Asia/Tokyo"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "zones": {
+            "ana": "America/Los_Angeles"
+          }
+        },
+        {
+          "tick": "2026-12-31T16:00Z",
+          "expect": {
+            "deliveries": []
+          }
+        },
+        {
+          "tick": "2027-01-01T08:30Z",
+          "expect": {
+            "deliveries": []
+          }
+        },
+        {
+          "tick": "2027-01-02T08:30Z",
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "a",
+                "ok": true,
+                "result": {
+                  "day": "2027-01-02",
+                  "timeZone": "America/Los_Angeles",
+                  "previous": "2027-01-01"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "8, Time"
+    },
+    {
+      "name": "an unknown zone, a lookup that fails or no zone at all falls back to the zone the app runs in",
+      "surface": {
+        "clock": "2026-12-31T23:59",
+        "timeZone": {
+          "ben": "Mars/Olympus",
+          "cy": {
+            "throws": "directory down"
+          },
+          "eve": "../../etc/passwd",
+          "fay": "+05:30"
+        }
+      },
+      "steps": [
+        {
+          "install": "b",
+          "user": "ben",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "install": "c",
+          "user": "cy",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "install": "d",
+          "user": "dan",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "install": "e",
+          "user": "eve",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "install": "f",
+          "user": "fay",
+          "source": "export const commands = { now: () => graft.time.now({}) };"
+        },
+        {
+          "run": "b",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "day": "2026-12-31"
+            }
+          }
+        },
+        {
+          "run": "c",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "day": "2026-12-31"
+            }
+          }
+        },
+        {
+          "run": "d",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "day": "2026-12-31"
+            }
+          }
+        },
+        {
+          "run": "e",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "day": "2026-12-31"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "now",
+          "expect": {
+            "resultMatches": {
+              "day": "2026-12-31"
+            }
+          }
+        }
+      ],
+      "spec": "8, Time"
+    },
+    {
+      "name": "GRAFT.md says time.now and scheduled events use the user's time zone",
+      "steps": [
+        {
+          "describe": {
+            "includes": [
+              "The current time in the user's time zone",
+              "in the user's time zone: `day`/`month`"
+            ]
+          }
+        }
+      ],
+      "spec": "8, Time",
+      "surface": {
+        "schedule": true
+      }
+    },
+    {
+      "name": "a surface time zone must be a known IANA name",
+      "surface": {
+        "timeZone": "Mars/Olympus"
+      },
+      "surfaceError": [
+        "Mars/Olympus",
+        "America/New_York"
+      ],
+      "spec": "8, Time"
+    },
+    {
+      "name": "a surface time zone must be a name or a function",
+      "surface": {
+        "timeZone": 5
+      },
+      "surfaceError": [
+        "America/New_York"
+      ],
+      "spec": "8, Time"
+    }
+  ]
+}

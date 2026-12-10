@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -118,11 +118,12 @@ def fake_fetch(rules, log):
 
 
 def local_time(text):
-    """"2026-12-09T09:00" in the host's local time (a naive datetime)."""
-    day, _, clock = text.partition("T")
+    """"2026-12-09T09:00" in the host's local time (a naive datetime); with a "Z", in UTC."""
+    utc = text.endswith("Z")
+    day, _, clock = (text[:-1] if utc else text).partition("T")
     y, m, d = (int(x) for x in day.split("-"))
     h, mi = (int(x) for x in (clock or "00:00").split(":"))
-    return datetime(y, m, d, h, mi)
+    return datetime(y, m, d, h, mi, tzinfo=timezone.utc if utc else None)
 
 
 # ── matching ──────────────────────────────────────────────────────────────
@@ -228,6 +229,13 @@ async def run_case(c, make_surface=graft.surface):
     marks = {}
     secret_store = {}
     d = c["surface"]
+    zones = dict(d["timeZone"]) if isinstance(d.get("timeZone"), dict) else None
+
+    def time_zone(user):
+        zone = zones.get(user)
+        if isinstance(zone, dict) and "throws" in zone:
+            raise Exception(zone["throws"])
+        return zone
 
     def build():
         return make_surface(
@@ -244,6 +252,7 @@ async def run_case(c, make_surface=graft.surface):
             fetch=fake_fetch(d.get("fetch", []), fetch_log),
             can_grant=lambda user, scope: policy_check(state["policy"], user, scope),
             now=lambda: state["clock"],
+            time_zone=time_zone if zones is not None else d.get("timeZone"),
         )
 
     if "surfaceError" in c:
@@ -312,6 +321,8 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome({"resultMatches": (expect or {}).get("deliveries", [])}, await attempt(tick))
             elif kind == "clock":
                 state["clock"] = local_time(step["clock"])
+            elif kind == "zones":
+                zones.update(step["zones"])
             elif kind == "policy":
                 state["policy"] = step["policy"]
             elif kind == "restart":

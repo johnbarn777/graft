@@ -75,10 +75,11 @@ function fakeFetch(rules, log) {
 
 /** "2026-12-09T09:00" in the host's local time. */
 function localTime(text) {
-  const [d, t = "00:00"] = text.split("T");
+  const utc = text.endsWith("Z");
+  const [d, t = "00:00"] = (utc ? text.slice(0, -1) : text).split("T");
   const [y, m, day] = d.split("-").map(Number);
   const [h, min] = t.split(":").map(Number);
-  return new Date(y, m - 1, day, h, min);
+  return utc ? new Date(Date.UTC(y, m - 1, day, h, min)) : new Date(y, m - 1, day, h, min);
 }
 
 // ── matching ─────────────────────────────────────────────────────────────
@@ -145,6 +146,14 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
   let clock = localTime(c.surface.clock ?? "2026-12-09T09:00");
   const marks = {};
   const def = c.surface;
+  const zones = typeof def.timeZone === "object" && def.timeZone !== null ? { ...def.timeZone } : null;
+  const timeZone = zones
+    ? (user) => {
+        const zone = zones[user];
+        if (zone && typeof zone === "object" && "throws" in zone) throw new Error(zone.throws);
+        return zone ?? undefined;
+      }
+    : def.timeZone;
 
   const build = () =>
     surface({
@@ -161,6 +170,7 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
       fetch: fakeFetch(def.fetch ?? [], fetchLog),
       canGrant: (user, scope) => policyCheck(policy, user, scope),
       now: () => clock,
+      timeZone,
     });
 
   if (c.surfaceError) {
@@ -224,6 +234,9 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
         }
         case "clock":
           clock = localTime(step.clock);
+          break;
+        case "zones":
+          Object.assign(zones, step.zones);
           break;
         case "policy":
           policy = step.policy;

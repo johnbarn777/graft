@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Sandbox } from "./sandbox.js";
 import {
   BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX, BEFORE_PREFIX,
-  clockOf, timeNow, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
+  clockOf, timeNow, zoneProblem, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
   limiter, NET_PER_FEATURE, NET_PER_SURFACE, secretSpec, secretValueProblem, redact,
 } from "./builtins.js";
 import { checkShape, renderShape, commandProblem, commandInputProblem, shapeProblem, forbiddenKey, FORBIDDEN } from "./shape.js";
@@ -46,6 +46,10 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   Where users' secret values live, apart from feature storage. Default: in memory (lost on restart).
  * @param {typeof fetch} [spec.fetch]  The fetch used for net.fetch, e.g. to route through a proxy. Default: global fetch.
  * @param {() => Date} [spec.now]  The clock for time.now and scheduled events. Default: the system clock. Replace it to simulate time.
+ * @param {string | ((user: string) => string | undefined | Promise<string | undefined>)} [spec.timeZone]
+ *   Each user's IANA time zone, for time.now and scheduled events: one zone for everyone ("Europe/Paris"),
+ *   or a function that looks up the user's. Default, and whenever the function fails, takes over 2 s or
+ *   returns nothing or an unknown zone: the zone the app runs in.
  *
  * @typedef {object} Capability
  * @property {string} does                   What it does, in a sentence.
@@ -77,8 +81,15 @@ class Surface {
   constructor({
     name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
     network = [], schedule = false, store = new Map(), fetch = globalThis.fetch, now = () => new Date(),
-    secrets = {}, secretStore = new Map(), before = {},
+    secrets = {}, secretStore = new Map(), before = {}, timeZone,
   }) {
+    if (typeof timeZone === "string") {
+      const problem = zoneProblem(timeZone);
+      if (problem) throw new Error(`timeZone: ${problem}`);
+    } else if (timeZone !== undefined && typeof timeZone !== "function") {
+      throw new Error(`timeZone should be a zone name like "America/New_York", or a function (user) => zone`);
+    }
+    this.timeZone = timeZone;
     if (!name) throw new Error("A surface needs a name");
     for (const [key, cap] of Object.entries(capabilities)) {
       if (!NAME.test(key)) throw new Error(`Capability name "${key}" should look like "notes.list"`);
@@ -283,7 +294,7 @@ class Surface {
     const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", createHash("sha256").update(source).digest("hex")]);
     feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id: `f${this.#nextId++}` });
     this.#features.add(feature);
-    const { periods } = clockOf(this.now());
+    const { periods } = feature.on.some((event) => event in TIME_EVENTS) ? clockOf(this.now(), await this.#zoneOf(user)) : {};
     for (const event of feature.on) {
       if (!(event in TIME_EVENTS)) continue;
       const key = scheduleKey(storageKey, event);
@@ -383,9 +394,12 @@ class Surface {
    * missed while the host was down (the last period fired is kept in the store).
    */
   async tick(now = this.now()) {
-    const { payload, periods } = clockOf(now);
     const deliveries = [];
+    const zones = new Map();
     for (const f of [...this.#features]) {
+      if (!f.on.some((event) => event in TIME_EVENTS)) continue;
+      if (!zones.has(f.user)) zones.set(f.user, await this.#zoneOf(f.user));
+      const { payload, periods } = clockOf(now, zones.get(f.user));
       for (const event of f.on) {
         if (!(event in TIME_EVENTS)) continue;
         const key = `${f.id}|${event}`;
@@ -414,6 +428,21 @@ class Surface {
     for (const event of Object.keys(TIME_EVENTS)) this.#lastFired.delete(`${feature.id}|${event}`);
     if (JSON.parse(feature.storageKey)[1] === "source" && typeof this.#store.delete === "function") {
       Promise.resolve(this.#store.delete(feature.storageKey)).catch(() => {});
+    }
+  }
+
+  /** The user's checked time zone, or null for the host's own. Never throws. */
+  async #zoneOf(user) {
+    if (typeof this.timeZone !== "function") return this.timeZone ?? null;
+    let timer;
+    const tooSlow = new Promise((resolve) => (timer = setTimeout(resolve, POLICY_MS, null)));
+    try {
+      const zone = await Promise.race([Promise.resolve().then(() => this.timeZone(user)), tooSlow]);
+      return zone != null && !zoneProblem(zone) ? zone : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -471,7 +500,7 @@ class Surface {
     const fail = (message) => {
       throw new Refusal(message);
     };
-    if (name === "time.now") return timeNow(this.now());
+    if (name === "time.now") return timeNow(this.now(), await this.#zoneOf(feature.user));
     if (name.startsWith("storage.")) return this.#storage(feature.storageKey, name, input, fail);
     const request = prepareFetch(input, fail);
     entry.detail = `${request.init.method} ${request.host}`;

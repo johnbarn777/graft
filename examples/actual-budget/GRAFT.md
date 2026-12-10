@@ -72,7 +72,7 @@ Available to every feature, with no `needs` entry.
 
 | Call | What it does | Input |
 | --- | --- | --- |
-| `graft.time.now` | The current time where the app runs: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. Use this instead of new Date(), which may be UTC. | — |
+| `graft.time.now` | The current time in the user's time zone: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. Use this instead of new Date(), which may be UTC. | — |
 | `graft.storage.get` | Read a value this feature saved, or null. | `{ key: string }` |
 | `graft.storage.set` | Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature. | `{ key: string, value: any }` |
 | `graft.storage.delete` | Delete a saved key. | `{ key: string }` |
@@ -88,9 +88,9 @@ Available to every feature, with no `needs` entry.
 
 | Event | When |
 | --- | --- |
-| `every.hour` | Fires once per hour, soon after it starts (the app checks about every minute). Payload: `{ at, day, month, hour, previous }` in local time: `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null). |
-| `every.day` | Fires once per day, soon after it starts. Payload: `{ at, day, month, hour, previous }` in local time: `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null). |
-| `every.month` | Fires once per month, soon after it starts. Payload: `{ at, day, month, hour, previous }` in local time: `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null). |
+| `every.hour` | Fires once per hour, soon after it starts (the app checks about every minute). Payload: `{ at, day, month, hour, timeZone, previous }` in the user's time zone: `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null). |
+| `every.day` | Fires once per day, soon after it starts. Payload: `{ at, day, month, hour, timeZone, previous }` in the user's time zone: `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null). |
+| `every.month` | Fires once per month, soon after it starts. Payload: `{ at, day, month, hour, timeZone, previous }` in the user's time zone: `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null). |
 
 ## Before hooks
 

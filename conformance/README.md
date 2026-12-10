@@ -26,6 +26,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/events.json` | Section 7: per-user delivery, ordering |
 | `cases/storage.json` | Section 8, Storage |
 | `cases/time.json` | Section 8, Time |
+| `cases/timezones.json` | Section 8, Time: each user's time zone, for `time.now` and scheduled events |
 | `cases/network.json` | Section 8, Network (a fake network; nothing leaves the machine) |
 | `cases/secrets.json` | Section 8, Secrets: keys the host adds to requests, never shown to features |
 | `cases/schedule.json` | Section 8, Scheduled events (a fake clock) |
@@ -63,7 +64,8 @@ warning, not a failure.
 | `network` | The surface's domain allowlist. |
 | `schedule` | Whether the host runs scheduled events. |
 | `limits` | `{ ms, memoryMB, calls }` for every feature. |
-| `clock` | The fake clock's start, `"YYYY-MM-DDTHH:MM"` in the host's local time. Default `2026-12-09T09:00`. Time built-ins and scheduled events MUST read this clock. |
+| `clock` | The fake clock's start, `"YYYY-MM-DDTHH:MM"` in the host's local time, or with a trailing `Z` in UTC. Default `2026-12-09T09:00`. Time built-ins and scheduled events MUST read this clock. Every clock and tick value takes the same two forms. |
+| `timeZone` | Either a zone name for every user, or `{ "<user>": zone }`: the runner turns this into a lookup function. A user that isn't listed gets nothing back, and `{ "throws": "message" }` makes the lookup throw. |
 | `policy` | The `canGrant` policy, below. |
 | `fetch` | The fake network, below. |
 | `secrets` | `{ "<name>": { domain, does, header?, prefix? } }`, as the SDK takes them. Stored values live apart from `store`, and survive `restart`. |
@@ -120,6 +122,7 @@ the alias given in `install`.
 | `emit: event, user?, payload?` | `expect.deliveries` lists the deliveries. |
 | `tick: "YYYY-MM-DDTHH:MM" \| null` | Set the clock (or leave it), then deliver what's due. `expect.deliveries` lists the deliveries. |
 | `clock: "YYYY-MM-DDTHH:MM"` | Move the clock without delivering. |
+| `zones: { "<user>": zone }` | Change what the time zone lookup returns for these users. |
 | `policy: {...}` | Replace the policy, to test revocation. |
 | `restart: true` | Drop the surface and every feature, keep the store, and build a new surface. |
 | `sleep: ms` | Wait. |

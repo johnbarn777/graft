@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` in progress: 0.2 plus command input shapes, host-held secrets and before hooks | `npm test`: 177 tests, 136 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 136 of 136; `python -m unittest discover -s python/tests`: 22 tests |
-| Spec | `graft/0.3` draft, sections 1–9; 3 of the 4 0.3 items done | [SPEC.md](SPEC.md) |
-| Conformance suite | 136 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 136. Deliberately broken copies are caught: 60 of 60 for Node (ad hoc), 44 of 44 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks and per-user time zones | `npm test`: 187 tests, 145 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 145 of 145; `python -m unittest discover -s python/tests`: 23 tests |
+| Spec | `graft/0.3` draft, sections 1–9; all 4 0.3 items done, fresh-agent rebuilds still to do | [SPEC.md](SPEC.md) |
+| Conformance suite | 145 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 145, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 73 of 73 for Node (ad hoc), 49 of 49 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone | `node examples/actual-budget/verify.js`: 8 of 8 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -37,7 +37,8 @@ Commits so far, oldest first:
 - command input shapes (0.3, item 1);
 - host-held secrets (0.3, item 2);
 - `"*"` keeps the grants listed next to it;
-- before hooks (0.3, item 3).
+- before hooks (0.3, item 3);
+- per-user time zones (0.3, item 4).
 
 ## 2. Code map
 
@@ -168,7 +169,14 @@ Change a decision only by updating this list.
    noun. Graft checks a change's top-level shape; what's inside (each
    transaction) stays the host's to check, as with any input, because only
    the host knows its own rules.
-10. **Locked platforms through portability, not license reselling.** Reselling
+10. **A missing or broken time zone falls back to the app's own.** The zone
+    comes from the host's user directory, which can be slow or wrong; a
+    feature's dates being off by a few hours is better than time.now failing.
+    Names are checked against the tz database, and offsets like `+05:30` are
+    refused, because Node's ICU and Python's zoneinfo agree only on names.
+    The lookup runs only when needed: for time.now, and for scheduled events
+    at install and at each tick, once per user.
+11. **Locked platforms through portability, not license reselling.** Reselling
    seats breaches the vendors' terms. Standard surfaces plus adapters are the
    path (VISION.md).
 
@@ -255,7 +263,17 @@ follows the friction agents actually hit:
    a scratch feature filed "STARBUCKS 09876" under the existing "Starbucks"
    payee before import. Still to do: rebuild #8768 payee learning with a
    fresh agent on the hook, and record the friction in RESULTS.md.
-4. **Per-user time zones** for `time.now` and scheduled events.
+4. **Per-user time zones. Done in both SDKs, except the fresh-agent rebuild.**
+   `surface({ timeZone })` (Python `time_zone=`) takes one IANA name or a
+   function `(user) => name`. `time.now` and scheduled events use the user's
+   zone (each user's `every.day` fires at their midnight); payloads carry
+   `timeZone`. If the lookup fails, takes over 2 s, or returns nothing or an
+   unknown name, the app's own zone is used. A zone change never re-fires a
+   period. Spec: section 8, Time. Cases: `cases/timezones.json` (9), passing
+   under any machine zone. Each case fails against at least one of 13 broken
+   Node SDKs; 5 Python mutations guard it for good. Still to do: a
+   fresh-agent feature that depends on the user's day, for example a daily
+   digest, with its friction in RESULTS.md.
 
 **Done when:** each item has spec text, a reference implementation,
 conformance cases checked against broken SDKs, and is used by at least one

@@ -203,6 +203,29 @@ class Surfaces(unittest.TestCase):
         self.assertEqual(run(go()), (True, None))
 
 
+class TimeZones(unittest.TestCase):
+    def test_a_lookup_that_never_answers_falls_back_to_the_apps_zone_after_2_s(self):
+        from datetime import datetime, timezone
+        import time
+
+        async def never(user):
+            await asyncio.Event().wait()
+
+        source = 'export const name = "T";\nexport const commands = { now: () => graft.time.now() };'
+        clock = lambda: datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
+
+        async def go():
+            a = await graft.surface(name="S", capabilities={}, now=clock).install(source, user="u")
+            started = time.monotonic()
+            b = await graft.surface(name="S", capabilities={}, now=clock, time_zone=never).install(
+                source, user="u", limits={"ms": 5000})
+            self.assertLess(time.monotonic() - started, 1, "install shouldn't wait for a zone it doesn't need")
+            self.assertEqual(await b.run("now"), await a.run("now"))
+            self.assertLess(time.monotonic() - started, 3)
+
+        run(go())
+
+
 class Secrets(unittest.TestCase):
     def test_secrets_live_in_the_secret_store_and_a_store_without_delete_still_works(self):
         class Kept:
