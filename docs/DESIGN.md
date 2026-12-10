@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` in progress: 0.2 plus command input shapes and host-held secrets | `npm test`: 161 tests, 120 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 120 of 120; `python -m unittest discover -s python/tests`: 22 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` in progress: 0.2 plus command input shapes and host-held secrets | `npm test`: 162 tests, 121 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 121 of 121; `python -m unittest discover -s python/tests`: 22 tests |
 | Spec | `graft/0.3` draft, sections 1–9; 2 of the 4 0.3 items done | [SPEC.md](SPEC.md) |
-| Conformance suite | 120 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 120. Deliberately broken copies are caught: 42 of 42 for Node (ad hoc), 37 of 37 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 121 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 121. Deliberately broken copies are caught: 43 of 43 for Node (ad hoc), 38 of 38 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone | `node examples/actual-budget/verify.js`: 8 of 8 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -35,7 +35,8 @@ Commits so far, oldest first:
 - this design doc;
 - the Python SDK, with the memory-limit fix in both SDKs;
 - command input shapes (0.3, item 1);
-- host-held secrets (0.3, item 2).
+- host-held secrets (0.3, item 2);
+- `"*"` keeps the grants listed next to it.
 
 ## 2. Code map
 
@@ -227,9 +228,9 @@ follows the friction agents actually hit:
    `cases/secrets.json` (20). Each case fails against at least one of 20
    broken Node SDKs; 7 Python mutations guard the security rules for good. A
    Python test renders GRAFT.md and graft.json for a surface with secrets in
-   both SDKs and compares them. Found on the way: `grant: ["*", "net:x"]`
-   drops the explicit `net:` grants, because `"*"` replaces the list
-   (both SDKs). Still to do: a fresh-agent feature, for example a give-back
+   both SDKs and compares them. Found on the way and fixed in its own commit:
+   `grant: ["*", "net:x"]` dropped the explicit `net:` grant, because `"*"`
+   replaced the list (both SDKs; `cases/install.json` now guards it). Still to do: a fresh-agent feature, for example a give-back
    formatter that files an issue with a token.
 3. **Before hooks.** Events where a feature can change or veto a pending host
    action. The Actual friction here was acting before an import creates

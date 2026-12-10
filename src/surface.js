@@ -186,7 +186,8 @@ class Surface {
 
   /**
    * Install a feature for one user. `grant: ["*"]` means every scope this
-   * surface has, each still subject to `canGrant`. Network access and secrets
+   * surface has, each still subject to `canGrant`; other entries next to it are
+   * kept, so `["*", "net:api.example.com"]` adds that domain. Network access and secrets
    * are never included in "*": grant each domain as "net:<domain>" and each
    * secret as "secret:<name>".
    *
@@ -199,7 +200,7 @@ class Surface {
   async install(source, { user, grant = [], name, limits = {} } = {}) {
     if (!user) throw new Error("install() needs the user the feature acts for: install(source, { user })");
 
-    const granted = new Set(grant.includes("*") ? this.scopes : grant);
+    const granted = new Set(grant.includes("*") ? [...this.scopes, ...grant.filter((g) => g !== "*")] : grant);
     for (const scope of granted) {
       if (!(await this.#allowed(user, scope))) throw new Error(`${user} isn't allowed to grant "${scope}" on ${this.name}`);
     }

@@ -24,6 +24,15 @@
       ]
     },
     {
+      "name": "grants listed next to \"*\" are kept, and each still goes to the policy",
+      "spec": "5.1, 5.2",
+      "surface": { "policy": { "deny": [{ "user": "bo", "scope": "net:api.example.com" }] } },
+      "steps": [
+        { "install": "f", "user": "ana", "grant": ["*", "net:api.example.com"], "source": "export const needs = [\"notes.list\", \"notes.add\"];\nexport const network = [\"api.example.com\"];\nexport const commands = {};" },
+        { "install": "g", "user": "bo", "grant": ["*", "net:api.example.com"], "source": "export const network = [\"api.example.com\"];\nexport const commands = {};", "expect": { "error": ["net:api.example.com"] } }
+      ]
+    },
+    {
       "name": "a scope the policy denies rejects the install",
       "spec": "5.2",
       "surface": { "policy": { "deny": [{ "user": "ana", "scope": "notes:write" }] } },

@@ -150,7 +150,9 @@ A Graft-compatible host MUST guarantee:
 
 1. `grant: ["*"]` MUST expand to every scope of the surface before any check.
    It MUST NOT include network or secret scopes: each domain is granted
-   explicitly as `net:<domain>`, and each secret as `secret:<name>`.
+   explicitly as `net:<domain>`, and each secret as `secret:<name>`. Other
+   entries listed next to `"*"` are kept, so `["*", "net:api.example.com"]`
+   grants every surface scope and that domain.
 2. For each granted scope, the host MUST call the policy
    `canGrant(user, scope)`. Only a literal `true` allows. Errors, other values
    and unresolved promises deny. Policy fails closed.
@@ -342,7 +344,7 @@ these mistakes, introduced on purpose, fails at least one case:
   shared between users, or left in a response;
 - a memory limit that only the engine enforces (it never trips; see 4.4).
 
-The Python SDK keeps 37 such broken copies as a standing test
+The Python SDK keeps 38 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## Changes in 0.3 (in progress)
@@ -360,6 +362,9 @@ one change at a time.
   `secret:<name>`, and `net.fetch({ ..., secret })` has the host add the key
   for that secret's domain only (section 8, Secrets). `net.fetch` gained the
   optional `secret` field, and the contract a `secrets` list.
+- **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
+  the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
+  domain. Now the other entries are kept, each still checked by the policy.
 
 ## Changes in 0.2
 

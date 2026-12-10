@@ -215,13 +215,14 @@ class Surface:
 
     async def install(self, source: str, *, user: str, grant=(), name: str | None = None, limits=None) -> "Feature":
         """Install a feature for one user. `grant=["*"]` means every scope this surface has,
-        each still subject to `can_grant`. Network access and secrets are never included in "*":
+        each still subject to `can_grant`; other entries next to it are kept, so
+        `["*", "net:api.example.com"]` adds that domain. Network access and secrets are never included in "*":
         grant each domain as "net:<domain>" and each secret as "secret:<name>". Pass a stable `name` so the feature's storage survives updates;
         without one, storage is tied to this exact source code."""
         if not user:
             raise GraftError('install() needs the user the feature acts for: install(source, user="ana")')
         grant = list(grant or [])
-        granted = dict.fromkeys(self.scopes if "*" in grant else grant)
+        granted = dict.fromkeys([*self.scopes, *(g for g in grant if g != "*")] if "*" in grant else grant)
         for scope in granted:
             if not await self._allowed(user, scope):
                 raise GraftError(f'{user} isn\'t allowed to grant "{scope}" on {self.name}')
