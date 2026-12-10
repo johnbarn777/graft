@@ -22,6 +22,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/install.json` | Section 5: grants, policy, needs, events, network declarations, ids |
 | `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
 | `cases/commands.json` | Section 3, Commands: declared inputs, checked at install and before each run |
+| `cases/before.json` | Section 7, Before hooks: features that stop or change a host action first |
 | `cases/events.json` | Section 7: per-user delivery, ordering |
 | `cases/storage.json` | Section 8, Storage |
 | `cases/time.json` | Section 8, Time |
@@ -58,6 +59,7 @@ warning, not a failure.
 | `name` | Surface name. Default `"Test"`. |
 | `capabilities` | `{ "<name>": { scope, input?, does?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional. |
 | `events` | `{ "<event>": "description" }` |
+| `before` | `{ "<action>": { means, scope?, changes? } }`, the before hooks, as the SDK takes them. |
 | `network` | The surface's domain allowlist. |
 | `schedule` | Whether the host runs scheduled events. |
 | `limits` | `{ ms, memoryMB, calls }` for every feature. |
@@ -111,6 +113,7 @@ the alias given in `install`.
 | `install: alias, source, user?, grant?, name?, limits?` | Install a feature. `source` is a string or an array of lines. `user` defaults to `"u"`. |
 | `run: alias, command, input?` | Run a command. |
 | `commands: user` | List the commands the host offers that user, as `{ feature: alias, command, does, input }`. Check them with `expect.result`. |
+| `before: action, user?, payload?` | Ask the user's features before an action. The result is `{ payload, vetoed, deliveries }`, with features named by alias; check it with `expect.result`, `resultMatches` or `error`. `user: null` leaves the user out. |
 | `secret: { user?, name, value }` | Store a user's secret value (`null` removes it). `user` defaults to `"u"`. |
 | `secrets: user` | List the surface's secrets for that user, as `{ name, does, domain, stored }`. |
 | `uninstall: alias` | Uninstall. |

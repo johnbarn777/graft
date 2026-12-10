@@ -67,6 +67,7 @@ graft.json match the Node host's.
 | `surface({ name, capabilities, canGrant, ... })` | `graft.surface(name=..., capabilities=..., can_grant=..., ...)` |
 | `await s.install(source, { user, grant, name, limits })` | `await s.install(source, user=..., grant=..., name=..., limits=...)` |
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
+| `before: {...}`, `await s.before(action, payload, { user })` | `before={...}`, `await s.before(action, payload, user=...)` |
 | `await s.tick()`, `s.describe()`, `s.contract` | the same |
 | `s.commands(user)`, `s.features(user)`, `s.auditLog` | `s.commands(user)`, `s.features(user)`, `s.audit_log` |
 | `secrets: {...}`, `secretStore` | `secrets={...}`, `secret_store=...` |
@@ -79,7 +80,7 @@ graft.json match the Node host's.
 
 Python-specific choices:
 
-- **Async.** `install`, `emit`, `tick` and `run` are coroutines, for
+- **Async.** `install`, `emit`, `before`, `tick` and `run` are coroutines, for
   `asyncio`. A capability's `run` and the `can_grant` policy may be plain
   functions or coroutines.
 - **Errors.** Everything the host should show or log raises

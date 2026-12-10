@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { Sandbox } from "./sandbox.js";
 import {
-  BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
+  BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX, BEFORE_PREFIX,
   clockOf, timeNow, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
   limiter, NET_PER_FEATURE, NET_PER_SURFACE, secretSpec, secretValueProblem, redact,
 } from "./builtins.js";
-import { checkShape, renderShape, commandProblem, commandInputProblem, FORBIDDEN } from "./shape.js";
+import { checkShape, renderShape, commandProblem, commandInputProblem, shapeProblem, forbiddenKey, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
 
 const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
@@ -25,6 +25,11 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @param {string} [spec.version]            Surface version, e.g. "1.0.0".
  * @param {Record<string, Capability>} [spec.capabilities]
  * @param {Record<string, string>} [spec.events]   Event name -> what it means and its payload.
+ * @param {Record<string, { means: string, scope?: string, changes?: Record<string, string> }>} [spec.before]
+ *   Actions features may stop or change before you do them, e.g. { "transactions.import": { means: "...",
+ *   scope: "transactions:write", changes: { transactions: "array" } } }. Call `before(action, payload, { user })`
+ *   first, and do the action only if it wasn't vetoed, with the payload it returns. Features can change only
+ *   the fields in `changes` (none if absent); you still check what they hand back, as you would any input.
  * @param {(user: string, scope: string) => boolean | Promise<boolean>} [spec.canGrant]
  *   Company policy: may this user grant this scope? Checked at install and on every call. Only `true` allows.
  * @param {(entry: AuditEntry) => void} [spec.audit]  Called for every capability call.
@@ -72,7 +77,7 @@ class Surface {
   constructor({
     name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
     network = [], schedule = false, store = new Map(), fetch = globalThis.fetch, now = () => new Date(),
-    secrets = {}, secretStore = new Map(),
+    secrets = {}, secretStore = new Map(), before = {},
   }) {
     if (!name) throw new Error("A surface needs a name");
     for (const [key, cap] of Object.entries(capabilities)) {
@@ -85,6 +90,17 @@ class Surface {
     }
     for (const event of Object.keys(events)) {
       if (event.startsWith(RESERVED_EVENT_PREFIX)) throw new Error(`"${RESERVED_EVENT_PREFIX}" events are built in; rename event "${event}"`);
+      if (event.startsWith(BEFORE_PREFIX)) throw new Error(`"${BEFORE_PREFIX}" names are for hooks; declare "${event.slice(BEFORE_PREFIX.length)}" in before, not events`);
+    }
+    this.hooks = Object.create(null);
+    for (const [key, hook] of Object.entries(before)) {
+      if (!NAME.test(key)) throw new Error(`Before hook name "${key}" should look like "transactions.import"`);
+      if (!hook || typeof hook.means !== "string" || !hook.means) throw new Error(`Before hook "${key}" needs a "means" sentence: what is about to happen, and its payload`);
+      if (hook.scope !== undefined && (typeof hook.scope !== "string" || !hook.scope)) throw new Error(`Before hook "${key}" scope should be a string, like "transactions:write"`);
+      const problem = hook.changes == null ? null : shapeProblem(hook.changes, `Before hook "${key}" changes`);
+      if (problem) throw new Error(problem);
+      const changes = hook.changes && Object.keys(hook.changes).length ? { ...hook.changes } : null;
+      this.hooks[key] = { means: hook.means, scope: hook.scope ?? `${BEFORE_PREFIX}${key}`, changes };
     }
     for (const pattern of network) {
       if (!isHostPattern(pattern)) throw new Error(`network entry "${pattern}" should be a domain like "api.example.com" or "*.example.com"`);
@@ -136,6 +152,7 @@ class Surface {
         input: cap.input ?? {},
       })),
       events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means })),
+      before: Object.entries(this.hooks).map(([name, h]) => ({ name, means: h.means, scope: h.scope, changes: h.changes })),
       builtins: Object.entries(this.builtins).map(([name, b]) => ({ name, does: b.does, input: b.input })),
       network: this.network,
       secrets: Object.entries(this.secretSpecs).map(([name, s]) => ({ name, does: s.does, domain: s.domain, header: s.header })),
@@ -144,7 +161,7 @@ class Surface {
 
   /** Every scope this surface uses. */
   get scopes() {
-    return [...new Set(Object.entries(this.capabilities).map(([name, cap]) => scopeOf(name, cap)))];
+    return [...new Set([...Object.entries(this.capabilities).map(([name, cap]) => scopeOf(name, cap)), ...Object.values(this.hooks).map((h) => h.scope)])];
   }
 
   /** The contract as Markdown (GRAFT.md), for people and coding agents. */
@@ -232,6 +249,12 @@ class Surface {
         if (!granted.has(scope)) throw new Error(`needs "${need}", which requires the "${scope}" scope. Grant it, or remove "${need}" from needs.`);
       }
       for (const event of shape.on) {
+        if (event.startsWith(BEFORE_PREFIX)) {
+          const hook = own(this.hooks, event.slice(BEFORE_PREFIX.length));
+          if (!hook) throw new Error(`listens for "${clip(event, 100)}", but ${this.name} has no such before hook. Available: ${Object.keys(this.hooks).map((h) => BEFORE_PREFIX + h).join(", ") || "none"}`);
+          if (!granted.has(hook.scope)) throw new Error(`listens for "${event}", which requires the "${hook.scope}" scope. Grant it, or remove the handler.`);
+          continue;
+        }
         if (!own(this.allEvents, event)) {
           const hint = event.startsWith(RESERVED_EVENT_PREFIX) && !this.schedule ? ` ${this.name} doesn't run scheduled events.` : "";
           throw new Error(`listens for "${clip(event, 100)}", but ${this.name} has no such event.${hint} Available: ${Object.keys(this.allEvents).join(", ") || "none"}`);
@@ -278,7 +301,10 @@ class Surface {
    * the same event never race each other.
    */
   async emit(event, payload, { user } = {}) {
-    if (!own(this.events, event)) throw new Error(`${this.name} has no event "${event}"`);
+    if (!own(this.events, event)) {
+      const hint = String(event).startsWith(BEFORE_PREFIX) ? `. For a before hook, call before("${event.slice(BEFORE_PREFIX.length)}", payload, { user })` : "";
+      throw new Error(`${this.name} has no event "${event}"${hint}`);
+    }
     if (!user) throw new Error(`emit("${event}") needs the user it concerns: emit(event, payload, { user })`);
     const deliveries = [];
     for (const f of [...this.#features].filter((f) => f.user === user && f.on.includes(event))) {
@@ -289,6 +315,44 @@ class Surface {
       }
     }
     return deliveries;
+  }
+
+  /**
+   * Ask one user's features before you do something they may stop or change.
+   * Handlers run one at a time, in install order, each seeing earlier changes.
+   * A veto stops the rest. A handler that fails, or whose scope was revoked, is
+   * skipped. Do the action only if `vetoed` is null, with the returned `payload`.
+   *
+   * @returns {Promise<{ payload: object, vetoed: null | { feature: string, id: string, reason: string }, deliveries: object[] }>}
+   */
+  async before(action, payload, { user } = {}) {
+    const hook = own(this.hooks, action);
+    if (!hook) throw new Error(`${this.name} has no before hook "${action}". Declare it in surface({ before }). Declared: ${Object.keys(this.hooks).join(", ") || "none"}`);
+    if (!user) throw new Error(`before("${action}") needs the user it concerns: before(action, payload, { user })`);
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload)) throw new Error(`before("${action}") needs a payload object`);
+    const event = BEFORE_PREFIX + action;
+    let current = payload;
+    const deliveries = [];
+    for (const f of [...this.#features].filter((f) => f.user === user && f.on.includes(event))) {
+      const delivery = { feature: f.name, id: f.id, ok: false };
+      deliveries.push(delivery);
+      try {
+        if (!(await this.#allowed(f.user, hook.scope))) throw new Error(`${f.user} is no longer allowed to use "${hook.scope}"`);
+        const answer = hookAnswer(await f._invoke("event", event, current), hook, event);
+        delivery.ok = true;
+        if (answer.veto) {
+          delivery.veto = answer.veto;
+          return { payload: current, vetoed: { feature: f.name, id: f.id, reason: answer.veto }, deliveries };
+        }
+        if (answer.change) {
+          current = { ...current, ...answer.change };
+          delivery.changed = true;
+        }
+      } catch (error) {
+        delivery.error = error.message;
+      }
+    }
+    return { payload: current, vetoed: null, deliveries };
   }
 
   /**
@@ -446,6 +510,27 @@ function toJson(result) {
   } catch (error) {
     throw new TypeError(`result isn't JSON: ${error.message}`);
   }
+}
+
+const ANSWER = 'return nothing to go ahead, { change: { ... } } to change it, or { veto: "why" } to stop it';
+
+/** Read a before handler's answer: {}, { change }, or { veto }. Anything else throws an error naming the fix. */
+function hookAnswer(answer, hook, event) {
+  if (answer === null || answer === undefined) return {};
+  const keys = typeof answer === "object" && !Array.isArray(answer) ? Object.keys(answer) : null;
+  if (keys?.length === 1 && keys[0] === "veto") {
+    if (typeof answer.veto !== "string" || !answer.veto.trim()) throw new Error(`${event}: a veto needs a reason, as a non-empty string`);
+    return { veto: clip(answer.veto, 500) };
+  }
+  if (keys?.length === 1 && keys[0] === "change") {
+    if (!hook.changes) throw new Error(`${event} can't change anything; return nothing, or { veto: "why" }`);
+    const bad = forbiddenKey(answer.change);
+    if (bad) throw new Error(`${event}: field name "${bad}" is not allowed`);
+    const problem = checkShape(answer.change, Object.fromEntries(Object.entries(hook.changes).map(([k, t]) => [k, t.endsWith("?") ? t : `${t}?`])));
+    if (problem) throw new Error(`${event}: ${problem.replace("input must be", "change must be")}`);
+    return { change: answer.change };
+  }
+  throw new Error(`${event} answered ${clip(JSON.stringify(answer), 100)}; ${ANSWER}`);
 }
 
 function scheduleKey(storageKey, event) {

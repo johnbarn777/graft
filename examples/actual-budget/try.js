@@ -49,10 +49,13 @@ try {
 
     const before = graft.auditLog.length;
     if (sync) {
-      const { imported, deliveries } = await app.bankSync();
+      const { before, vetoed, ignoredChange, imported, deliveries } = await app.bankSync();
+      if (before.length) show("Before import", before);
+      if (vetoed) show("Import vetoed", vetoed);
+      if (ignoredChange) show("Changes to the import were ignored", ignoredChange);
       show("Bank sync imported", imported);
       show("Event deliveries", deliveries);
-      if (deliveries.some((d) => !d.ok)) exitCode = 1;
+      if (deliveries.some((d) => !d.ok) || before.some((d) => !d.ok) || ignoredChange) exitCode = 1;
     }
     if (command) {
       try {

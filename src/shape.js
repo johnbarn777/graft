@@ -38,6 +38,29 @@ export function renderShape(shape) {
   return "`{ " + entries.map(([k, t]) => (t.endsWith("?") ? `${k}?: ${t.slice(0, -1)}` : `${k}: ${t}`)).join(", ") + " }`";
 }
 
+/** Why a host-declared shape is invalid, naming the fix, or null. */
+export function shapeProblem(shape, where) {
+  if (shape === null || typeof shape !== "object" || Array.isArray(shape)) return `${where} should map each field to its type, like { title: "string" }`;
+  for (const [key, type] of Object.entries(shape)) {
+    const kind = typeof type === "string" && type.endsWith("?") ? type.slice(0, -1) : type;
+    if (FORBIDDEN.has(key)) return `${where}: field name "${key}" is not allowed`;
+    if (typeof kind !== "string" || !Object.hasOwn(TYPES, kind)) return `${where}: field "${key}" has type ${JSON.stringify(type)}; use ${Object.keys(TYPES).join(", ")}, with "?" for optional`;
+  }
+  return null;
+}
+
+/** The first prototype key (__proto__, constructor, prototype) anywhere in a JSON value, or null. */
+export function forbiddenKey(value) {
+  const stack = [value];
+  while (stack.length) {
+    const v = stack.pop();
+    if (v === null || typeof v !== "object") continue;
+    if (!Array.isArray(v)) for (const key of Object.keys(v)) if (FORBIDDEN.has(key)) return key;
+    stack.push(...Object.values(v));
+  }
+  return null;
+}
+
 const FIELD = /^[a-zA-Z_]\w{0,63}$/;
 
 /**

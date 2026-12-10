@@ -16,6 +16,21 @@ def render_guide(contract: dict) -> str:
     capabilities, events, builtins, network = (
         contract["capabilities"], contract["events"], contract["builtins"], contract["network"])
     secrets = contract.get("secrets") or []
+    hooks = contract.get("before") or []
+    hooks_note = (
+        "\n## Before hooks\n\n"
+        f"These run before {name} does something, and can stop it or change it. Add a handler to `on` under the "
+        "name below; the user must grant its scope. Return nothing to let it go ahead, `{ veto: \"why\" }` to stop "
+        "it (features after yours don't run), or `{ change: { ... } }` with new values for the fields under "
+        f'"Can change". {name} checks a change like any input: other fields, unknown fields or wrong types make it '
+        "ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and "
+        f"each sees the changes made before it. Keep them quick: {name} is waiting.\n\n"
+        "| Handler | What is about to happen | Can change | Scope |\n| --- | --- | --- | --- |\n"
+        + "\n".join(f"| `before.{h['name']}` | {h['means']} | "
+                    f"{render_shape(h['changes']) if h['changes'] else 'nothing (veto only)'} | `{h['scope']}` |"
+                    for h in hooks) + "\n"
+        if hooks else ""
+    )
     example = capabilities[0] if capabilities else None
     if example:
         example_call = f"await graft.{example['name']}({'{ /* … */ }' if example['input'] else ''})"
@@ -142,7 +157,7 @@ Available to every feature, with no `needs` entry.
 ## Events
 
 {event_table}
-{schedule_note}
+{schedule_note}{hooks_note}
 ## Installing
 
 The person installing your feature grants the scopes it needs{scopes_hint}{net_hint}.

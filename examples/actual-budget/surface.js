@@ -183,6 +183,16 @@ export const actualSurface = () => {
         },
       },
     },
+    before: {
+      "transactions.import": {
+        means:
+          "Transactions from the bank are about to be imported, before any payee is created. Payload: " +
+          "`{ accountId, accountName, transactions: [{ date, amount, payee_name, imported_payee, imported_id, cleared }] }`. " +
+          "Change payee_name to an existing payee's name to file a transaction under it; leave out a transaction to skip it.",
+        scope: "transactions:write",
+        changes: { transactions: "array" },
+      },
+    },
     events: {
       "transactions.imported":
         "New transactions arrived from the bank. Payload: `{ accountId, accountName, transactions: [...] }`, " +

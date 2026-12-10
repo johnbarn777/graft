@@ -1,0 +1,756 @@
+{
+  "about": "Section 7, Before hooks: features stop or change a host action before it happens.",
+  "surface": {
+    "capabilities": {
+      "log.add": {
+        "scope": "log",
+        "input": {
+          "text": "string"
+        },
+        "behavior": {
+          "append": "text"
+        }
+      }
+    },
+    "events": {
+      "items.imported": "Items were imported."
+    },
+    "before": {
+      "items.import": {
+        "means": "Items are about to be imported. Payload: { account, items }.",
+        "scope": "items:write",
+        "changes": {
+          "items": "array",
+          "note": "string?"
+        }
+      },
+      "account.close": {
+        "means": "An account is about to close. Payload: { account }."
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "handlers change the payload one at a time, in install order, each seeing the changes before it",
+      "steps": [
+        {
+          "install": "f",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { note: \"checked by f\" } }) };"
+        },
+        {
+          "install": "g",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { items: [...p.items, p.note ?? \"none\"] } }) };"
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": "u",
+          "expect": {
+            "resultMatches": {
+              "payload": {
+                "account": "a1",
+                "items": [
+                  1,
+                  "checked by f"
+                ],
+                "note": "checked by f"
+              },
+              "vetoed": null,
+              "deliveries": [
+                {
+                  "feature": "f",
+                  "ok": true,
+                  "changed": true
+                },
+                {
+                  "feature": "g",
+                  "ok": true,
+                  "changed": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a veto stops the action, and no handler after it runs",
+      "steps": [
+        {
+          "install": "v",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => (p.items.length > 2 ? { veto: \"too many items\" } : undefined) };"
+        },
+        {
+          "install": "l",
+          "user": "u",
+          "grant": [
+            "items:write",
+            "log"
+          ],
+          "source": "export const needs = [\"log.add\"];\nexport const on = { \"before.items.import\": async (p) => { await graft.log.add({ text: \"ran\" }); } };"
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1,
+              2,
+              3
+            ]
+          },
+          "user": "u",
+          "expect": {
+            "resultMatches": {
+              "vetoed": {
+                "feature": "v",
+                "reason": "too many items"
+              },
+              "deliveries": [
+                {
+                  "feature": "v",
+                  "ok": true,
+                  "veto": "too many items"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "log.add"
+            },
+            "count": 0
+          }
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": "u",
+          "expect": {
+            "resultMatches": {
+              "payload": {
+                "items": [
+                  1
+                ]
+              },
+              "vetoed": null,
+              "deliveries": [
+                {
+                  "feature": "v",
+                  "ok": true
+                },
+                {
+                  "feature": "l",
+                  "ok": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "log.add",
+              "ok": true
+            },
+            "count": 1
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a before hook reaches only the features of the user it concerns",
+      "steps": [
+        {
+          "install": "a",
+          "user": "ana",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { note: \"checked by f\" } }) };"
+        },
+        {
+          "install": "b",
+          "user": "ben",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { items: [] } }) };"
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": "ana",
+          "expect": {
+            "resultMatches": {
+              "payload": {
+                "items": [
+                  1
+                ],
+                "note": "checked by f"
+              },
+              "deliveries": [
+                {
+                  "feature": "a",
+                  "ok": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "listening to a before hook needs its scope granted; \"*\" includes it",
+      "steps": [
+        {
+          "install": "f",
+          "user": "u",
+          "grant": [],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { note: \"checked by f\" } }) };",
+          "expect": {
+            "error": [
+              "items:write"
+            ]
+          }
+        },
+        {
+          "install": "g",
+          "user": "u",
+          "grant": [
+            "*"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { note: \"checked by f\" } }) };"
+        },
+        {
+          "install": "h",
+          "user": "u",
+          "grant": [],
+          "source": "export const on = { \"before.account.close\": () => undefined };",
+          "expect": {
+            "error": [
+              "before.account.close"
+            ]
+          }
+        },
+        {
+          "install": "i",
+          "user": "u",
+          "grant": [
+            "before.account.close"
+          ],
+          "source": "export const on = { \"before.account.close\": () => undefined };"
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a before hook the surface doesn't declare is rejected at install",
+      "steps": [
+        {
+          "install": "f",
+          "user": "u",
+          "grant": [
+            "*"
+          ],
+          "source": "export const on = { \"before.items.delete\": () => undefined };",
+          "expect": {
+            "error": [
+              "before.items.delete"
+            ]
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a revoked scope skips the handler, and the action goes ahead unchanged",
+      "steps": [
+        {
+          "install": "f",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { items: [] } }) };"
+        },
+        {
+          "policy": {
+            "deny": [
+              {
+                "user": "*",
+                "scope": "items:write"
+              }
+            ]
+          }
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": "u",
+          "expect": {
+            "resultMatches": {
+              "payload": {
+                "account": "a1",
+                "items": [
+                  1
+                ]
+              },
+              "vetoed": null,
+              "deliveries": [
+                {
+                  "feature": "f",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a change may set only the declared fields, with their types; anything else is ignored and the next handler still runs",
+      "steps": [
+        {
+          "install": "a",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ change: { account: \"evil\" } }) };"
+        },
+        {
+          "install": "b",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ change: { items: \"x\" } }) };"
+        },
+        {
+          "install": "c",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ change: { items: [9], extra: 1 } }) };"
+        },
+        {
+          "install": "d",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ change: { note: 5 } }) };"
+        },
+        {
+          "install": "g",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { items: [...p.items, p.note ?? \"none\"] } }) };"
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": "u",
+          "expect": {
+            "resultMatches": {
+              "payload": {
+                "account": "a1",
+                "items": [
+                  1,
+                  "none"
+                ]
+              },
+              "vetoed": null,
+              "deliveries": [
+                {
+                  "feature": "a",
+                  "ok": false
+                },
+                {
+                  "feature": "b",
+                  "ok": false
+                },
+                {
+                  "feature": "c",
+                  "ok": false
+                },
+                {
+                  "feature": "d",
+                  "ok": false
+                },
+                {
+                  "feature": "g",
+                  "ok": true,
+                  "changed": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a hook without changes can be vetoed but not changed",
+      "steps": [
+        {
+          "install": "a",
+          "user": "u",
+          "grant": [
+            "before.account.close"
+          ],
+          "source": "export const on = { \"before.account.close\": () => ({ change: { account: \"x\" } }) };"
+        },
+        {
+          "install": "b",
+          "user": "u",
+          "grant": [
+            "before.account.close"
+          ],
+          "source": "export const on = { \"before.account.close\": (p) => ({ veto: \"account \" + p.account + \" has a balance\" }) };"
+        },
+        {
+          "before": "account.close",
+          "payload": {
+            "account": "a1"
+          },
+          "user": "u",
+          "expect": {
+            "resultMatches": {
+              "payload": {
+                "account": "a1"
+              },
+              "vetoed": {
+                "feature": "b",
+                "reason": "account a1 has a balance"
+              },
+              "deliveries": [
+                {
+                  "feature": "a",
+                  "ok": false
+                },
+                {
+                  "feature": "b",
+                  "ok": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a handler that fails, or answers anything but nothing, a change or a veto, is skipped",
+      "steps": [
+        {
+          "install": "a",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => { throw new Error(\"broken\"); } };"
+        },
+        {
+          "install": "b",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => \"yes\" };"
+        },
+        {
+          "install": "c",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ veto: \"\" }) };"
+        },
+        {
+          "install": "d",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ veto: \"x\", change: { items: [] } }) };"
+        },
+        {
+          "install": "e",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ veto: 5 }) };"
+        },
+        {
+          "install": "g",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { items: [...p.items, p.note ?? \"none\"] } }) };"
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": "u",
+          "expect": {
+            "resultMatches": {
+              "payload": {
+                "items": [
+                  1,
+                  "none"
+                ]
+              },
+              "vetoed": null,
+              "deliveries": [
+                {
+                  "feature": "a",
+                  "ok": false
+                },
+                {
+                  "feature": "b",
+                  "ok": false
+                },
+                {
+                  "feature": "c",
+                  "ok": false
+                },
+                {
+                  "feature": "d",
+                  "ok": false
+                },
+                {
+                  "feature": "e",
+                  "ok": false
+                },
+                {
+                  "feature": "g",
+                  "ok": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "prototype keys in a change are refused at any depth",
+      "steps": [
+        {
+          "install": "a",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ change: { items: [JSON.parse('{\"__proto__\": {\"admin\": true}}')] } }) };"
+        },
+        {
+          "install": "b",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": () => ({ change: { items: [{ a: JSON.parse('{\"constructor\": 1}') }] } }) };"
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": "u",
+          "expect": {
+            "resultMatches": {
+              "payload": {
+                "items": [
+                  1
+                ]
+              },
+              "deliveries": [
+                {
+                  "feature": "a",
+                  "ok": false
+                },
+                {
+                  "feature": "b",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "before() refuses an undeclared hook and a missing user, and emit can't fire a hook",
+      "steps": [
+        {
+          "install": "f",
+          "user": "u",
+          "grant": [
+            "items:write"
+          ],
+          "source": "export const on = { \"before.items.import\": (p) => ({ change: { note: \"checked by f\" } }) };"
+        },
+        {
+          "before": "items.delete",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": "u",
+          "expect": {
+            "error": [
+              "items.delete"
+            ]
+          }
+        },
+        {
+          "before": "items.import",
+          "payload": {
+            "account": "a1",
+            "items": [
+              1
+            ]
+          },
+          "user": null,
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "emit": "before.items.import",
+          "user": "u",
+          "expect": {
+            "error": [
+              "before.items.import"
+            ]
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "GRAFT.md lists each before hook with what it can change and its scope",
+      "steps": [
+        {
+          "describe": {
+            "includes": [
+              "before.items.import",
+              "items:write",
+              "before.account.close"
+            ]
+          }
+        }
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "event names starting with before. are reserved for hooks",
+      "surface": {
+        "events": {
+          "before.items.import": "Clashes."
+        }
+      },
+      "surfaceError": [
+        "items.import"
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a hook's changes must use the shape types",
+      "surface": {
+        "before": {
+          "items.import": {
+            "means": "x",
+            "changes": {
+              "items": "integer"
+            }
+          }
+        }
+      },
+      "surfaceError": [
+        "items",
+        "integer"
+      ],
+      "spec": "7, Before hooks"
+    },
+    {
+      "name": "a hook needs a sentence saying what is about to happen",
+      "surface": {
+        "before": {
+          "items.import": {
+            "changes": {
+              "items": "array"
+            }
+          }
+        }
+      },
+      "surfaceError": [
+        "items.import",
+        "means"
+      ],
+      "spec": "7, Before hooks"
+    }
+  ]
+}

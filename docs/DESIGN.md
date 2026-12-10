@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` in progress: 0.2 plus command input shapes and host-held secrets | `npm test`: 162 tests, 121 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 121 of 121; `python -m unittest discover -s python/tests`: 22 tests |
-| Spec | `graft/0.3` draft, sections 1–9; 2 of the 4 0.3 items done | [SPEC.md](SPEC.md) |
-| Conformance suite | 121 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 121. Deliberately broken copies are caught: 43 of 43 for Node (ad hoc), 38 of 38 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Reference Node SDK | Graft Protocol `graft/0.3` in progress: 0.2 plus command input shapes, host-held secrets and before hooks | `npm test`: 177 tests, 136 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 136 of 136; `python -m unittest discover -s python/tests`: 22 tests |
+| Spec | `graft/0.3` draft, sections 1–9; 3 of the 4 0.3 items done | [SPEC.md](SPEC.md) |
+| Conformance suite | 136 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 136. Deliberately broken copies are caught: 60 of 60 for Node (ad hoc), 44 of 44 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone | `node examples/actual-budget/verify.js`: 8 of 8 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -36,7 +36,8 @@ Commits so far, oldest first:
 - the Python SDK, with the memory-limit fix in both SDKs;
 - command input shapes (0.3, item 1);
 - host-held secrets (0.3, item 2);
-- `"*"` keeps the grants listed next to it.
+- `"*"` keeps the grants listed next to it;
+- before hooks (0.3, item 3).
 
 ## 2. Code map
 
@@ -116,6 +117,7 @@ None of these may break. Each has a test or conformance case.
 | Storage and permissions are keyed by host-assigned identity, never a feature's own name | A malicious feature could otherwise name itself after another and read its data | `storageKey` is a JSON array of user plus install name or source hash; `cases/storage.json` |
 | Events and scheduled events go only to the concerned user's features, one at a time, in install order | No cross-user leaks; no races between features | `emit`, `tick`; `cases/events.json` and `cases/schedule.json` |
 | Nothing host-side grows without bound | One bad feature must not take down the host | Logs capped at 100, audit capped, request caps of 4 per feature and 32 per surface, idle storage locks dropped |
+| A before hook can only stop an action or change the fields the surface allows, and a failing handler never blocks it | A feature must not be able to rewrite what the host does beyond what it was offered, nor jam the host by crashing | `before()` checks each answer against `changes`, skips failures; `cases/before.json` |
 | A secret's value never enters a sandbox | A feature that could read a key could send it anywhere it may reach | Added host-side to one domain's requests only; responses scrubbed; `cases/secrets.json` |
 | Every error names the fix | Agents read errors; an error that doesn't say what to do costs another round trip | Review in code review; error-word checks in cases |
 
@@ -159,7 +161,14 @@ Change a decision only by updating this list.
    reach them, and hosts can keep them in a vault. Echoes are scrubbed, but
    an API that transforms and returns a key would defeat that, so the spec
    tells hosts to declare secrets only for APIs that don't echo credentials.
-9. **Locked platforms through portability, not license reselling.** Reselling
+9. **Before hooks fail open, and only `changes` can change.** A handler that
+   throws, times out or answers wrongly is skipped, so one broken feature
+   can't stop a user's imports; stopping takes an explicit `{ veto: reason }`
+   that the host can show. Hooks reuse `on` and scopes instead of a fourth
+   noun. Graft checks a change's top-level shape; what's inside (each
+   transaction) stays the host's to check, as with any input, because only
+   the host knows its own rules.
+10. **Locked platforms through portability, not license reselling.** Reselling
    seats breaches the vendors' terms. Standard surfaces plus adapters are the
    path (VISION.md).
 
@@ -232,9 +241,20 @@ follows the friction agents actually hit:
    `grant: ["*", "net:x"]` dropped the explicit `net:` grant, because `"*"`
    replaced the list (both SDKs; `cases/install.json` now guards it). Still to do: a fresh-agent feature, for example a give-back
    formatter that files an issue with a token.
-3. **Before hooks.** Events where a feature can change or veto a pending host
-   action. The Actual friction here was acting before an import creates
-   duplicate payees.
+3. **Before hooks. Done in both SDKs, except the fresh-agent rebuild.** The
+   surface declares `before: { name: { means, scope?, changes? } }`; features
+   listen with `on["before.<name>"]` and answer nothing, `{ change }` (only the
+   fields in `changes`) or `{ veto: reason }`; the host calls
+   `before(name, payload, { user })` and acts only if `vetoed` is null, with
+   the returned payload. Handlers run per user, in install order, each seeing
+   earlier changes; the policy is re-checked; failures are skipped. Spec:
+   section 7, Before hooks. Cases: `cases/before.json` (15). Each case fails
+   against at least one of 17 broken Node SDKs; 6 Python mutations guard it
+   for good. Actual's `bankSync` asks `before.transactions.import` first and
+   checks changed transactions itself (bank-import fields only, none added);
+   a scratch feature filed "STARBUCKS 09876" under the existing "Starbucks"
+   payee before import. Still to do: rebuild #8768 payee learning with a
+   fresh agent on the hook, and record the friction in RESULTS.md.
 4. **Per-user time zones** for `time.now` and scheduled events.
 
 **Done when:** each item has spec text, a reference implementation,

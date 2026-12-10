@@ -234,6 +234,7 @@ async def run_case(c, make_surface=graft.surface):
             name=d.get("name", "Test"),
             capabilities={k: capability(v, shared) for k, v in d.get("capabilities", {}).items()},
             events=d.get("events", {}),
+            before=d.get("before", {}),
             network=d.get("network", []),
             schedule=d.get("schedule", False),
             limits=_limits(d.get("limits")),
@@ -281,6 +282,13 @@ async def run_case(c, make_surface=graft.surface):
                     return [{"feature": alias(x["id"]), "command": x["command"], "does": x["does"], "input": x["input"]}
                             for x in s.commands(step["commands"])]
                 problem = check_outcome(expect, await attempt(commands))
+            elif kind == "before":
+                async def before():
+                    r = await s.before(step["before"], step.get("payload", {}),
+                                       user=None if step.get("user", "u") is None else step.get("user", "u"))
+                    vetoed = r["vetoed"] and {**r["vetoed"], "feature": alias(r["vetoed"]["id"])}
+                    return {**r, "deliveries": deliveries(r["deliveries"]), "vetoed": vetoed}
+                problem = check_outcome(expect, await attempt(before))
             elif kind == "secret":
                 sec = step["secret"]
                 problem = check_outcome(expect, await attempt(lambda: s.set_secret(sec.get("user", "u"), sec["name"], sec["value"])))

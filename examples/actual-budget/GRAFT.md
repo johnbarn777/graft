@@ -92,6 +92,14 @@ Available to every feature, with no `needs` entry.
 | `every.day` | Fires once per day, soon after it starts. Payload: `{ at, day, month, hour, previous }` in local time: `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null). |
 | `every.month` | Fires once per month, soon after it starts. Payload: `{ at, day, month, hour, previous }` in local time: `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null). |
 
+## Before hooks
+
+These run before Actual Budget does something, and can stop it or change it. Add a handler to `on` under the name below; the user must grant its scope. Return nothing to let it go ahead, `{ veto: "why" }` to stop it (features after yours don't run), or `{ change: { ... } }` with new values for the fields under "Can change". Actual Budget checks a change like any input: other fields, unknown fields or wrong types make it ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and each sees the changes made before it. Keep them quick: Actual Budget is waiting.
+
+| Handler | What is about to happen | Can change | Scope |
+| --- | --- | --- | --- |
+| `before.transactions.import` | Transactions from the bank are about to be imported, before any payee is created. Payload: `{ accountId, accountName, transactions: [{ date, amount, payee_name, imported_payee, imported_id, cleared }] }`. Change payee_name to an existing payee's name to file a transaction under it; leave out a transaction to skip it. | `{ transactions: array }` | `transactions:write` |
+
 ## Installing
 
 The person installing your feature grants the scopes it needs, for example: `["budget:read"]`.

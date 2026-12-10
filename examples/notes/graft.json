@@ -43,6 +43,7 @@
       "means": "The user saved a note. Payload: `{ id, title, body }`."
     }
   ],
+  "before": [],
   "builtins": [
     {
       "name": "time.now",

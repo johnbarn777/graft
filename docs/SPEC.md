@@ -32,6 +32,10 @@ Every surface MUST be describable as a contract, published as JSON
   "events": [
     { "name": "note.saved", "means": "The user saved a note. Payload: { id, title, body }." }
   ],
+  "before": [
+    { "name": "note.delete", "means": "A note is about to be deleted. Payload: { id, title }.",
+      "scope": "notes:write", "changes": null }
+  ],
   "builtins": [ { "name": "storage.get", "does": "...", "input": { "key": "string" } } ],
   "network": ["api.anthropic.com"],
   "secrets": [
@@ -47,11 +51,13 @@ only if `network` is non-empty.
 
 - **Names:** capability names MUST match `^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$`. The
   name `call`, and names starting with `call.`, `net.`, `storage.` or `time.`,
-  are reserved. Event names starting with `every.` are reserved.
+  are reserved. Event names starting with `every.` or `before.` are reserved.
 - **Network:** domains features may be granted. Each entry is a lowercase host
   (`api.example.com`) or a wildcard for its subdomains (`*.example.com`, which
   does not match `example.com` itself). No schemes, ports, paths or IP
   addresses. Empty by default.
+- **Before:** actions features may stop or change before the host does them
+  (section 7, Before hooks). Empty by default.
 - **Secrets:** keys users store with the host, each sent to one domain
   (section 8, Secrets). Empty by default.
 - **Scope:** a string. If omitted, it defaults to the capability name.
@@ -159,7 +165,8 @@ A Graft-compatible host MUST guarantee:
 3. Every entry in `needs` MUST be an existing capability (an own property, not
    inherited) whose scope was granted.
 4. Every key in `on` MUST be an existing event. Scheduled events are valid only
-   if the host runs them. Every command MUST be declared as section 3 allows.
+   if the host runs them. A key `before.<name>` MUST name a before hook the
+   surface declares, and that hook's scope MUST be granted. Every command MUST be declared as section 3 allows.
 5. Every entry in `network` MUST be a valid domain pattern, covered by the
    surface's `network` list, and granted as `net:<entry>`. Every entry in
    `secrets` MUST be a secret the surface declares, granted as
@@ -214,6 +221,51 @@ MUST be bounded.
 
 Handlers for the same event MUST run one at a time, in install order, so
 features that react to the same event never race each other.
+
+`emit` MUST NOT deliver a `before.` event.
+
+### Before hooks
+
+A before hook lets a user's features stop or change an action before the host
+does it, for example filing imported transactions under existing payees before
+the import creates new ones. The surface declares each hook in `before`:
+
+- `name`: like a capability name. Features listen with `on["before.<name>"]`.
+- `means`: required. What is about to happen, and the payload.
+- `scope`: defaults to `before.<name>`. It is a scope of the surface, so
+  `"*"` grants it.
+- `changes`: the fields a feature may change, as an input shape (section 2).
+  Absent, `null` or empty: features can only veto.
+
+The host calls `before(name, payload, { user })` with a payload object, before
+the action. The host MUST:
+
+1. Deliver only to `user`'s features that listen for `before.<name>`, one at a
+   time, in install order. Each handler receives the payload as changed by the
+   handlers before it.
+2. Before each handler, check `canGrant(user, scope)` again. A denied handler
+   is skipped.
+3. Read each answer as one of:
+   - nothing (`undefined` or `null`): go ahead;
+   - `{ veto: reason }`, with a non-empty string reason (clipped to 500
+     characters): stop, and run no further handlers;
+   - `{ change: { ... } }`: only fields in `changes`, each optional and of its
+     declared type. Unknown fields are rejected, and so are the keys
+     `__proto__`, `constructor` and `prototype` at any depth. The fields given
+     replace the payload's fields of the same name.
+
+   Any other answer, a change to a hook without `changes`, or a handler that
+   throws, times out or breaks a sandbox rule, is skipped with an error in its
+   delivery: the action goes ahead as though that handler weren't installed.
+4. Return `{ payload, vetoed, deliveries }`. `vetoed` is `null` or
+   `{ feature, id, reason }`. Each delivery is `{ feature, id, ok, error?,
+   veto?, changed? }`.
+
+The host does the action only if `vetoed` is `null`, with the returned
+`payload`. Graft checks a change's top-level shape; the host MUST check what
+is inside it as it would any user input (in the Actual example, that changed
+transactions only use bank-import fields, and none were added). Handlers delay
+the action, so they SHOULD be quick.
 
 ## 8. Built-ins
 
@@ -362,6 +414,11 @@ one change at a time.
   `secret:<name>`, and `net.fetch({ ..., secret })` has the host add the key
   for that secret's domain only (section 8, Secrets). `net.fetch` gained the
   optional `secret` field, and the contract a `secrets` list.
+- **Before hooks (done):** a surface declares `before` hooks; features listen
+  with `on["before.<name>"]` and answer nothing, `{ change }` or `{ veto }`;
+  the host calls `before(name, payload, { user })` and acts on what it returns
+  (section 7, Before hooks). Event names starting with `before.` are now
+  reserved, and the contract has a `before` list.
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -376,8 +433,6 @@ run one at a time in install order.
 ## Open questions for 0.3
 
 - **Per-user time zones** for `time.now` and scheduled events.
-- **"Before" hooks:** events that let a feature act before the host commits a
-  change (for example, before an import creates new payees), not only after.
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.
 - Surface versioning and deprecation in the contract, plus automated feature

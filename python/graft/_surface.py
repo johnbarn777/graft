@@ -12,13 +12,15 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ._builtins import (
-    BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
+    BEFORE_PREFIX, BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
     TIME_EVENTS, Refusal, Storage, StoreAdapter, clock_of, default_fetch, host_matches, is_covered,
     is_host_pattern, maybe_await, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
 )
 from ._describe import render_guide
 from ._sandbox import Sandbox
-from ._shape import check_shape, command_input_problem, command_problem, parse_input, render_shape, validate_shape
+from ._shape import (
+    check_shape, command_input_problem, command_problem, forbidden_key, parse_input, render_shape, validate_shape,
+)
 
 SPEC = "graft/0.3"
 DEFAULT_LIMITS = {"ms": 5000, "memory_mb": 32, "calls": 1000}
@@ -57,6 +59,9 @@ def surface(**spec) -> "Surface":
         version="1.0.0",
         capabilities={"notes.list": {"does": "...", "scope": "notes:read", "input": {...}, "run": fn}},
         events={"note.saved": "A note was saved. Payload: { id }"},
+        before={"note.delete": {"means": "...", "scope": "notes:write", "changes": {...}}},
+                                             # actions features may stop or change first: call before() and
+                                             # act only if not vetoed, with the payload it returns
         can_grant=lambda user, scope: True,  # company policy, checked at install and on every call; only True allows
         audit=lambda entry: ...,             # called for every capability call
         limits={"ms": 5000, "memory_mb": 32, "calls": 1000},  # per run of a command or event handler
@@ -79,7 +84,7 @@ def surface(**spec) -> "Surface":
 class Surface:
     def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
                  audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None,
-                 secrets=None, secret_store=None):
+                 secrets=None, secret_store=None, before=None):
         if not name:
             raise GraftError("A surface needs a name: surface(name=\"My app\", ...)")
         capabilities = dict(capabilities or {})
@@ -104,6 +109,23 @@ class Surface:
         for event in events:
             if event.startswith(RESERVED_EVENT_PREFIX):
                 raise GraftError(f'"{RESERVED_EVENT_PREFIX}" events are built in; rename event "{event}"')
+            if event.startswith(BEFORE_PREFIX):
+                raise GraftError(f'"{BEFORE_PREFIX}" names are for hooks; declare "{event[len(BEFORE_PREFIX):]}" in before, not events')
+        self.hooks = {}
+        for key, hook in dict(before or {}).items():
+            if not isinstance(key, str) or not _NAME.fullmatch(key):
+                raise GraftError(f'Before hook name "{key}" should look like "transactions.import"')
+            if not isinstance(hook, dict) or not isinstance(hook.get("means"), str) or not hook["means"]:
+                raise GraftError(f'Before hook "{key}" needs a "means" sentence: what is about to happen, and its payload')
+            if hook.get("scope") is not None and (not isinstance(hook["scope"], str) or not hook["scope"]):
+                raise GraftError(f'Before hook "{key}" scope should be a string, like "transactions:write"')
+            if hook.get("changes") is not None:
+                try:
+                    validate_shape(hook["changes"], f'Before hook "{key}" changes')
+                except ValueError as error:
+                    raise GraftError(str(error)) from None
+            self.hooks[key] = {"means": hook["means"], "scope": hook.get("scope") or f"{BEFORE_PREFIX}{key}",
+                               "changes": dict(hook["changes"]) if hook.get("changes") else None}
         for pattern in network:
             if not is_host_pattern(pattern):
                 raise GraftError(f'network entry "{pattern}" should be a domain like "api.example.com" or "*.example.com"')
@@ -162,6 +184,8 @@ class Surface:
                 for k, c in self.capabilities.items()
             ],
             "events": [{"name": k, "means": v} for k, v in self.all_events.items()],
+            "before": [{"name": k, "means": h["means"], "scope": h["scope"], "changes": h["changes"]}
+                       for k, h in self.hooks.items()],
             "builtins": [{"name": k, "does": b["does"], "input": b["input"]} for k, b in self.builtins.items()],
             "network": list(self.network),
             "secrets": [{"name": k, "does": s["does"], "domain": s["domain"], "header": s["header"]}
@@ -171,7 +195,8 @@ class Surface:
     @property
     def scopes(self) -> list[str]:
         """Every scope this surface uses."""
-        return list(dict.fromkeys(_scope_of(k, c) for k, c in self.capabilities.items()))
+        return list(dict.fromkeys([*(_scope_of(k, c) for k, c in self.capabilities.items()),
+                                   *(h["scope"] for h in self.hooks.values())]))
 
     def describe(self) -> str:
         """The contract as Markdown (GRAFT.md), for people and coding agents."""
@@ -269,6 +294,16 @@ class Surface:
                     raise GraftError(f'needs "{need}", which requires the "{scope}" scope. '
                                      f'Grant it, or remove "{need}" from needs.')
             for event in shape["on"]:
+                if event.startswith(BEFORE_PREFIX):
+                    hook = self.hooks.get(event[len(BEFORE_PREFIX):])
+                    if hook is None:
+                        available = ", ".join(BEFORE_PREFIX + h for h in self.hooks) or "none"
+                        raise GraftError(f'listens for "{_clip(event, 100)}", but {self.name} has no such before hook. '
+                                         f"Available: {available}")
+                    if hook["scope"] not in granted:
+                        raise GraftError(f'listens for "{event}", which requires the "{hook["scope"]}" scope. '
+                                         "Grant it, or remove the handler.")
+                    continue
                 if event not in self.all_events:
                     hint = (f" {self.name} doesn't run scheduled events."
                             if event.startswith(RESERVED_EVENT_PREFIX) and not self.schedule else "")
@@ -327,7 +362,9 @@ class Surface:
         """Tell one user's features that something happened. Delivered only to features that
         user installed, one at a time, in install order, so features never race each other."""
         if event not in self.events:
-            raise GraftError(f'{self.name} has no event "{event}"')
+            hint = (f'. For a before hook, call before("{event[len(BEFORE_PREFIX):]}", payload, user=...)'
+                    if str(event).startswith(BEFORE_PREFIX) else "")
+            raise GraftError(f'{self.name} has no event "{event}"{hint}')
         if not user:
             raise GraftError(f'emit("{event}") needs the user it concerns: emit(event, payload, user="ana")')
         deliveries = []
@@ -338,6 +375,43 @@ class Surface:
             except Exception as error:
                 deliveries.append({"feature": f.name, "id": f.id, "ok": False, "error": str(error)})
         return deliveries
+
+    async def before(self, action: str, payload=None, *, user: str | None = None) -> dict:
+        """Ask one user's features before you do something they may stop or change. Handlers run
+        one at a time, in install order, each seeing earlier changes. A veto stops the rest. A
+        handler that fails, or whose scope was revoked, is skipped. Do the action only if
+        `vetoed` is None, with the returned `payload`.
+
+        Returns {"payload": dict, "vetoed": None | {"feature", "id", "reason"}, "deliveries": [...]}."""
+        hook = self.hooks.get(action) if isinstance(action, str) else None
+        if hook is None:
+            raise GraftError(f'{self.name} has no before hook "{action}". Declare it in surface(before=...). '
+                             f'Declared: {", ".join(self.hooks) or "none"}')
+        if not user:
+            raise GraftError(f'before("{action}") needs the user it concerns: before(action, payload, user="ana")')
+        if not isinstance(payload, dict):
+            raise GraftError(f'before("{action}") needs a payload dict')
+        event = BEFORE_PREFIX + action
+        current = payload
+        deliveries = []
+        for f in [f for f in self._features if f.user == user and event in f.on]:
+            delivery = {"feature": f.name, "id": f.id, "ok": False}
+            deliveries.append(delivery)
+            try:
+                if not await self._allowed(f.user, hook["scope"]):
+                    raise GraftError(f'{f.user} is no longer allowed to use "{hook["scope"]}"')
+                answer = _hook_answer(await f._invoke("event", event, current), hook, event)
+                delivery["ok"] = True
+                if "veto" in answer:
+                    delivery["veto"] = answer["veto"]
+                    return {"payload": current, "vetoed": {"feature": f.name, "id": f.id, "reason": answer["veto"]},
+                            "deliveries": deliveries}
+                if "change" in answer:
+                    current = {**current, **answer["change"]}
+                    delivery["changed"] = True
+            except Exception as error:
+                delivery["error"] = str(error)
+        return {"payload": current, "vetoed": None, "deliveries": deliveries}
 
     def commands(self, user: str) -> list[dict]:
         """Every command available to a user, for your command palette or menu. Each has
@@ -634,6 +708,32 @@ class Feature:
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
+
+
+_ANSWER = 'return nothing to go ahead, { change: { ... } } to change it, or { veto: "why" } to stop it'
+
+
+def _hook_answer(answer, hook: dict, event: str) -> dict:
+    """Read a before handler's answer: {}, {"change"}, or {"veto"}. Anything else raises an error naming the fix."""
+    if answer is None:
+        return {}
+    keys = list(answer) if isinstance(answer, dict) else None
+    if keys == ["veto"]:
+        if not isinstance(answer["veto"], str) or not answer["veto"].strip():
+            raise GraftError(f"{event}: a veto needs a reason, as a non-empty string")
+        return {"veto": _clip(answer["veto"], 500)}
+    if keys == ["change"]:
+        if not hook["changes"]:
+            raise GraftError(f'{event} can\'t change anything; return nothing, or {{ veto: "why" }}')
+        bad = forbidden_key(answer["change"])
+        if bad:
+            raise GraftError(f'{event}: field name "{bad}" is not allowed')
+        shape = {k: t if t.endswith("?") else f"{t}?" for k, t in hook["changes"].items()}
+        problem = check_shape(answer["change"], shape)
+        if problem:
+            raise GraftError(f"{event}: {problem.replace('input must be', 'change must be')}")
+        return {"change": answer["change"]}
+    raise GraftError(f"{event} answered {_clip(to_json(answer), 100)}; {_ANSWER}")
 
 
 def _parse(capability: str, raw: str):

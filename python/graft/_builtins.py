@@ -23,6 +23,7 @@ from pathlib import Path
 
 RESERVED_CAPABILITY_PREFIXES = ("net.", "storage.", "time.")
 RESERVED_EVENT_PREFIX = "every."
+BEFORE_PREFIX = "before."
 
 STORAGE_MAX_BYTES = 256 * 1024
 NET_PER_FEATURE = 4

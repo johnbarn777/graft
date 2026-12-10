@@ -151,6 +151,7 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
       name: def.name ?? "Test",
       capabilities: Object.fromEntries(Object.entries(def.capabilities ?? {}).map(([k, v]) => [k, capability(v, shared)])),
       events: def.events ?? {},
+      before: def.before ?? {},
       network: def.network ?? [],
       schedule: def.schedule ?? false,
       limits: def.limits ?? {},
@@ -191,6 +192,14 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
         case "commands": {
           const list = () => s.commands(step.commands).map((c) => ({ feature: alias(c.id), command: c.command, does: c.does, input: c.input }));
           problem = checkOutcome(step.expect, await attempt(async () => list()));
+          break;
+        }
+        case "before": {
+          const outcome = await attempt(async () => {
+            const r = await s.before(step.before, step.payload ?? {}, step.user === null ? {} : { user: step.user ?? "u" });
+            return { ...r, deliveries: deliveries(r.deliveries), vetoed: r.vetoed && { ...r.vetoed, feature: alias(r.vetoed.id) } };
+          });
+          problem = checkOutcome(step.expect, outcome);
           break;
         }
         case "secret":

@@ -51,9 +51,28 @@ def check_shape(value, shape: dict) -> str | None:
 
 
 def validate_shape(shape: dict, where: str):
+    if not isinstance(shape, dict):
+        raise ValueError(f'{where} should map each field to its type, like {{ title: "string" }}')
     for key, spec in shape.items():
-        if not isinstance(spec, str) or spec.rstrip("?") not in TYPES:
+        if key in FORBIDDEN:
+            raise ValueError(f'{where}: field name "{key}" is not allowed')
+        if not isinstance(spec, str) or (spec[:-1] if spec.endswith("?") else spec) not in TYPES:
             raise ValueError(f'{where}: field "{key}" has type {spec!r}; use {", ".join(TYPES)}, with "?" for optional')
+
+
+def forbidden_key(value) -> str | None:
+    """The first prototype key (__proto__, constructor, prototype) anywhere in a JSON value, or None."""
+    stack = [value]
+    while stack:
+        v = stack.pop()
+        if isinstance(v, dict):
+            for key in v:
+                if key in FORBIDDEN:
+                    return key
+            stack.extend(v.values())
+        elif isinstance(v, list):
+            stack.extend(v)
+    return None
 
 
 _FIELD = re.compile(r"[a-zA-Z_]\w{0,63}", re.ASCII)

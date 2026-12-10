@@ -1,6 +1,6 @@
 /** Render a surface's contract as GRAFT.md: the whole API, for people and coding agents. */
 export function renderGuide(contract, renderShape) {
-  const { name, about, version, spec, capabilities, events, builtins, network, secrets = [] } = contract;
+  const { name, about, version, spec, capabilities, events, builtins, network, secrets = [], before = [] } = contract;
   const example = capabilities[0];
   const exampleCall = example ? `await graft.${example.name}(${Object.keys(example.input).length ? "{ /* … */ }" : ""})` : "null";
   const exampleScopes = example ? [example.scope] : [];
@@ -72,7 +72,15 @@ ${hasNet ? `\n**Network:** ${name} allows ${network.map((d) => `\`${d}\``).join(
 ## Events
 
 ${hostEvents.length ? `| Event | What it means |\n| --- | --- |\n${hostEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}` : "This surface has no app events yet."}
-${timeEvents.length ? `\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires once, not once per missed period: compare \`previous\` with the current period to catch up. Delivery is at most once: a handler that fails is not retried, so keep track of finished work in \`graft.storage\`.\n\n| Event | When |\n| --- | --- |\n${timeEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}\n` : ""}
+${timeEvents.length ? `\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires once, not once per missed period: compare \`previous\` with the current period to catch up. Delivery is at most once: a handler that fails is not retried, so keep track of finished work in \`graft.storage\`.\n\n| Event | When |\n| --- | --- |\n${timeEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}\n` : ""}${before.length ? `
+## Before hooks
+
+These run before ${name} does something, and can stop it or change it. Add a handler to \`on\` under the name below; the user must grant its scope. Return nothing to let it go ahead, \`{ veto: "why" }\` to stop it (features after yours don't run), or \`{ change: { ... } }\` with new values for the fields under "Can change". ${name} checks a change like any input: other fields, unknown fields or wrong types make it ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and each sees the changes made before it. Keep them quick: ${name} is waiting.
+
+| Handler | What is about to happen | Can change | Scope |
+| --- | --- | --- | --- |
+${before.map((h) => `| \`before.${h.name}\` | ${h.means} | ${h.changes ? renderShape(h.changes) : "nothing (veto only)"} | \`${h.scope}\` |`).join("\n")}
+` : ""}
 ## Installing
 
 The person installing your feature grants the scopes it needs${exampleScopes.length ? `, for example: \`${JSON.stringify(exampleScopes)}\`` : ""}${hasNet ? `, plus \`"net:<domain>"\` for each network domain` : ""}${secrets.length ? ` and \`"secret:<name>"\` for each secret` : ""}.

@@ -63,7 +63,11 @@ A feature can never do more than the person who installed it.
    A feature granted `secret:<name>` can have it added to a request to that
    secret's one domain, never read it: echoes in responses read `[secret]`,
    and the audit log names the secret, not its value.
-9. **Recorded.** Every capability call, refused ones included, is written to the
+9. **Asked first, never jammed.** A host can ask a user's features before it
+   acts (`before`). They can stop the action with a reason, or change only
+   the fields the host allows; a handler that fails is skipped, so a broken
+   feature never blocks the user.
+10. **Recorded.** Every capability call, refused ones included, is written to the
    audit log: who, which feature (by host-assigned id), which capability,
    outcome, and duration. Logs and entries are size-bounded.
 

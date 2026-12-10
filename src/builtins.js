@@ -5,6 +5,7 @@
 
 export const RESERVED_CAPABILITY_PREFIXES = ["net.", "storage.", "time."];
 export const RESERVED_EVENT_PREFIX = "every.";
+export const BEFORE_PREFIX = "before.";
 
 export const STORAGE_MAX_BYTES = 256 * 1024;
 export const NET_PER_FEATURE = 4;
