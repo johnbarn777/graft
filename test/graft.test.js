@@ -240,3 +240,17 @@ test("giveBack packages a feature for maintainers with real usage", async () => 
   assert.ok(md.includes(src.trim()));
   f.uninstall();
 });
+
+test("GRAFT.md's feature template installs and runs, with its declared command input", async () => {
+  const s = surface({ name: "Notes", capabilities: { "notes.list": { does: "List notes.", scope: "notes:read", run: () => [] } }, events: { "note.saved": "Saved." } });
+  const template = s.describe().match(/```js\n([\s\S]*?)```/)[1];
+  const f = await s.install(template, { user: "u", grant: ["notes:read"] });
+  const [listed] = s.commands("u");
+  assert.equal(listed.command, "Do the thing");
+  assert.equal(typeof listed.does, "string");
+  assert.deepEqual(listed.input, { note: "string?" });
+  assert.deepEqual(await listed.run({ note: "x" }), []);
+  await assert.rejects(f.run("Do the thing", { notes: "x" }), /unknown field "notes".*It takes \{ note\?: string \}/);
+  assert.match(f.giveBack(), /"Do the thing" `\{ note\?: string \}`/);
+  f.uninstall();
+});

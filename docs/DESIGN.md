@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.2` implemented | `npm test`: 126 tests, 87 of them conformance cases |
-| Python SDK | Graft Protocol `graft/0.2`, same engine file as Node, under wasmtime | `python python/conformance_runner.py`: 87 of 87; `python -m unittest discover -s python/tests`: 19 tests |
-| Spec | `graft/0.2` draft, sections 1–9 | [SPEC.md](SPEC.md) |
-| Conformance suite | 87 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 87. Deliberately broken copies are caught: 12 of 12 for Node (ad hoc), 26 of 26 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Reference Node SDK | Graft Protocol `graft/0.3` in progress: 0.2 plus command input shapes | `npm test`: 140 tests, 100 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 100 of 100; `python -m unittest discover -s python/tests`: 20 tests |
+| Spec | `graft/0.3` draft, sections 1–9; 1 of the 4 0.3 items done | [SPEC.md](SPEC.md) |
+| Conformance suite | 100 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 100. Deliberately broken copies are caught: 22 of 22 for Node (ad hoc), 30 of 30 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone | `node examples/actual-budget/verify.js`: 8 of 8 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -33,7 +33,8 @@ Commits so far, oldest first:
 - the 0.2 review fixes and depreciation v2;
 - the conformance suite;
 - this design doc;
-- the Python SDK, with the memory-limit fix in both SDKs.
+- the Python SDK, with the memory-limit fix in both SDKs;
+- command input shapes (0.3, item 1).
 
 ## 2. Code map
 
@@ -43,7 +44,7 @@ src/
   surface.js     Surface (install, emit, tick, call checks, audit) and Feature (run, giveBack, uninstall)
   sandbox.js     one QuickJS WebAssembly instance per feature; the JSON bridge; limits and kill
   builtins.js    time.now, storage.*, net.fetch, scheduled-event clock, limiter
-  shape.js       input shape checks; forbidden prototype keys
+  shape.js       input shape checks; forbidden prototype keys; command declarations
   describe.js    renders GRAFT.md, the agent contract
 test/            node:test suites; conformance.test.js runs conformance/cases
 conformance/     language-neutral cases (JSON), Node runner, format docs
@@ -197,8 +198,15 @@ Kept here for the next SDK (Go, Rust…), which will hit the same questions:
 Candidates are the open questions in SPEC.md. Do them in this order, because it
 follows the friction agents actually hit:
 
-1. **Command input shapes.** Commands declare inputs like capabilities do.
-   Hosts render forms, and agents call commands correctly.
+1. **Command input shapes. Done in both SDKs, except the fresh-agent rebuild.**
+   A command may be `{ does, input, run }`. Install checks the declaration,
+   every run checks the input against the shape read at install, and
+   `commands(user)` lists `does` and `input` for a form. A plain function still
+   works and takes any input. Spec: section 3, Commands. Cases:
+   `cases/commands.json` (13). Each case fails against at least one of 10
+   broken Node SDKs, and 4 Python mutations guard it for good. `try.js` prints
+   each command's shape. Still to do: an Actual feature rebuilt by a fresh
+   agent, with its friction in RESULTS.md.
 2. **Host-held secrets.** The user stores an API key with the host, and the
    host adds it to requests for one domain. The feature never sees the key.
 3. **Before hooks.** Events where a feature can change or veto a pending host

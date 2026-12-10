@@ -1,6 +1,6 @@
 # Graft for Python
 
-A Python host SDK for the Graft Protocol `graft/0.2`. It passes the same
+A Python host SDK for the Graft Protocol `graft/0.3`. It passes the same
 conformance suite as the Node SDK, and runs features in the same engine: the
 `quickjs.wasm` here is byte-for-byte the QuickJS WebAssembly build the Node
 SDK loads, driven through [wasmtime](https://pypi.org/project/wasmtime/).

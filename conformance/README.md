@@ -21,6 +21,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/sandbox.json` | Section 4: ambient authority, isolation, limits, timeouts |
 | `cases/install.json` | Section 5: grants, policy, needs, events, network declarations, ids |
 | `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
+| `cases/commands.json` | Section 3, Commands: declared inputs, checked at install and before each run |
 | `cases/events.json` | Section 7: per-user delivery, ordering |
 | `cases/storage.json` | Section 8, Storage |
 | `cases/time.json` | Section 8, Time |
@@ -107,6 +108,7 @@ the alias given in `install`.
 | --- | --- |
 | `install: alias, source, user?, grant?, name?, limits?` | Install a feature. `source` is a string or an array of lines. `user` defaults to `"u"`. |
 | `run: alias, command, input?` | Run a command. |
+| `commands: user` | List the commands the host offers that user, as `{ feature: alias, command, does, input }`. Check them with `expect.result`. |
 | `uninstall: alias` | Uninstall. |
 | `emit: event, user?, payload?` | `expect.deliveries` lists the deliveries. |
 | `tick: "YYYY-MM-DDTHH:MM" \| null` | Set the clock (or leave it), then deliver what's due. `expect.deliveries` lists the deliveries. |

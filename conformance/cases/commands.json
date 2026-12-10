@@ -1,0 +1,156 @@
+{
+  "about": "Section 3, Commands: commands that declare their input, checked at install and before each run, and listed with it for the host.",
+  "surface": {
+    "capabilities": {
+      "log.add": { "scope": "log", "input": { "text": "string" }, "behavior": { "append": "text" } }
+    }
+  },
+  "cases": [
+    {
+      "name": "a command declared as { does, input, run } runs with input that fits",
+      "spec": "3.1, 3.3",
+      "steps": [
+        { "install": "f", "grant": ["log"], "source": [
+          "export const needs = [\"log.add\"];",
+          "export const commands = {",
+          "  \"Tag\": {",
+          "    does: \"Tag notes that mention a word.\",",
+          "    input: { word: \"string\", count: \"number?\", pinned: \"boolean?\", extra: \"any?\" },",
+          "    run: async (input) => { await graft.log.add({ text: input.word }); return input; },",
+          "  },",
+          "};"
+        ] },
+        { "run": "f", "command": "Tag", "input": { "word": "x" }, "expect": { "result": { "word": "x" } } },
+        { "run": "f", "command": "Tag", "input": { "word": "y", "count": 2, "pinned": true, "extra": [1] }, "expect": { "result": { "word": "y", "count": 2, "pinned": true, "extra": [1] } } },
+        { "audit": { "where": { "capability": "log.add", "ok": true }, "count": 2 } }
+      ]
+    },
+    {
+      "name": "a missing required field is refused before the command runs, naming the field",
+      "spec": "3.3",
+      "steps": [
+        { "install": "f", "grant": ["log"], "source": "export const needs = [\"log.add\"];\nexport const commands = { \"Tag\": { input: { word: \"string\" }, run: async (i) => graft.log.add({ text: String(i.word) }) } };" },
+        { "run": "f", "command": "Tag", "input": {}, "expect": { "error": ["word"] } },
+        { "audit": { "where": { "capability": "log.add" }, "count": 0 } }
+      ]
+    },
+    {
+      "name": "an unknown field is refused before the command runs, naming the field",
+      "spec": "3.3",
+      "steps": [
+        { "install": "f", "grant": ["log"], "source": "export const needs = [\"log.add\"];\nexport const commands = { \"Tag\": { input: { word: \"string\" }, run: async (i) => graft.log.add({ text: String(i.word) }) } };" },
+        { "run": "f", "command": "Tag", "input": { "word": "x", "color": "red" }, "expect": { "error": ["color"] } },
+        { "audit": { "where": { "capability": "log.add" }, "count": 0 } }
+      ]
+    },
+    {
+      "name": "a field of the wrong type is refused before the command runs, naming the field and its type",
+      "spec": "3.3",
+      "steps": [
+        { "install": "f", "grant": ["log"], "source": "export const needs = [\"log.add\"];\nexport const commands = { \"Tag\": { input: { word: \"string\", count: \"number?\" }, run: async (i) => graft.log.add({ text: String(i.word) }) } };" },
+        { "run": "f", "command": "Tag", "input": { "word": 5 }, "expect": { "error": ["word", "string"] } },
+        { "run": "f", "command": "Tag", "input": { "word": "x", "count": "2" }, "expect": { "error": ["count", "number"] } },
+        { "run": "f", "command": "Tag", "input": { "word": "x", "count": null }, "expect": { "error": ["count", "number"] } },
+        { "audit": { "where": { "capability": "log.add" }, "count": 0 } }
+      ]
+    },
+    {
+      "name": "input that isn't an object is refused when the command declares a shape",
+      "spec": "3.3",
+      "steps": [
+        { "install": "f", "source": "export const commands = { \"Tag\": { input: { word: \"string?\" }, run: async (i) => i } };" },
+        { "run": "f", "command": "Tag", "input": ["word"], "expect": { "error": ["object"] } },
+        { "run": "f", "command": "Tag", "input": "word", "expect": { "error": ["object"] } }
+      ]
+    },
+    {
+      "name": "an empty input shape means the command takes no input",
+      "spec": "3.1, 3.3",
+      "steps": [
+        { "install": "f", "source": "export const commands = { \"Go\": { input: {}, run: async (i) => i } };" },
+        { "run": "f", "command": "Go", "input": {}, "expect": { "result": {} } },
+        { "run": "f", "command": "Go", "input": { "x": 1 }, "expect": { "error": ["x"] } }
+      ]
+    },
+    {
+      "name": "a command without a declared input takes any input, as in graft/0.2",
+      "spec": "3.4",
+      "steps": [
+        { "install": "f", "source": "export const commands = { \"Plain\": async (i) => i, \"Described\": { does: \"Echo.\", run: async (i) => i } };" },
+        { "run": "f", "command": "Plain", "input": { "anything": [1, { "a": true }] }, "expect": { "result": { "anything": [1, { "a": true }] } } },
+        { "run": "f", "command": "Described", "input": { "whatever": "x" }, "expect": { "result": { "whatever": "x" } } }
+      ]
+    },
+    {
+      "name": "a command that is neither a function nor has a run function is rejected at install",
+      "spec": "3.2, 5.4",
+      "steps": [
+        { "install": "f", "source": "export const commands = { \"Go\": { input: {} } };", "expect": { "error": ["Go", "run"] } },
+        { "install": "g", "source": "export const commands = { \"Go\": { input: {}, run: \"later\" } };", "expect": { "error": ["Go", "run"] } },
+        { "install": "h", "source": "export const commands = { \"Go\": 5 };", "expect": { "error": ["Go"] } }
+      ]
+    },
+    {
+      "name": "a declared input must map each field to a known type",
+      "spec": "3.1, 3.2",
+      "steps": [
+        { "install": "f", "source": "export const commands = { \"Go\": { input: { n: \"integer\" }, run: async () => 1 } };", "expect": { "error": ["Go", "n", "integer"] } },
+        { "install": "g", "source": "export const commands = { \"Go\": { input: { n: 5 }, run: async () => 1 } };", "expect": { "error": ["Go", "n"] } },
+        { "install": "h", "source": "export const commands = { \"Go\": { input: { n: \"string??\" }, run: async () => 1 } };", "expect": { "error": ["Go", "n"] } },
+        { "install": "i", "source": "export const commands = { \"Go\": { input: [\"n\"], run: async () => 1 } };", "expect": { "error": ["Go", "input"] } },
+        { "install": "j", "source": "export const commands = { \"Go\": { input: \"string\", run: async () => 1 } };", "expect": { "error": ["Go", "input"] } },
+        { "install": "k", "source": "export const commands = { \"Go\": { input: null, run: async () => 1 } };", "expect": { "error": ["Go", "input"] } }
+      ]
+    },
+    {
+      "name": "input field names are plain names, never prototype keys",
+      "spec": "3.1, 3.2",
+      "steps": [
+        { "install": "f", "source": "export const commands = { \"Go\": { input: { constructor: \"string\" }, run: async () => 1 } };", "expect": { "error": ["Go", "constructor"] } },
+        { "install": "g", "source": "export const commands = { \"Go\": { input: { [\"__proto__\"]: \"string\" }, run: async () => 1 } };", "expect": { "error": ["Go", "__proto__"] } },
+        { "install": "h", "source": "export const commands = { \"Go\": { input: { \"a b\": \"string\" }, run: async () => 1 } };", "expect": { "error": ["Go", "a b"] } },
+        { "install": "i", "source": "export const commands = { \"Go\": { input: { title_2: \"string\", _n: \"number?\" }, run: async () => 1 } };" }
+      ]
+    },
+    {
+      "name": "does, if given, must be a string",
+      "spec": "3.2",
+      "steps": [
+        { "install": "f", "source": "export const commands = { \"Go\": { does: 5, run: async () => 1 } };", "expect": { "error": ["Go", "does"] } }
+      ]
+    },
+    {
+      "name": "the host lists each command with its description and input shape, null when absent",
+      "spec": "3.5",
+      "steps": [
+        { "install": "f", "user": "ana", "source": [
+          "export const commands = {",
+          "  \"Tag\": { does: \"Tag notes that mention a word.\", input: { word: \"string\", count: \"number?\" }, run: async () => 1 },",
+          "  \"Quiet\": { input: {}, run: async () => 1 },",
+          "  \"Plain\": async () => 1,",
+          "};"
+        ] },
+        { "install": "g", "user": "ben", "source": "export const commands = { \"Other\": async () => 1 };" },
+        { "commands": "ana", "expect": { "result": [
+          { "feature": "f", "command": "Tag", "does": "Tag notes that mention a word.", "input": { "word": "string", "count": "number?" } },
+          { "feature": "f", "command": "Quiet", "does": null, "input": {} },
+          { "feature": "f", "command": "Plain", "does": null, "input": null }
+        ] } }
+      ]
+    },
+    {
+      "name": "the shape checked is the one read at install, even if the feature changes it later",
+      "spec": "3.3",
+      "steps": [
+        { "install": "f", "source": [
+          "export const commands = {",
+          "  \"Tag\": { input: { word: \"string\" }, run: async (i) => i },",
+          "  \"Loosen\": async () => { commands.Tag.input.extra = \"any?\"; return 1; },",
+          "};"
+        ] },
+        { "run": "f", "command": "Loosen", "expect": { "result": 1 } },
+        { "run": "f", "command": "Tag", "input": { "word": "x", "extra": 1 }, "expect": { "error": ["extra"] } }
+      ]
+    }
+  ]
+}

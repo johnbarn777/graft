@@ -2,7 +2,7 @@
 
 Actual is an envelope budgeting app: every dollar of income is assigned to a category each month. All money amounts are integers in cents: -1250 means $12.50 spent, 300000 means $3,000.00 received. Dates are strings: days are "YYYY-MM-DD", months are "YYYY-MM". On-budget accounts feed the budget; off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.
 
-This file is the complete contract for writing features on Actual Budget (surface version 0.2.0, graft/0.2).
+This file is the complete contract for writing features on Actual Budget (surface version 0.2.0, graft/0.3).
 If you are a coding agent: everything you need is here. Do not guess at APIs not listed below.
 
 ## A feature is one JavaScript file
@@ -13,11 +13,16 @@ export const name = "My feature";
 // Every Actual Budget capability you call must be listed here. Built-ins (time, storage) need no listing.
 export const needs = ["app.today"];
 
-// Commands appear in Actual Budget's UI. Each receives an input object and may return JSON.
+// Commands appear in Actual Budget's UI. Declare each one's input with the capability input types:
+// Actual Budget shows a form for it, and refuses input that doesn't fit before run is called.
 export const commands = {
-  "Do the thing": async (input) => {
-    const result = await graft.app.today();
-    return result;
+  "Do the thing": {
+    does: "One sentence the user sees next to the command.",
+    input: { note: "string?" },
+    run: async (input) => {
+      const result = await graft.app.today();
+      return result;
+    },
   },
 };
 
@@ -34,6 +39,7 @@ export const on = {
 - Call Actual Budget only through the global `graft` object: `graft.<capability>(input)`, or `graft.call("<capability>", input)`.
 - Every Actual Budget capability you call must be in `needs`, and its scope must be granted at install.
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
+- A command is `{ does, input, run }`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
 - There is no `fetch`, `require`, `import`, file system, or timers. There is no network access on this surface.
 - For the current date, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
 - To remember things between runs (settings, learned data), use `graft.storage`, not Actual Budget's own data.

@@ -185,6 +185,11 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
         case "run":
           problem = checkOutcome(step.expect, await attempt(() => features[step.run].run(step.command, step.input ?? {})));
           break;
+        case "commands": {
+          const list = () => s.commands(step.commands).map((c) => ({ feature: alias(c.id), command: c.command, does: c.does, input: c.input }));
+          problem = checkOutcome(step.expect, await attempt(async () => list()));
+          break;
+        }
         case "uninstall":
           features[step.uninstall].uninstall();
           delete features[step.uninstall];

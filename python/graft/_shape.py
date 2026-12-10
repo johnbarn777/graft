@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 
 FORBIDDEN = frozenset({"__proto__", "constructor", "prototype"})
 
@@ -53,6 +54,51 @@ def validate_shape(shape: dict, where: str):
     for key, spec in shape.items():
         if not isinstance(spec, str) or spec.rstrip("?") not in TYPES:
             raise ValueError(f'{where}: field "{key}" has type {spec!r}; use {", ".join(TYPES)}, with "?" for optional')
+
+
+_FIELD = re.compile(r"[a-zA-Z_]\w{0,63}", re.ASCII)
+
+
+def command_problem(command: dict) -> str | None:
+    """What's wrong with a command a feature declared, as the sandbox described it
+    (`run` true if callable; `does` and `input` None if absent, False if the wrong
+    kind), or None if it's fine. All of it comes from feature code, which can even
+    fake the description, so anything but the exact expected types is refused."""
+    if not isinstance(command, dict):
+        return "commands should map each name to an async function, or to { does, input, run }"
+    label = f'command "{_clip(command.get("name"))}"'
+    does, shape = command.get("does"), command.get("input")
+    if not isinstance(command.get("name"), str) or command.get("run") is not True:
+        return f"{label} should be an async function, or {{ does, input, run }} with a run function"
+    if does is not None and not isinstance(does, str):
+        return f'{label}: "does" should be a sentence (a string)'
+    if shape is None:
+        return None
+    if not isinstance(shape, dict):
+        return f'{label}: "input" should map each field to its type, like {{ title: "string", count: "number?" }}'
+    for key, spec in shape.items():
+        if not _FIELD.fullmatch(key) or key in FORBIDDEN:
+            return f'{label}: input field "{_clip(key)}" should be a plain name, like "title"'
+        kind = spec[:-1] if isinstance(spec, str) and spec.endswith("?") else spec
+        if not isinstance(kind, str) or kind not in TYPES:
+            text = json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
+            return (f'{label}: input field "{key}" has type {_clip(text)}; use {", ".join(TYPES)}, '
+                    'with "?" for optional')
+    return None
+
+
+def command_input_problem(command: str, value, shape: dict) -> str | None:
+    """Why `value` doesn't fit a command's declared shape, naming the fix, or None if it fits."""
+    problem = check_shape(value, shape)
+    if not problem:
+        return None
+    takes = f". It takes {render_shape(shape).replace('`', '')}" if shape else ""
+    return f'"{_clip(command)}": {problem}{takes}'
+
+
+def _clip(text, limit: int = 100) -> str:
+    text = str(text)
+    return text[:limit] + "…" if len(text) > limit else text
 
 
 def parse_input(text: str):

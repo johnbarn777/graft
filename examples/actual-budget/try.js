@@ -43,7 +43,8 @@ try {
     const grant = typeof grantFlag === "string" ? grantFlag.split(",") : ["*"];
     const feature = await graft.install(await readFile(file, "utf8"), { user: USER, grant });
     console.log(`Installed "${feature.name}" (needs: ${feature.needs.join(", ") || "nothing"})`);
-    console.log(`Commands: ${feature.commands.map((c) => JSON.stringify(c)).join(", ") || "none"}`);
+    const commands = graft.commands(USER).filter((c) => c.id === feature.id);
+    console.log(`Commands: ${commands.map((c) => JSON.stringify(c.command) + (c.input ? ` takes ${JSON.stringify(c.input)}` : "")).join(", ") || "none"}`);
     console.log(`Events: ${feature.on.join(", ") || "none"}`);
 
     const before = graft.auditLog.length;

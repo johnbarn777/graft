@@ -1,5 +1,5 @@
 {
-  "spec": "graft/0.2",
+  "spec": "graft/0.3",
   "name": "Notes",
   "about": "A simple notes app. Each user has their own notes, each with an id, a title and a body.",
   "version": "1.0.0",

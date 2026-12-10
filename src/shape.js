@@ -37,3 +37,42 @@ export function renderShape(shape) {
   if (!entries.length) return "—";
   return "`{ " + entries.map(([k, t]) => (t.endsWith("?") ? `${k}?: ${t.slice(0, -1)}` : `${k}: ${t}`)).join(", ") + " }`";
 }
+
+const FIELD = /^[a-zA-Z_]\w{0,63}$/;
+
+/**
+ * What's wrong with a command a feature declared, as the sandbox described it
+ * (`run` true if callable; `does` and `input` null if absent, false if the wrong
+ * kind), or null if it's fine. All of it comes from feature code, which can even
+ * fake the description, so anything but the exact expected types is refused.
+ */
+export function commandProblem(command) {
+  if (command === null || typeof command !== "object") return "commands should map each name to an async function, or to { does, input, run }";
+  const { name, run, does, input } = command;
+  const label = `command "${clip(name)}"`;
+  if (typeof name !== "string" || run !== true) return `${label} should be an async function, or { does, input, run } with a run function`;
+  if (does != null && typeof does !== "string") return `${label}: "does" should be a sentence (a string)`;
+  if (input == null) return null;
+  if (typeof input !== "object" || Array.isArray(input)) return `${label}: "input" should map each field to its type, like { title: "string", count: "number?" }`;
+  for (const [key, type] of Object.entries(input)) {
+    if (!FIELD.test(key) || FORBIDDEN.has(key)) return `${label}: input field "${clip(key)}" should be a plain name, like "title"`;
+    const kind = typeof type === "string" && type.endsWith("?") ? type.slice(0, -1) : type;
+    if (typeof kind !== "string" || !Object.hasOwn(TYPES, kind)) {
+      return `${label}: input field "${key}" has type ${clip(JSON.stringify(type))}; use ${Object.keys(TYPES).join(", ")}, with "?" for optional`;
+    }
+  }
+  return null;
+}
+
+/** Why `input` doesn't fit a command's declared shape, naming the fix, or null if it fits. */
+export function commandInputProblem(command, input, shape) {
+  const problem = checkShape(input, shape);
+  if (!problem) return null;
+  const takes = Object.keys(shape).length ? `. It takes ${renderShape(shape).replaceAll("`", "")}` : "";
+  return `"${clip(command)}": ${problem}${takes}`;
+}
+
+function clip(text) {
+  text = String(text);
+  return text.length > 100 ? text.slice(0, 100) + "…" : text;
+}

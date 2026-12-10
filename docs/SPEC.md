@@ -1,4 +1,4 @@
-# The Graft Protocol — `graft/0.2` (draft)
+# The Graft Protocol — `graft/0.3` (draft)
 
 Graft is a protocol, not just a library. This document defines the Graft
 Protocol so that any host language (Node and Python today) can implement it,
@@ -21,7 +21,7 @@ Every surface MUST be describable as a contract, published as JSON
 
 ```json
 {
-  "spec": "graft/0.2",
+  "spec": "graft/0.3",
   "name": "Notes",
   "about": "One or two sentences about the app.",
   "version": "1.0.0",
@@ -51,6 +51,7 @@ only if `network` is non-empty.
 - **Scope:** a string. If omitted, it defaults to the capability name.
 - **Input:** an object that maps each field to one of `string`, `number`,
   `boolean`, `object`, `array` or `any`. A `?` suffix marks a field optional.
+  Feature commands declare their input with the same shapes (section 3).
 - **Version:** follows semver. Removing or narrowing a capability is a major
   change.
 
@@ -69,9 +70,42 @@ WebAssembly).
 export const name = "TODO tagger";          // optional, display only
 export const needs = ["notes.update"];      // every host capability the feature calls
 export const network = ["api.example.com"]; // optional: domains it calls with graft.net.fetch
-export const commands = { "Tag": async (input) => { /* ... */ } };
+export const commands = {
+  "Tag": {
+    does: "Tag every note that mentions a word.",   // optional
+    input: { word: "string", tag: "string?" },      // optional
+    run: async ({ word, tag }) => { /* ... */ },
+  },
+  "Tag everything": async (input) => { /* ... */ }, // a plain function takes any input
+};
 export const on = { "note.saved": async (payload) => { /* ... */ } };
 ```
+
+### Commands
+
+A command is an async function, or an object `{ does, input, run }`. Declaring
+`input` lets the host render a form for the command, and tells an agent calling
+it exactly what to pass.
+
+1. `run` is the command. `does`, if present, is one sentence for the user.
+   `input`, if present, is a shape as in section 2: each field maps to `string`,
+   `number`, `boolean`, `object`, `array` or `any`, with `?` for optional.
+   Field names match `^[a-zA-Z_]\w{0,63}$` and MUST NOT be `__proto__`,
+   `constructor` or `prototype`. `input: {}` means the command takes no input.
+2. At install, the host MUST reject a command that is neither a function nor an
+   object with a `run` function, a `does` that isn't a string, and an `input`
+   that isn't a valid shape. The message names the command and the fix.
+3. Before running a command that declares `input`, the host MUST check the
+   input the way section 6 checks a capability's (steps 6 and 7): it is an
+   object, every required field is present, every field has its type, and there
+   are no unknown fields. A mismatch is refused without running the feature,
+   with a message naming the field. The shape checked is the one read at
+   install, whatever the feature does to its own objects later.
+4. A command without `input` receives whatever input the host passes, as in
+   `graft/0.2`.
+5. The host MUST give host code each command's `does` and `input` (null when
+   absent) with its name, so it can render a form. The reference does this in
+   `commands(user)`, and bounds `does` at 500 characters.
 
 Inside the sandbox, the host provides:
 
@@ -116,7 +150,7 @@ A Graft-compatible host MUST guarantee:
 3. Every entry in `needs` MUST be an existing capability (an own property, not
    inherited) whose scope was granted.
 4. Every key in `on` MUST be an existing event. Scheduled events are valid only
-   if the host runs them.
+   if the host runs them. Every command MUST be declared as section 3 allows.
 5. Every entry in `network` MUST be a valid domain pattern, covered by the
    surface's `network` list, and granted as `net:<entry>`.
 6. Any failure rejects the install, with a message naming the fix.
@@ -253,10 +287,23 @@ these mistakes, introduced on purpose, fails at least one case:
 - events broadcast to every user, or storage keyed by a feature's own name;
 - a byte quota counted in characters, followed redirects, or no request cap;
 - ticks that re-fire, or calls allowed while a feature loads;
+- command inputs left unchecked, malformed command shapes accepted at install,
+  or a shape the host can't see;
 - a memory limit that only the engine enforces (it never trips; see 4.4).
 
-The Python SDK keeps 26 such broken copies as a standing test
+The Python SDK keeps 30 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
+
+## Changes in 0.3 (in progress)
+
+0.3 adds the four items the Actual Budget proof of concept found friction on,
+one change at a time.
+
+- **Command input shapes (done):** a command may be `{ does, input, run }`
+  (section 3, Commands). The host checks the input before running the command
+  and lists each command's description and shape, so it can render a form. A
+  plain function still works and takes any input, so 0.2 features run
+  unchanged. A feature that declares a command this way needs a 0.3 host.
 
 ## Changes in 0.2
 
@@ -271,8 +318,6 @@ run one at a time in install order.
   adds it to requests for one domain. The feature never sees the key, so it
   can't leak it anywhere else.
 - **Per-user time zones** for `time.now` and scheduled events.
-- **Command input shapes:** commands declare their input the way capabilities
-  do, so hosts can render a form and agents can call them correctly.
 - **"Before" hooks:** events that let a feature act before the host commits a
   change (for example, before an import creates new payees), not only after.
 - UI slots: declarative descriptions of buttons, panels and views that the host

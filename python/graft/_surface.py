@@ -18,9 +18,9 @@ from ._builtins import (
 )
 from ._describe import render_guide
 from ._sandbox import Sandbox
-from ._shape import check_shape, parse_input, validate_shape
+from ._shape import check_shape, command_input_problem, command_problem, parse_input, render_shape, validate_shape
 
-SPEC = "graft/0.2"
+SPEC = "graft/0.3"
 DEFAULT_LIMITS = {"ms": 5000, "memory_mb": 32, "calls": 1000}
 AUDIT_KEEP = 1000
 LOGS_KEEP = 100
@@ -235,6 +235,10 @@ class Surface:
                                      f'Allowed: {", ".join(self.network) or "none"}')
                 if f"net:{pattern}" not in granted:
                     raise GraftError(f'wants network access to "{pattern}". Grant "net:{pattern}", or remove it from network.')
+            for command in shape["commands"]:
+                problem = command_problem(command)
+                if problem:
+                    raise GraftError(problem)
         except Exception as error:
             sandbox.dispose()
             label = name or (shape or {}).get("name") or "Feature"
@@ -279,9 +283,13 @@ class Surface:
         return deliveries
 
     def commands(self, user: str) -> list[dict]:
-        """Every command available to a user, for your command palette or menu."""
+        """Every command available to a user, for your command palette or menu. Each has
+        `does` (a sentence, or None) and `input` (a shape like a capability's, or None if
+        the command didn't declare one), so you can render a form."""
         return [
-            {"feature": f.name, "id": f.id, "command": c, "run": (lambda input=None, f=f, c=c: f.run(c, input))}
+            {"feature": f.name, "id": f.id, "command": c, "does": f._command_specs[c]["does"],
+             "input": None if f._command_specs[c]["input"] is None else dict(f._command_specs[c]["input"]),
+             "run": (lambda input=None, f=f, c=c: f.run(c, input))}
             for f in self._features if f.user == user for c in f.commands
         ]
 
@@ -439,17 +447,27 @@ class Feature:
         self.grant = grant
         self.name = _clip(name or shape.get("name") or "Untitled feature", 100)
         self.needs = shape["needs"]
-        self.commands = shape["commands"]
+        self.commands = [c["name"] for c in shape["commands"]]
+        self._command_specs = {
+            c["name"]: {"does": None if c.get("does") is None else _clip(c["does"], 500), "input": c.get("input")}
+            for c in shape["commands"]
+        }
         self.on = shape["on"]
         self.network = shape["network"]
         self.logs: list[dict] = []
         self.stats = {"installed_at": _now_iso(), "runs": 0, "failures": 0, "last_run_at": None, "by_entry": {}}
 
     async def run(self, command: str, input=None):
-        """Run one of this feature's commands."""
+        """Run one of this feature's commands. If the command declared an input shape,
+        `input` must fit it, or the run is refused before the feature sees it."""
         if command not in self.commands:
             raise GraftError(f'{self.name} has no command "{command}". It has: {", ".join(self.commands) or "none"}')
-        return await self._invoke("command", command, {} if input is None else input)
+        value = {} if input is None else input
+        shape = self._command_specs[command]["input"]
+        problem = shape is not None and command_input_problem(command, value, shape)
+        if problem:
+            raise GraftError(problem)
+        return await self._invoke("command", command, value)
 
     async def _invoke(self, kind, name, payload):
         key = f"{kind}:{name}"
@@ -487,7 +505,11 @@ class Feature:
         )
         entries = ", ".join(f"{k.replace(':', ' ', 1)} ×{n}" for k, n in self.stats["by_entry"].items()) or "none yet"
         st = self.stats
-        commands = ", ".join(f'"{c}"' for c in self.commands) or "none"
+
+        def takes(shape):
+            return f" {render_shape(shape)}" if shape else ""
+
+        commands = ", ".join(f'"{c}"{takes(self._command_specs[c]["input"])}' for c in self.commands) or "none"
         reacts = ", ".join(f"`{e}`" for e in self.on) or "nothing"
         why_text = f"\n**Why:** {why}\n" if why else ""
         request_text = f"\n**Original request:** {request}\n" if request else ""

@@ -60,7 +60,7 @@ const feature = await notes.install(source, { user: "ana", grant: ["notes:read"]
 
 await feature.run("Show my TODOs");
 await notes.emit("note.saved", note, { user: "ana" });
-notes.commands("ana"); // for your command palette
+notes.commands("ana"); // your command palette, with each input form
 notes.auditLog;        // every call: who, what, outcome
 feature.giveBack({ why: "..." }); // a proposal for maintainers: code + real usage
 ```
@@ -113,13 +113,13 @@ backlog, working only from GRAFT.md.
 - [Hosts](docs/HOSTS.md): host SDKs in Rust and other languages (proposed).
 - [Architecture](docs/ARCHITECTURE.md): the three nouns and the trust model.
 - [Design and build phases](docs/DESIGN.md): what's done, what's next, and why.
-- [The Graft Protocol](docs/SPEC.md): the `graft/0.2` spec any host SDK implements, so features run on any Graft-compatible host.
+- [The Graft Protocol](docs/SPEC.md): the `graft/0.3` spec any host SDK implements, so features run on any Graft-compatible host.
 - [Conformance suite](conformance/README.md): language-neutral cases that prove a host is Graft-compatible.
 - [Python SDK](python/README.md): the same API in Python, over the same engine.
 
 ## Status
 
-Early. Two host SDKs implement the Graft Protocol `graft/0.2` and pass the same
+Early. Two host SDKs implement the Graft Protocol `graft/0.3` and pass the same
 conformance suite: the reference Node SDK (`src/`) and a Python SDK
 ([`python/`](python/README.md)). Both run features in the same QuickJS
 WebAssembly engine, so a feature written for one runs unchanged on the other.

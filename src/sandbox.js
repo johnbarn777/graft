@@ -23,9 +23,11 @@ globalThis.console = { log: __graft_say("log"), info: __graft_say("info"), warn:
 globalThis.__graft_invoke = async (kind, name, json) => {
   const feature = globalThis.__graft_feature;
   const table = kind === "command" ? feature.commands : feature.on;
-  const fn = table && Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
-  if (typeof fn !== "function") throw new Error("This feature has no " + kind + " named " + JSON.stringify(name));
-  const out = await fn(JSON.parse(json));
+  const entry = table && Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
+  const declared = kind === "command" && entry !== null && typeof entry === "object";
+  if (typeof (declared ? entry.run : entry) !== "function") throw new Error("This feature has no " + kind + " named " + JSON.stringify(name));
+  const input = JSON.parse(json);
+  const out = await (declared ? entry.run(input) : entry(input));
   return JSON.stringify(out === undefined ? null : out);
 };
 `;
@@ -33,7 +35,19 @@ globalThis.__graft_invoke = async (kind, name, json) => {
 const DESCRIBE = `JSON.stringify({
   name: typeof __graft_feature.name === "string" ? __graft_feature.name : null,
   needs: Array.isArray(__graft_feature.needs) ? __graft_feature.needs.map(String) : [],
-  commands: Object.keys(__graft_feature.commands || {}),
+  commands: Object.entries(__graft_feature.commands || {}).map(([name, c]) => {
+    const plain = typeof c !== "function" && c !== null && typeof c === "object";
+    const input = plain ? c.input : undefined;
+    return {
+      name,
+      run: typeof c === "function" || (plain && typeof c.run === "function"),
+      does: !plain || c.does === undefined ? null : typeof c.does === "string" ? c.does : false,
+      input: input === undefined ? null
+        : input !== null && typeof input === "object" && !Array.isArray(input)
+          ? Object.fromEntries(Object.entries(input).map(([k, t]) => [k, typeof t === "string" ? t : false]))
+          : false,
+    };
+  }),
   on: Object.keys(__graft_feature.on || {}),
   network: Array.isArray(__graft_feature.network) ? __graft_feature.network.map(String) : [],
 })`;

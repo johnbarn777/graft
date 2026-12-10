@@ -174,5 +174,28 @@ class Surfaces(unittest.TestCase):
         self.assertEqual(run(go()), (True, None))
 
 
+class Commands(unittest.TestCase):
+    def test_the_graft_md_template_installs_and_runs_with_its_declared_input(self):
+        import re
+
+        s = graft.surface(name="Notes", events={"note.saved": "Saved."}, capabilities={
+            "notes.list": {"does": "List notes.", "scope": "notes:read", "run": lambda v, who: []}})
+        template = re.search(r"```js\n(.*?)```", s.describe(), re.S).group(1)
+
+        async def go():
+            f = await s.install(template, user="u", grant=["notes:read"])
+            [listed] = s.commands("u")
+            self.assertEqual(listed["command"], "Do the thing")
+            self.assertIsInstance(listed["does"], str)
+            self.assertEqual(listed["input"], {"note": "string?"})
+            self.assertEqual(await listed["run"]({"note": "x"}), [])
+            with self.assertRaisesRegex(graft.GraftError, r'unknown field "notes".*It takes \{ note\?: string \}'):
+                await f.run("Do the thing", {"notes": "x"})
+            self.assertIn('"Do the thing" `{ note?: string }`', f.give_back())
+            f.uninstall()
+
+        run(go())
+
+
 if __name__ == "__main__":
     unittest.main()

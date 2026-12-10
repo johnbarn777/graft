@@ -22,11 +22,16 @@ export const name = "My feature";
 // Every ${name} capability you call must be listed here. Built-ins (time, storage${hasNet ? ", net" : ""}) need no listing.
 export const needs = [${example ? `"${example.name}"` : ""}];
 ${hasNet ? `\n// Domains you call with graft.net.fetch. The user must grant each one as "net:<domain>".\nexport const network = ["${network[0]}"];\n` : ""}
-// Commands appear in ${name}'s UI. Each receives an input object and may return JSON.
+// Commands appear in ${name}'s UI. Declare each one's input with the capability input types:
+// ${name} shows a form for it, and refuses input that doesn't fit before run is called.
 export const commands = {
-  "Do the thing": async (input) => {
-    const result = ${exampleCall};
-    return result;
+  "Do the thing": {
+    does: "One sentence the user sees next to the command.",
+    input: { note: "string?" },
+    run: async (input) => {
+      const result = ${exampleCall};
+      return result;
+    },
   },
 };
 
@@ -39,6 +44,7 @@ export const on = {${hostEvents[0] ? `\n  "${hostEvents[0].name}": async (payloa
 - Call ${name} only through the global \`graft\` object: \`graft.<capability>(input)\`, or \`graft.call("<capability>", input)\`.
 - Every ${name} capability you call must be in \`needs\`, and its scope must be granted at install.
 - Capabilities are async: always \`await\` them. Inputs and results are plain JSON.
+- A command is \`{ does, input, run }\`, or just an async function, which takes any input. Declare \`input\` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
 - There is no \`fetch\`, \`require\`, \`import\`, file system, or timers. ${hasNet ? "For the network, use `graft.net.fetch` with domains you declare in `network`." : "There is no network access on this surface."}
 - For the current date, use \`graft.time.now()\`: the sandbox's own clock may not be in the user's time zone.
 - To remember things between runs (settings, learned data), use \`graft.storage\`, not ${name}'s own data.

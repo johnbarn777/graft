@@ -5,14 +5,14 @@ import {
   clockOf, timeNow, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
   limiter, NET_PER_FEATURE, NET_PER_SURFACE,
 } from "./builtins.js";
-import { checkShape, renderShape, FORBIDDEN } from "./shape.js";
+import { checkShape, renderShape, commandProblem, commandInputProblem, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
 
 const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
 const AUDIT_KEEP = 1000;
 const LOGS_KEEP = 100;
 const POLICY_MS = 2000;
-export const SPEC = "graft/0.2";
+export const SPEC = "graft/0.3";
 const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
 
 /**
@@ -196,6 +196,10 @@ class Surface {
         if (!isCovered(pattern, this.network)) throw new Error(`wants network access to "${pattern}", which ${this.name} doesn't allow. Allowed: ${this.network.join(", ") || "none"}`);
         if (!granted.has(`net:${pattern}`)) throw new Error(`wants network access to "${pattern}". Grant "net:${pattern}", or remove it from network.`);
       }
+      for (const command of shape.commands) {
+        const problem = commandProblem(command);
+        if (problem) throw new Error(problem);
+      }
     } catch (error) {
       sandbox.dispose();
       throw new Error(`${name ?? shape?.name ?? "Feature"} ${error.message}`);
@@ -235,11 +239,20 @@ class Surface {
     return deliveries;
   }
 
-  /** Every command available to a user, for your command palette or menu. */
+  /**
+   * Every command available to a user, for your command palette or menu. Each
+   * has `does` (a sentence, or null) and `input` (a shape like a capability's,
+   * or null if the command didn't declare one), so you can render a form.
+   */
   commands(user) {
     return [...this.#features]
       .filter((f) => f.user === user)
-      .flatMap((f) => f.commands.map((command) => ({ feature: f.name, id: f.id, command, run: (input) => f.run(command, input) })));
+      .flatMap((f) =>
+        f.commands.map((command) => {
+          const { does, input } = f._commandSpecs.get(command);
+          return { feature: f.name, id: f.id, command, does, input: input && { ...input }, run: (value) => f.run(command, value) };
+        }),
+      );
   }
 
   /** Features installed for a user. */
@@ -396,16 +409,23 @@ class Feature {
     this.grant = grant;
     this.name = clip(name ?? shape.name ?? "Untitled feature", 100);
     this.needs = shape.needs;
-    this.commands = shape.commands;
+    this.commands = shape.commands.map((c) => c.name);
+    this._commandSpecs = new Map(shape.commands.map((c) => [c.name, { does: c.does == null ? null : clip(c.does, 500), input: c.input ?? null }]));
     this.on = shape.on;
     this.network = shape.network;
   }
 
-  /** Run one of this feature's commands. */
+  /**
+   * Run one of this feature's commands. If the command declared an input
+   * shape, `input` must fit it, or the run is refused before the feature sees it.
+   */
   run(command, input = {}) {
     if (!this.commands.includes(command)) {
       return Promise.reject(new Error(`${this.name} has no command "${command}". It has: ${this.commands.join(", ") || "none"}`));
     }
+    const shape = this._commandSpecs.get(command).input;
+    const problem = shape && commandInputProblem(command, input, shape);
+    if (problem) return Promise.reject(new Error(problem));
     return this._invoke("command", command, input);
   }
 
@@ -444,6 +464,7 @@ class Feature {
       ...this.needs.map((n) => `| \`${n}\` | \`${scopeOf(n)}\` | ${calls.get(n)?.calls ?? 0} | ${calls.get(n)?.failures ?? 0} |`),
       ...this.network.map((d) => `| \`net.fetch\` → ${d} | \`net:${d}\` | ${calls.get("net.fetch")?.calls ?? 0} | ${calls.get("net.fetch")?.failures ?? 0} |`),
     ].join("\n");
+    const takes = (input) => (input ? ` ${renderShape(input)}` : "");
     const entries = Object.entries(this.stats.byEntry).map(([k, n]) => `${k.replace(":", " ")} ×${n}`).join(", ") || "none yet";
     return `# Feature proposal: ${this.name}
 
@@ -452,7 +473,7 @@ class Feature {
 ${why ? `\n**Why:** ${why}\n` : ""}${request ? `\n**Original request:** ${request}\n` : ""}
 ## What it does
 
-- **Commands:** ${this.commands.map((c) => `"${c}"`).join(", ") || "none"}
+- **Commands:** ${this.commands.map((c) => `"${c}"${takes(this._commandSpecs.get(c).input)}`).join(", ") || "none"}
 - **Reacts to:** ${this.on.map((e) => `\`${e}\``).join(", ") || "nothing"}
 
 ## What it touches

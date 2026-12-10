@@ -273,6 +273,11 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(expect, outcome)
             elif kind == "run":
                 problem = check_outcome(expect, await attempt(lambda: features[step["run"]].run(step["command"], step.get("input", {}))))
+            elif kind == "commands":
+                async def commands():
+                    return [{"feature": alias(x["id"]), "command": x["command"], "does": x["does"], "input": x["input"]}
+                            for x in s.commands(step["commands"])]
+                problem = check_outcome(expect, await attempt(commands))
             elif kind == "uninstall":
                 features.pop(step["uninstall"]).uninstall()
             elif kind == "emit":
