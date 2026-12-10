@@ -51,7 +51,8 @@ examples/actual-budget/
   try.js         developer mode: run a feature on fresh sample data (--sync, --tick, --after, --give-back)
   verify.js      independent checks of the agent-built features
   features/      agent-written features (evidence: don't edit them to make checks pass)
-docs/            VISION, ARCHITECTURE, SPEC, DESIGN (this file)
+docs/            VISION, ARCHITECTURE, SPEC, DESIGN (this file),
+                 LANDSCAPE, ADOPTION, SHARING, HOSTS
 ```
 
 ## 3. Design

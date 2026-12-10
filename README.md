@@ -107,6 +107,10 @@ backlog, working only from GRAFT.md.
 ## Learn more
 
 - [Vision](docs/VISION.md): why this should exist, who it's for, how it makes money, and the honest risks.
+- [Landscape](docs/LANDSCAPE.md): how Graft fits with MCP and compares with its neighbors.
+- [Adoption](docs/ADOPTION.md): who opens the first surfaces, and what has to be true first.
+- [Sharing](docs/SHARING.md): passing features between users, and versioning (proposed).
+- [Hosts](docs/HOSTS.md): host SDKs in Rust and other languages (proposed).
 - [Architecture](docs/ARCHITECTURE.md): the three nouns and the trust model.
 - [Design and build phases](docs/DESIGN.md): what's done, what's next, and why.
 - [The Graft Protocol](docs/SPEC.md): the `graft/0.2` spec any host SDK implements, so features run on any Graft-compatible host.
