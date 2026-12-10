@@ -1,0 +1,138 @@
+# Graft conformance suite
+
+A host SDK is **Graft-compatible** when it passes every MUST-level case here.
+The cases are JSON, so an SDK in any language can run them: features are always
+JavaScript (spec section 3), and everything around them is plain data.
+
+```bash
+npm run conformance
+```
+
+The Node runner is [run.js](run.js), about 300 lines. A Python or Go SDK writes
+its own runner over the same `cases/` folder. Don't copy or fork the cases.
+
+## Layout
+
+| File | Covers |
+| --- | --- |
+| `cases/sandbox.json` | Section 4: ambient authority, isolation, limits, timeouts |
+| `cases/install.json` | Section 5: grants, policy, needs, events, network declarations, ids |
+| `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
+| `cases/events.json` | Section 7: per-user delivery, ordering |
+| `cases/storage.json` | Section 8, Storage |
+| `cases/time.json` | Section 8, Time |
+| `cases/network.json` | Section 8, Network (a fake network; nothing leaves the machine) |
+| `cases/schedule.json` | Section 8, Scheduled events (a fake clock) |
+| `cases/surface.json` | Reserved names and allowlist validation |
+
+## A case file
+
+```json
+{
+  "about": "What this file covers.",
+  "surface": { "...": "defaults for every case in the file" },
+  "cases": [
+    {
+      "name": "what must be true, as a sentence",
+      "spec": "6.3",
+      "level": "must",
+      "surface": { "...": "merged over the file's defaults" },
+      "steps": [ { "install": "f", "source": "export const commands = {};" } ]
+    }
+  ]
+}
+```
+
+`level` is `must` (the default) or `should`. A failing `should` case is a
+warning, not a failure.
+
+## The surface
+
+| Key | Meaning |
+| --- | --- |
+| `name` | Surface name. Default `"Test"`. |
+| `capabilities` | `{ "<name>": { scope, input?, does?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional. |
+| `events` | `{ "<event>": "description" }` |
+| `network` | The surface's domain allowlist. |
+| `schedule` | Whether the host runs scheduled events. |
+| `limits` | `{ ms, memoryMB, calls }` for every feature. |
+| `clock` | The fake clock's start, `"YYYY-MM-DDTHH:MM"` in the host's local time. Default `2026-12-09T09:00`. Time built-ins and scheduled events MUST read this clock. |
+| `policy` | The `canGrant` policy, below. |
+| `fetch` | The fake network, below. |
+
+When the case gives `surfaceError: [words]` instead of steps, building the
+surface must fail with a message that contains each word.
+
+**Capability behaviors.** Each capability's `behavior` is one of:
+
+| Behavior | What it does |
+| --- | --- |
+| `{ "return": v }` | Returns `v`. |
+| `{ "echo": true }` | Returns the input. |
+| `{ "echo": "field" }` | Returns one field of the input. |
+| `{ "who": true }` | Returns `{ user, feature }` from the caller. |
+| `{ "perUser": { "ana": v } }` | Returns the caller's entry. |
+| `{ "append": "field" }` | Appends the field to a log shared by the case, and returns the whole log. |
+| `{ "throw": "msg" }` | Throws a plain error. It must reach the feature. |
+| `{ "throwInternal": "msg" }` | Throws any other error. Only "internal error" may reach the feature. |
+| `{ "never": true }` | Never resolves. |
+| `{ "unserializable": true }` | Returns a value that isn't JSON (a BigInt in Node; pick your language's equivalent). |
+
+**Policy.** One of these:
+
+| Policy | Meaning |
+| --- | --- |
+| `{}` | Allow all. |
+| `{ "deny": [{ user, scope }] }` | `"*"` matches any user or scope. |
+| `{ "returns": v }` | Returns `v` for everything. |
+| `{ "throws": true }` | Always throws. |
+| `{ "never": true }` | Never answers. |
+| `{ "async": true }` | Allows, but asynchronously. |
+
+**Fake network.** A list of rules, and the first rule whose `urlPrefix` matches
+the requested URL answers. A rule may set `status`, `headers`, `body`,
+`bodyRepeat: { char, count }`, `delayMs`, or `fail: "<error code>"`. An
+unmatched URL fails like a DNS error. The runner records each request:
+`{ url, method, headers, body, followRedirects, sendsCookies }`.
+
+## Steps
+
+Each step has one action key and an optional `expect`. Features are named by
+the alias given in `install`.
+
+| Step | Meaning |
+| --- | --- |
+| `install: alias, source, user?, grant?, name?, limits?` | Install a feature. `source` is a string or an array of lines. `user` defaults to `"u"`. |
+| `run: alias, command, input?` | Run a command. |
+| `uninstall: alias` | Uninstall. |
+| `emit: event, user?, payload?` | `expect.deliveries` lists the deliveries. |
+| `tick: "YYYY-MM-DDTHH:MM" \| null` | Set the clock (or leave it), then deliver what's due. `expect.deliveries` lists the deliveries. |
+| `clock: "YYYY-MM-DDTHH:MM"` | Move the clock without delivering. |
+| `policy: {...}` | Replace the policy, to test revocation. |
+| `restart: true` | Drop the surface and every feature, keep the store, and build a new surface. |
+| `sleep: ms` | Wait. |
+| `mark: name` | Remember the current audit log length. |
+| `audit: { since?, last?, where?, count? \| atLeast? }` | Partial matches on audit entries. `errorIncludes` matches a substring of `error`. |
+| `fetched: { count } \| { last } \| { peakAtMost }` | Check requests on the fake network. |
+| `store: { size }` | Check the number of entries in the host's store. SHOULD-level only. |
+
+**Expectations**
+
+| Key | Meaning |
+| --- | --- |
+| `{ "ok": true }` | Must not fail. This is the default. |
+| `{ "result": v }` | Exact JSON equality. |
+| `{ "resultMatches": v }` | Every key in `v` must match, recursively. Arrays match in length and order. Extra keys are fine. |
+| `{ "resultHasKeys": [k] }` | These keys must be present. |
+| `{ "error": [words], "errorExcludes": [words] }` | Must fail. The message must contain each word and none of the excluded ones, case-insensitive. An empty list means any error. |
+
+Deliveries are `{ feature: alias, ok, result? }`.
+
+## Writing cases
+
+- **A case states one rule, in its name.** Name the spec section in `spec`.
+- **Prove the rule fails when broken.** Before adding a case, break the
+  reference SDK in the way the case describes, and check the case catches it.
+- **Only require words the spec makes a host say.** Use names of the thing
+  refused (a capability, scope, domain or field) and "internal error". Exact
+  wording is each host's choice.

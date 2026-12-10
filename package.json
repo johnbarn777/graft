@@ -4,7 +4,8 @@
   "main": "src/index.js",
   "scripts": {
     "test": "node --test",
-    "demo": "node examples/notes/demo.js"
+    "demo": "node examples/notes/demo.js",
+    "conformance": "node conformance/run.js"
   },
   "keywords": [
     "extensibility",

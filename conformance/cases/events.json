@@ -1,0 +1,70 @@
+{
+  "about": "Section 7: who receives an event, and in what order.",
+  "surface": {
+    "capabilities": {
+      "log.append": { "scope": "log:write", "input": { "entry": "string" }, "behavior": { "append": "entry" } }
+    },
+    "events": { "note.saved": "A note was saved. Payload: { id }" }
+  },
+  "cases": [
+    {
+      "name": "an event reaches only the features of the user it concerns",
+      "spec": "7",
+      "steps": [
+        { "install": "ana", "user": "ana", "source": "export const on = { \"note.saved\": (p) => ({ for: \"ana\", id: p.id }) };" },
+        { "install": "ben", "user": "ben", "source": "export const on = { \"note.saved\": (p) => ({ for: \"ben\", id: p.id }) };" },
+        { "emit": "note.saved", "user": "ana", "payload": { "id": 7 }, "expect": { "deliveries": [
+          { "feature": "ana", "ok": true, "result": { "for": "ana", "id": 7 } }
+        ] } }
+      ]
+    },
+    {
+      "name": "emitting without naming the user is refused",
+      "spec": "7",
+      "steps": [
+        { "install": "f", "source": "export const on = { \"note.saved\": () => 1 };" },
+        { "emit": "note.saved", "payload": { "id": 1 }, "expect": { "error": ["user"] } }
+      ]
+    },
+    {
+      "name": "emitting an event the surface doesn't declare is refused",
+      "spec": "7",
+      "steps": [
+        { "emit": "note.deleted", "user": "u", "expect": { "error": ["note.deleted"] } }
+      ]
+    },
+    {
+      "name": "handlers run one at a time, in install order",
+      "spec": "7",
+      "steps": [
+        { "install": "a", "grant": ["log:write"], "source": "export const needs = [\"log.append\"];\nexport const on = { \"note.saved\": async () => { await graft.log.append({ entry: \"a1\" }); return graft.log.append({ entry: \"a2\" }); } };" },
+        { "install": "b", "grant": ["log:write"], "source": "export const needs = [\"log.append\"];\nexport const on = { \"note.saved\": () => graft.log.append({ entry: \"b1\" }) };" },
+        { "emit": "note.saved", "user": "u", "payload": { "id": 1 }, "expect": { "deliveries": [
+          { "feature": "a", "ok": true, "result": ["a1", "a2"] },
+          { "feature": "b", "ok": true, "result": ["a1", "a2", "b1"] }
+        ] } }
+      ]
+    },
+    {
+      "name": "a failing handler doesn't stop the others",
+      "spec": "7",
+      "steps": [
+        { "install": "a", "source": "export const on = { \"note.saved\": () => { throw new Error(\"nope\"); } };" },
+        { "install": "b", "source": "export const on = { \"note.saved\": () => \"b ran\" };" },
+        { "emit": "note.saved", "user": "u", "payload": { "id": 1 }, "expect": { "deliveries": [
+          { "feature": "a", "ok": false },
+          { "feature": "b", "ok": true, "result": "b ran" }
+        ] } }
+      ]
+    },
+    {
+      "name": "an uninstalled feature receives nothing",
+      "spec": "7",
+      "steps": [
+        { "install": "a", "source": "export const on = { \"note.saved\": () => \"a\" };" },
+        { "uninstall": "a" },
+        { "emit": "note.saved", "user": "u", "payload": { "id": 1 }, "expect": { "deliveries": [] } }
+      ]
+    }
+  ]
+}

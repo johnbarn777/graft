@@ -1,0 +1,36 @@
+{
+  "about": "Sections 2 and 8: what a surface may declare. Built-in names are reserved.",
+  "surface": {},
+  "cases": [
+    {
+      "name": "a capability can't take a built-in name",
+      "spec": "8",
+      "surface": { "capabilities": { "net.fetch": { "scope": "x" } } },
+      "surfaceError": ["net.fetch"]
+    },
+    {
+      "name": "a capability can't take a storage or time name",
+      "spec": "8",
+      "surface": { "capabilities": { "storage.wipe": { "scope": "x" } } },
+      "surfaceError": ["storage.wipe"]
+    },
+    {
+      "name": "an event can't take a scheduled-event name",
+      "spec": "8",
+      "surface": { "events": { "every.week": "Weekly." } },
+      "surfaceError": ["every.week"]
+    },
+    {
+      "name": "network allowlist entries must be domain patterns",
+      "spec": "8, Network",
+      "surface": { "network": ["https://api.example.com/v1"] },
+      "surfaceError": ["https://api.example.com/v1"]
+    },
+    {
+      "name": "the network allowlist can't be \"*\"",
+      "spec": "8, Network",
+      "surface": { "network": ["*"] },
+      "surfaceError": []
+    }
+  ]
+}

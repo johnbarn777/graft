@@ -306,9 +306,9 @@ class Surface {
     try {
       if (refusal) throw new Refusal(refusal);
       if (NAME.test(capability) && own(this.builtins, capability)) {
-        const result = await this.#builtin(feature, capability, parseInput(capability, rawInput), entry);
+        const text = toJson(await this.#builtin(feature, capability, parseInput(capability, rawInput), entry));
         entry.ok = true;
-        return result;
+        return text;
       }
       const cap = NAME.test(capability) ? own(this.capabilities, capability) : undefined;
       if (!cap) throw new Refusal(`${this.name} has no capability "${clip(capability, 100)}"`);
@@ -319,9 +319,9 @@ class Surface {
       const input = parseInput(capability, rawInput);
       const problem = checkShape(input, cap.input ?? {});
       if (problem) throw new Refusal(`${capability}: ${problem}`);
-      const result = await cap.run(input, { user: feature.user, feature: feature.name, featureId: feature.id });
+      const text = toJson(await cap.run(input, { user: feature.user, feature: feature.name, featureId: feature.id }));
       entry.ok = true;
-      return result;
+      return text;
     } catch (error) {
       const shareable = error instanceof Refusal || error?.constructor === Error;
       entry.error = clip(shareable ? error.message : (error?.stack ?? String(error)), 2000);
@@ -352,6 +352,15 @@ class Surface {
     }
     if (!(await this.#allowed(feature.user, `net:${pattern}`))) fail(`${feature.user} is no longer allowed to use "net:${pattern}"`);
     return feature.netSlots(() => this.#netSlots(() => runFetch(this.fetchImpl, request, this.limits.ms)));
+  }
+}
+
+/** A capability's result as JSON text. A result that isn't JSON (BigInt, cycles) is the host's bug, so it's an internal error. */
+function toJson(result) {
+  try {
+    return JSON.stringify(result === undefined ? null : result) ?? "null";
+  } catch (error) {
+    throw new TypeError(`result isn't JSON: ${error.message}`);
   }
 }
 

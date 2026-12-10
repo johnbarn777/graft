@@ -1,0 +1,25 @@
+{
+  "about": "Section 8, Time: the date where the app runs.",
+  "surface": { "clock": "2026-12-09T09:30" },
+  "cases": [
+    {
+      "name": "time.now gives the local day and month, with no needs and no grant",
+      "spec": "8, Time",
+      "steps": [
+        { "install": "f", "source": "export const commands = { now: () => graft.time.now({}) };" },
+        { "run": "f", "command": "now", "expect": { "resultMatches": { "day": "2026-12-09", "month": "2026-12" }, "resultHasKeys": ["at"] } }
+      ]
+    },
+    {
+      "name": "the local date is used near midnight, not UTC",
+      "spec": "8, Time",
+      "steps": [
+        { "install": "f", "source": "export const commands = { now: () => graft.time.now({}) };" },
+        { "clock": "2026-12-31T23:59" },
+        { "run": "f", "command": "now", "expect": { "resultMatches": { "day": "2026-12-31", "month": "2026-12" } } },
+        { "clock": "2027-01-01T00:01" },
+        { "run": "f", "command": "now", "expect": { "resultMatches": { "day": "2027-01-01", "month": "2027-01" } } }
+      ]
+    }
+  ]
+}

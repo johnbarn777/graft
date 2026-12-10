@@ -1,0 +1,92 @@
+{
+  "about": "Section 8, Scheduled events. The runner moves a fake clock; `tick` makes the host deliver whatever is due.",
+  "surface": { "schedule": true, "clock": "2026-12-09T09:00" },
+  "cases": [
+    {
+      "name": "an event fires once per period, starting with the first period after install",
+      "spec": "8, Scheduled events",
+      "steps": [
+        { "install": "f", "source": "export const on = { \"every.day\": (p) => ({ day: p.day, previous: p.previous }) };" },
+        { "tick": "2026-12-09T23:59", "expect": { "deliveries": [] } },
+        { "tick": "2026-12-10T00:01", "expect": { "deliveries": [{ "feature": "f", "ok": true, "result": { "day": "2026-12-10", "previous": "2026-12-09" } }] } },
+        { "tick": "2026-12-10T18:00", "expect": { "deliveries": [] } }
+      ]
+    },
+    {
+      "name": "missed periods fire once, and previous shows what was missed",
+      "spec": "8, Scheduled events",
+      "steps": [
+        { "install": "f", "source": "export const on = { \"every.day\": (p) => ({ day: p.day, previous: p.previous }) };" },
+        { "tick": "2026-12-15T09:00", "expect": { "deliveries": [{ "feature": "f", "ok": true, "result": { "day": "2026-12-15", "previous": "2026-12-09" } }] } },
+        { "tick": "2026-12-15T10:00", "expect": { "deliveries": [] } }
+      ]
+    },
+    {
+      "name": "every.month and every.hour carry the period that just started",
+      "spec": "8, Scheduled events",
+      "steps": [
+        { "install": "m", "source": "export const on = { \"every.month\": (p) => p.month };" },
+        { "install": "h", "source": "export const on = { \"every.hour\": (p) => p.hour };" },
+        { "tick": "2026-12-09T10:00", "expect": { "deliveries": [{ "feature": "h", "ok": true, "result": "10" }] } },
+        { "tick": "2027-01-01T00:05", "expect": { "deliveries": [
+          { "feature": "m", "ok": true, "result": "2027-01" },
+          { "feature": "h", "ok": true, "result": "00" }
+        ] } }
+      ]
+    },
+    {
+      "name": "a clock that goes backwards never re-fires",
+      "spec": "8, Scheduled events",
+      "steps": [
+        { "install": "f", "source": "export const on = { \"every.day\": (p) => p.day };" },
+        { "tick": "2026-12-11T09:00", "expect": { "deliveries": [{ "feature": "f", "ok": true, "result": "2026-12-11" }] } },
+        { "tick": "2026-12-10T09:00", "expect": { "deliveries": [] } },
+        { "tick": "2026-12-11T12:00", "expect": { "deliveries": [] } }
+      ]
+    },
+    {
+      "name": "a handler that fails is not retried in the same period",
+      "spec": "8, Scheduled events",
+      "steps": [
+        { "install": "f", "source": "export const on = { \"every.day\": () => { throw new Error(\"flaky\"); } };" },
+        { "tick": "2026-12-10T09:00", "expect": { "deliveries": [{ "feature": "f", "ok": false }] } },
+        { "tick": "2026-12-10T09:01", "expect": { "deliveries": [] } }
+      ]
+    },
+    {
+      "name": "periods missed while the host was down fire once after restart",
+      "spec": "8, Scheduled events",
+      "steps": [
+        { "install": "f", "name": "daily", "source": "export const on = { \"every.day\": (p) => ({ day: p.day, previous: p.previous }) };" },
+        { "restart": true },
+        { "clock": "2026-12-12T09:00" },
+        { "install": "g", "name": "daily", "source": "export const on = { \"every.day\": (p) => ({ day: p.day, previous: p.previous }) };" },
+        { "tick": null, "expect": { "deliveries": [{ "feature": "g", "ok": true, "result": { "day": "2026-12-12", "previous": "2026-12-09" } }] } },
+        { "tick": null, "expect": { "deliveries": [] } }
+      ]
+    },
+    {
+      "name": "features fire in install order; uninstalled ones don't fire",
+      "spec": "8, Scheduled events; 7",
+      "steps": [
+        { "install": "a", "user": "ana", "source": "export const on = { \"every.day\": () => \"a\" };" },
+        { "install": "b", "user": "ben", "source": "export const on = { \"every.day\": () => \"b\" };" },
+        { "install": "c", "user": "ana", "source": "export const on = { \"every.day\": () => \"c\" };" },
+        { "uninstall": "c" },
+        { "tick": "2026-12-10T09:00", "expect": { "deliveries": [
+          { "feature": "a", "ok": true, "result": "a" },
+          { "feature": "b", "ok": true, "result": "b" }
+        ] } }
+      ]
+    },
+    {
+      "name": "scheduled handlers can use storage and time",
+      "spec": "8",
+      "steps": [
+        { "install": "f", "source": "export const on = { \"every.day\": async (p) => { const n = ((await graft.storage.get({ key: \"runs\" })) ?? 0) + 1; await graft.storage.set({ key: \"runs\", value: n }); return { n, today: (await graft.time.now({})).day }; } };" },
+        { "tick": "2026-12-10T09:00", "expect": { "deliveries": [{ "feature": "f", "ok": true, "result": { "n": 1, "today": "2026-12-10" } }] } },
+        { "tick": "2026-12-11T09:00", "expect": { "deliveries": [{ "feature": "f", "ok": true, "result": { "n": 2, "today": "2026-12-11" } }] } }
+      ]
+    }
+  ]
+}

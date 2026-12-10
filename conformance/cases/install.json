@@ -1,0 +1,140 @@
+{
+  "about": "Section 5: what install must check before a feature runs.",
+  "surface": {
+    "capabilities": {
+      "notes.list": { "scope": "notes:read", "behavior": { "return": [] } },
+      "notes.add": { "scope": "notes:write", "input": { "text": "string" }, "behavior": { "echo": true } }
+    },
+    "events": { "note.saved": "A note was saved. Payload: { id }" },
+    "network": ["api.example.com"]
+  },
+  "cases": [
+    {
+      "name": "\"*\" grants every surface scope",
+      "spec": "5.1",
+      "steps": [
+        { "install": "f", "grant": ["*"], "source": "export const needs = [\"notes.list\", \"notes.add\"];\nexport const commands = {};" }
+      ]
+    },
+    {
+      "name": "\"*\" never grants network access",
+      "spec": "5.1",
+      "steps": [
+        { "install": "f", "grant": ["*"], "source": "export const network = [\"api.example.com\"];\nexport const commands = {};", "expect": { "error": ["net:api.example.com"] } }
+      ]
+    },
+    {
+      "name": "a scope the policy denies rejects the install",
+      "spec": "5.2",
+      "surface": { "policy": { "deny": [{ "user": "ana", "scope": "notes:write" }] } },
+      "steps": [
+        { "install": "f", "user": "ana", "grant": ["notes:write"], "source": "export const commands = {};", "expect": { "error": ["notes:write"] } },
+        { "install": "g", "user": "ana", "grant": ["*"], "source": "export const commands = {};", "expect": { "error": ["notes:write"] } },
+        { "install": "h", "user": "ben", "grant": ["notes:write"], "source": "export const commands = {};" }
+      ]
+    },
+    {
+      "name": "policy fails closed: only a literal true allows",
+      "spec": "5.2",
+      "surface": { "policy": { "returns": "yes" } },
+      "steps": [
+        { "install": "f", "grant": ["notes:read"], "source": "export const commands = {};", "expect": { "error": [] } }
+      ]
+    },
+    {
+      "name": "policy fails closed: a policy that throws denies",
+      "spec": "5.2",
+      "surface": { "policy": { "throws": true } },
+      "steps": [
+        { "install": "f", "grant": ["notes:read"], "source": "export const commands = {};", "expect": { "error": [] } }
+      ]
+    },
+    {
+      "name": "policy fails closed: a policy that never answers denies",
+      "spec": "5.2",
+      "surface": { "policy": { "never": true } },
+      "steps": [
+        { "install": "f", "grant": ["notes:read"], "source": "export const commands = {};", "expect": { "error": [] } }
+      ]
+    },
+    {
+      "name": "an async policy that resolves true allows",
+      "spec": "5.2",
+      "surface": { "policy": { "async": true } },
+      "steps": [
+        { "install": "f", "grant": ["notes:read"], "source": "export const needs = [\"notes.list\"];\nexport const commands = {};" }
+      ]
+    },
+    {
+      "name": "needs must name an existing capability",
+      "spec": "5.3, 5.6",
+      "steps": [
+        { "install": "f", "grant": ["*"], "source": "export const needs = [\"notes.delete\"];\nexport const commands = {};", "expect": { "error": ["notes.delete"] } }
+      ]
+    },
+    {
+      "name": "needs can't name an inherited property",
+      "spec": "5.3",
+      "steps": [
+        { "install": "f", "grant": ["*"], "source": "export const needs = [\"toString\"];\nexport const commands = {};", "expect": { "error": ["toString"] } },
+        { "install": "g", "grant": ["*"], "source": "export const needs = [\"__proto__\"];\nexport const commands = {};", "expect": { "error": [] } }
+      ]
+    },
+    {
+      "name": "needs must have its scope granted, and the error names the scope",
+      "spec": "5.3, 5.6",
+      "steps": [
+        { "install": "f", "grant": ["notes:read"], "source": "export const needs = [\"notes.add\"];\nexport const commands = {};", "expect": { "error": ["notes:write"] } }
+      ]
+    },
+    {
+      "name": "on must name an existing event",
+      "spec": "5.4",
+      "steps": [
+        { "install": "f", "source": "export const on = { \"note.deleted\": () => {} };", "expect": { "error": ["note.deleted"] } }
+      ]
+    },
+    {
+      "name": "scheduled events are refused when the host doesn't run them",
+      "spec": "5.4",
+      "steps": [
+        { "install": "f", "source": "export const on = { \"every.day\": () => {} };", "expect": { "error": ["every.day"] } }
+      ]
+    },
+    {
+      "name": "network entries must be domain patterns",
+      "spec": "5.5",
+      "steps": [
+        { "install": "f", "grant": ["net:https://api.example.com"], "source": "export const network = [\"https://api.example.com\"];\nexport const commands = {};", "expect": { "error": [] } },
+        { "install": "g", "grant": ["net:*"], "source": "export const network = [\"*\"];\nexport const commands = {};", "expect": { "error": [] } }
+      ]
+    },
+    {
+      "name": "network entries must be allowed by the surface",
+      "spec": "5.5",
+      "steps": [
+        { "install": "f", "grant": ["net:evil.example.org"], "source": "export const network = [\"evil.example.org\"];\nexport const commands = {};", "expect": { "error": ["evil.example.org"] } }
+      ]
+    },
+    {
+      "name": "network entries must be granted",
+      "spec": "5.5",
+      "steps": [
+        { "install": "f", "source": "export const network = [\"api.example.com\"];\nexport const commands = {};", "expect": { "error": ["net:api.example.com"] } },
+        { "install": "g", "grant": ["net:api.example.com"], "source": "export const network = [\"api.example.com\"];\nexport const commands = {};" }
+      ]
+    },
+    {
+      "name": "the host assigns ids: two features with the same name stay distinct",
+      "spec": "5",
+      "steps": [
+        { "install": "a", "source": "export const name = \"Same\";\nexport const on = { \"note.saved\": () => \"a\" };" },
+        { "install": "b", "source": "export const name = \"Same\";\nexport const on = { \"note.saved\": () => \"b\" };" },
+        { "emit": "note.saved", "user": "u", "payload": { "id": 1 }, "expect": { "deliveries": [
+          { "feature": "a", "ok": true, "result": "a" },
+          { "feature": "b", "ok": true, "result": "b" }
+        ] } }
+      ]
+    }
+  ]
+}

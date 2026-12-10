@@ -83,7 +83,6 @@ export class Sandbox {
 
       Promise.resolve()
         .then(() => onCall(name, input, refusal))
-        .then((result) => JSON.stringify(result === undefined ? null : result))
         .then(
           (text) => this.#settle(deferred, true, text),
           (error) => this.#settle(deferred, false, error?.message ?? String(error)),

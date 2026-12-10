@@ -1,0 +1,719 @@
+{
+  "about": "Section 8, Network: granted HTTPS access to declared domains. Requests go to a fake network; nothing leaves the machine.",
+  "surface": {
+    "network": [
+      "api.example.com",
+      "*.cdn.example.com"
+    ],
+    "limits": {
+      "ms": 3000
+    },
+    "fetch": [
+      {
+        "urlPrefix": "https://api.example.com/redirect",
+        "status": 302,
+        "headers": {
+          "location": "https://evil.example.org/"
+        }
+      },
+      {
+        "urlPrefix": "https://api.example.com/cookie",
+        "body": "ok",
+        "headers": {
+          "set-cookie": "session=abc",
+          "x-ok": "1"
+        }
+      },
+      {
+        "urlPrefix": "https://api.example.com/big",
+        "bodyRepeat": {
+          "char": "x",
+          "count": 1100000
+        }
+      },
+      {
+        "urlPrefix": "https://api.example.com/slow",
+        "body": "ok",
+        "delayMs": 20
+      },
+      {
+        "urlPrefix": "https://api.example.com/down",
+        "fail": "ECONNREFUSED"
+      },
+      {
+        "urlPrefix": "https://api.example.com/",
+        "body": "{\"rate\":1.37}",
+        "headers": {
+          "content-type": "application/json"
+        }
+      },
+      {
+        "urlPrefix": "https://api.example.com./",
+        "body": "ok"
+      },
+      {
+        "urlPrefix": "https://img.cdn.example.com/",
+        "body": "image"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "a declared, allowed and granted domain can be fetched",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/rates"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": "{\"rate\":1.37}"
+            }
+          }
+        },
+        {
+          "fetched": {
+            "count": 1
+          }
+        },
+        {
+          "fetched": {
+            "last": {
+              "url": "https://api.example.com/rates",
+              "method": "GET"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a wildcard entry covers its subdomains",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:*.cdn.example.com"
+          ],
+          "source": "export const network = [\"*.cdn.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://img.cdn.example.com/a.png"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": "image"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://cdn.example.com.evil.org/"
+          },
+          "expect": {
+            "error": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a domain the feature didn't declare is refused before any request",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://img.cdn.example.com/"
+          },
+          "expect": {
+            "error": [
+              "img.cdn.example.com"
+            ]
+          }
+        },
+        {
+          "fetched": {
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "lookalike hosts and URL tricks are refused before any request",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com.evil.org/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://evilapi.example.com/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com@evil.org/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://user:pass@api.example.com/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://evil.org\\@api.example.com/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://93.184.216.34/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://[::1]/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "not a url"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "fetched": {
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "only HTTPS on the default port",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "http://api.example.com/"
+          },
+          "expect": {
+            "error": [
+              "https"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com:8443/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "ftp://api.example.com/"
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "fetched": {
+            "count": 0
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://API.example.com.:443/rates"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "redirects are returned, not followed, and no cookies are sent",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/redirect"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 302,
+              "headers": {
+                "location": "https://evil.example.org/"
+              }
+            }
+          }
+        },
+        {
+          "fetched": {
+            "last": {
+              "followRedirects": false,
+              "sendsCookies": false
+            }
+          }
+        },
+        {
+          "fetched": {
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "Set-Cookie never reaches the feature",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: async () => { const r = await graft.net.fetch({ url: \"https://api.example.com/cookie\" }); return { cookie: Object.keys(r.headers).some((h) => h.toLowerCase() === \"set-cookie\"), ok: r.headers[\"x-ok\"] }; } };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "expect": {
+            "result": {
+              "cookie": false,
+              "ok": "1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "headers that carry credentials or change routing are refused",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "headers": {
+              "Cookie": "a=b"
+            }
+          },
+          "expect": {
+            "error": [
+              "cookie"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "headers": {
+              "Host": "evil.org"
+            }
+          },
+          "expect": {
+            "error": [
+              "host"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "headers": {
+              "Proxy-Authorization": "x"
+            }
+          },
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "fetched": {
+            "count": 0
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "headers": {
+              "Accept": "application/json"
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        },
+        {
+          "fetched": {
+            "last": {
+              "headers": {
+                "Accept": "application/json"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "POST carries a body; GET can't",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "method": "POST",
+            "body": "{\"q\":1}"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        },
+        {
+          "fetched": {
+            "last": {
+              "method": "POST",
+              "body": "{\"q\":1}"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/",
+            "method": "GET",
+            "body": "x"
+          },
+          "expect": {
+            "error": [
+              "body"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "responses are size-capped",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/big"
+          },
+          "expect": {
+            "error": [
+              "MB"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a network failure is a plain error that names the host",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/down"
+          },
+          "expect": {
+            "error": [
+              "api.example.com"
+            ],
+            "errorExcludes": [
+              "internal error"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "revoking a domain takes effect on the next request",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: (i) => graft.net.fetch(i) };"
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        },
+        {
+          "policy": {
+            "deny": [
+              {
+                "user": "ana",
+                "scope": "net:api.example.com"
+              }
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "input": {
+            "url": "https://api.example.com/"
+          },
+          "expect": {
+            "error": [
+              "net:api.example.com"
+            ]
+          }
+        },
+        {
+          "fetched": {
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "at most 4 requests are in flight per feature",
+      "spec": "8, Network",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { burst: async () => (await Promise.all(Array.from({ length: 30 }, () => graft.net.fetch({ url: \"https://api.example.com/slow\" })))).length };"
+        },
+        {
+          "run": "f",
+          "command": "burst",
+          "expect": {
+            "result": 30
+          }
+        },
+        {
+          "fetched": {
+            "peakAtMost": 4
+          }
+        }
+      ]
+    },
+    {
+      "name": "every request is audited, refused ones included",
+      "spec": "8, Network; 6, Audit",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: async () => { await graft.net.fetch({ url: \"https://api.example.com/\" }); try { await graft.net.fetch({ url: \"https://evil.example.org/\" }); } catch {} } };"
+        },
+        {
+          "run": "f",
+          "command": "go"
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "net.fetch",
+              "ok": true
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "net.fetch",
+              "ok": false,
+              "errorIncludes": "evil.example.org"
+            },
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "audit entries record where a request went",
+      "spec": "8, Network",
+      "level": "should",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { go: () => graft.net.fetch({ url: \"https://api.example.com/\", method: \"POST\", body: \"x\" }) };"
+        },
+        {
+          "run": "f",
+          "command": "go"
+        },
+        {
+          "audit": {
+            "last": {
+              "capability": "net.fetch",
+              "ok": true,
+              "detail": "POST api.example.com"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

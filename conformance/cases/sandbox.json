@@ -1,0 +1,317 @@
+{
+  "about": "Section 4: what a feature can and can't reach from inside the sandbox.",
+  "surface": {
+    "capabilities": {
+      "notes.list": {
+        "scope": "notes:read",
+        "behavior": {
+          "return": [
+            {
+              "id": 1,
+              "text": "hello"
+            }
+          ]
+        }
+      },
+      "notes.hang": {
+        "scope": "notes:read",
+        "behavior": {
+          "never": true
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "no ambient authority: no network, files, timers or host objects",
+      "spec": "4.1",
+      "steps": [
+        {
+          "install": "f",
+          "source": [
+            "export const commands = { probe: () => ({",
+            "  fetch: typeof fetch, XMLHttpRequest: typeof XMLHttpRequest, require: typeof require,",
+            "  process: typeof process, setTimeout: typeof setTimeout, setInterval: typeof setInterval,",
+            "  std: typeof std, os: typeof os, Deno: typeof Deno, Bun: typeof Bun",
+            "}) };"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "probe",
+          "expect": {
+            "result": {
+              "fetch": "undefined",
+              "XMLHttpRequest": "undefined",
+              "require": "undefined",
+              "process": "undefined",
+              "setTimeout": "undefined",
+              "setInterval": "undefined",
+              "std": "undefined",
+              "os": "undefined",
+              "Deno": "undefined",
+              "Bun": "undefined"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "no module imports: a static import fails the install",
+      "spec": "4.1",
+      "steps": [
+        {
+          "install": "f",
+          "source": "import fs from \"fs\";\nexport const commands = {};",
+          "expect": {
+            "error": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "no module imports: a dynamic import is refused",
+      "spec": "4.1",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const commands = { probe: async () => { try { await import(\"fs\"); return \"imported\"; } catch { return \"refused\"; } } };"
+        },
+        {
+          "run": "f",
+          "command": "probe",
+          "expect": {
+            "result": "refused"
+          }
+        }
+      ]
+    },
+    {
+      "name": "JSON-only boundary: capability results arrive as plain data",
+      "spec": "4.2",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes:read"
+          ],
+          "source": [
+            "export const needs = [\"notes.list\"];",
+            "export const commands = { probe: async () => {",
+            "  const notes = await graft.notes.list({});",
+            "  return { isArray: Array.isArray(notes), plain: Object.getPrototypeOf(notes[0]) === Object.prototype, text: notes[0].text };",
+            "} };"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "probe",
+          "expect": {
+            "result": {
+              "isArray": true,
+              "plain": true,
+              "text": "hello"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "isolation: features don't share globals",
+      "spec": "4.3",
+      "steps": [
+        {
+          "install": "a",
+          "source": "export const commands = { set: () => { globalThis.secret = 42; return globalThis.secret; } };"
+        },
+        {
+          "install": "b",
+          "source": "export const commands = { get: () => typeof globalThis.secret };"
+        },
+        {
+          "run": "a",
+          "command": "set",
+          "expect": {
+            "result": 42
+          }
+        },
+        {
+          "run": "b",
+          "command": "get",
+          "expect": {
+            "result": "undefined"
+          }
+        }
+      ]
+    },
+    {
+      "name": "limits: a runaway loop is stopped by the CPU limit",
+      "spec": "4.4",
+      "steps": [
+        {
+          "install": "f",
+          "limits": {
+            "ms": 300
+          },
+          "source": "export const commands = { spin: () => { while (true) {} } };"
+        },
+        {
+          "run": "f",
+          "command": "spin",
+          "expect": {
+            "error": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "timeout is final: a run past its wall-clock limit stops the feature until it is reinstalled",
+      "spec": "4.4, 4.6",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes:read"
+          ],
+          "limits": {
+            "ms": 300
+          },
+          "source": "export const needs = [\"notes.hang\"];\nexport const commands = { hang: () => graft.notes.hang({}), ok: () => \"ok\" };"
+        },
+        {
+          "run": "f",
+          "command": "ok",
+          "expect": {
+            "result": "ok"
+          }
+        },
+        {
+          "run": "f",
+          "command": "hang",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "ok",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "install": "g",
+          "grant": [
+            "notes:read"
+          ],
+          "limits": {
+            "ms": 300
+          },
+          "source": "export const needs = [\"notes.hang\"];\nexport const commands = { hang: () => graft.notes.hang({}), ok: () => \"ok\" };"
+        },
+        {
+          "run": "g",
+          "command": "ok",
+          "expect": {
+            "result": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "limits: memory is capped",
+      "spec": "4.4",
+      "steps": [
+        {
+          "install": "f",
+          "limits": {
+            "ms": 4000,
+            "memoryMB": 8
+          },
+          "source": "export const commands = { hog: () => { const a = []; while (true) a.push(\"x\".repeat(100000) + a.length); } };"
+        },
+        {
+          "run": "f",
+          "command": "hog",
+          "expect": {
+            "error": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "limits: capability calls per run are capped",
+      "spec": "4.4",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes:read"
+          ],
+          "limits": {
+            "calls": 5
+          },
+          "source": [
+            "export const needs = [\"notes.list\"];",
+            "export const commands = { many: async () => {",
+            "  let n = 0;",
+            "  for (let i = 0; i < 10; i++) { try { await graft.notes.list({}); n++; } catch { break; } }",
+            "  return n;",
+            "} };"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "many",
+          "expect": {
+            "result": 5
+          }
+        },
+        {
+          "run": "f",
+          "command": "many",
+          "expect": {
+            "result": 5
+          }
+        }
+      ]
+    },
+    {
+      "name": "calls only during a run: a call made while the feature loads is refused",
+      "spec": "4.5",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes:read"
+          ],
+          "source": [
+            "export const needs = [\"notes.list\"];",
+            "let early;",
+            "try { early = graft.notes.list({}); } catch (error) { early = Promise.reject(error); }",
+            "export const commands = { check: async () => { try { await early; return \"allowed\"; } catch { return \"refused\"; } } };"
+          ],
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "run": "f",
+          "command": "check",
+          "expect": {
+            "result": "refused"
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "notes.list",
+              "ok": true
+            },
+            "count": 0
+          }
+        }
+      ]
+    }
+  ]
+}

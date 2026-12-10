@@ -1,0 +1,152 @@
+{
+  "about": "Section 6: the checks on every capability call, error sanitizing, and audit.",
+  "surface": {
+    "capabilities": {
+      "notes.list": { "scope": "notes:read", "behavior": { "return": [] } },
+      "notes.add": { "scope": "notes:write", "input": { "text": "string", "pinned": "boolean?" }, "behavior": { "echo": true } },
+      "notes.tag": { "scope": "notes:write", "input": { "data": "any" }, "behavior": { "return": "tagged" } },
+      "notes.locked": { "scope": "notes:write", "behavior": { "throw": "That note is locked; unlock it first" } },
+      "notes.broken": { "scope": "notes:write", "behavior": { "throwInternal": "connect ECONNREFUSED /var/run/secret-db.sock" } },
+      "notes.weird": { "scope": "notes:read", "behavior": { "unserializable": true } },
+      "whoami": { "scope": "notes:read", "behavior": { "who": true } }
+    }
+  },
+  "cases": [
+    {
+      "name": "a needed, granted call returns the capability's result",
+      "spec": "6",
+      "steps": [
+        { "install": "f", "grant": ["notes:write"], "source": "export const needs = [\"notes.add\"];\nexport const commands = { add: (i) => graft.notes.add(i) };" },
+        { "run": "f", "command": "add", "input": { "text": "hi", "pinned": true }, "expect": { "result": { "text": "hi", "pinned": true } } }
+      ]
+    },
+    {
+      "name": "graft.call(name, input) is the same as graft.<name>(input)",
+      "spec": "3",
+      "steps": [
+        { "install": "f", "grant": ["notes:write"], "source": "export const needs = [\"notes.add\"];\nexport const commands = { add: (i) => graft.call(\"notes.add\", i) };" },
+        { "run": "f", "command": "add", "input": { "text": "hi" }, "expect": { "result": { "text": "hi" } } }
+      ]
+    },
+    {
+      "name": "the capability learns which user and feature called",
+      "spec": "6",
+      "steps": [
+        { "install": "f", "user": "ana", "grant": ["notes:read"], "source": "export const needs = [\"whoami\"];\nexport const commands = { who: () => graft.whoami({}) };" },
+        { "run": "f", "command": "who", "expect": { "resultMatches": { "user": "ana" } } }
+      ]
+    },
+    {
+      "name": "a capability that doesn't exist is refused",
+      "spec": "6.2",
+      "steps": [
+        { "install": "f", "grant": ["*"], "source": "export const commands = { go: () => graft.call(\"notes.delete\", {}) };" },
+        { "run": "f", "command": "go", "expect": { "error": ["notes.delete"] } }
+      ]
+    },
+    {
+      "name": "an inherited property is not a capability",
+      "spec": "6.2",
+      "steps": [
+        { "install": "f", "grant": ["*"], "source": "export const commands = { a: () => graft.call(\"toString\", {}), b: () => graft.call(\"__proto__\", {}), c: () => graft.call(\"constructor\", {}) };" },
+        { "run": "f", "command": "a", "expect": { "error": [] } },
+        { "run": "f", "command": "b", "expect": { "error": [] } },
+        { "run": "f", "command": "c", "expect": { "error": [] } },
+        { "audit": { "where": { "ok": true }, "count": 0 } }
+      ]
+    },
+    {
+      "name": "a capability missing from needs is refused, even with its scope granted",
+      "spec": "6.3",
+      "steps": [
+        { "install": "f", "grant": ["notes:write"], "source": "export const commands = { add: () => graft.notes.add({ text: \"x\" }) };" },
+        { "run": "f", "command": "add", "expect": { "error": ["notes.add", "needs"] } }
+      ]
+    },
+    {
+      "name": "revoking a scope takes effect on the next call",
+      "spec": "6.5",
+      "steps": [
+        { "install": "f", "user": "ana", "grant": ["notes:write"], "source": "export const needs = [\"notes.add\"];\nexport const commands = { add: () => graft.notes.add({ text: \"x\" }) };" },
+        { "run": "f", "command": "add", "expect": { "ok": true } },
+        { "policy": { "deny": [{ "user": "ana", "scope": "notes:write" }] } },
+        { "run": "f", "command": "add", "expect": { "error": ["notes:write"] } }
+      ]
+    },
+    {
+      "name": "prototype keys are rejected at any depth",
+      "spec": "6.6",
+      "steps": [
+        { "install": "f", "grant": ["notes:write"], "source": [
+          "export const needs = [\"notes.tag\", \"notes.add\"];",
+          "export const commands = {",
+          "  deep: () => graft.notes.tag(JSON.parse('{\"data\":{\"a\":[{\"__proto__\":{\"admin\":true}}]}}')),",
+          "  ctor: () => graft.notes.tag({ data: { constructor: { prototype: 1 } } }),",
+          "  top: () => graft.notes.add(JSON.parse('{\"text\":\"x\",\"__proto__\":{\"pinned\":true}}'))",
+          "};"
+        ] },
+        { "run": "f", "command": "deep", "expect": { "error": ["__proto__"] } },
+        { "run": "f", "command": "ctor", "expect": { "error": ["constructor"] } },
+        { "run": "f", "command": "top", "expect": { "error": ["__proto__"] } },
+        { "audit": { "where": { "ok": true }, "count": 0 } }
+      ]
+    },
+    {
+      "name": "input must match the declared shape, and the error names the field",
+      "spec": "6.7",
+      "steps": [
+        { "install": "f", "grant": ["notes:write"], "source": "export const needs = [\"notes.add\"];\nexport const commands = { add: (i) => graft.notes.add(i) };" },
+        { "run": "f", "command": "add", "input": { "text": "x", "color": "red" }, "expect": { "error": ["color"] } },
+        { "run": "f", "command": "add", "input": {}, "expect": { "error": ["text"] } },
+        { "run": "f", "command": "add", "input": { "text": 5 }, "expect": { "error": ["text"] } },
+        { "run": "f", "command": "add", "input": { "text": "x", "pinned": "yes" }, "expect": { "error": ["pinned"] } }
+      ]
+    },
+    {
+      "name": "a plain error from a capability reaches the feature with its message",
+      "spec": "6, Errors",
+      "steps": [
+        { "install": "f", "grant": ["notes:write"], "source": "export const needs = [\"notes.locked\"];\nexport const commands = { go: () => graft.notes.locked({}) };" },
+        { "run": "f", "command": "go", "expect": { "error": ["unlock it first"] } }
+      ]
+    },
+    {
+      "name": "any other error reaches the feature only as \"internal error\"; the detail goes to the audit log",
+      "spec": "6, Errors",
+      "steps": [
+        { "install": "f", "grant": ["notes:write"], "source": "export const needs = [\"notes.broken\"];\nexport const commands = { go: () => graft.notes.broken({}) };" },
+        { "run": "f", "command": "go", "expect": { "error": ["internal error"], "errorExcludes": ["secret-db", "ECONNREFUSED"] } },
+        { "audit": { "where": { "capability": "notes.broken", "ok": false, "errorIncludes": "secret-db" }, "count": 1 } }
+      ]
+    },
+    {
+      "name": "a result that isn't JSON is an internal error, and the host keeps working",
+      "spec": "4.2, 6",
+      "steps": [
+        { "install": "f", "grant": ["notes:read"], "source": "export const needs = [\"notes.weird\", \"notes.list\"];\nexport const commands = { weird: () => graft.notes.weird({}), list: () => graft.notes.list({}) };" },
+        { "run": "f", "command": "weird", "expect": { "error": ["internal error"] } },
+        { "run": "f", "command": "list", "expect": { "result": [] } }
+      ]
+    },
+    {
+      "name": "every call is audited, refused ones included",
+      "spec": "6, Audit",
+      "steps": [
+        { "install": "f", "user": "ana", "grant": ["notes:read"], "source": [
+          "export const needs = [\"notes.list\"];",
+          "export const commands = { go: async () => {",
+          "  await graft.notes.list({});",
+          "  try { await graft.call(\"notes.add\", { text: \"x\" }); } catch {}",
+          "  try { await graft.call(\"notes.delete\", {}); } catch {}",
+          "  return \"done\";",
+          "} };"
+        ] },
+        { "mark": "start" },
+        { "run": "f", "command": "go", "expect": { "result": "done" } },
+        { "audit": { "since": "start", "where": { "user": "ana", "capability": "notes.list", "ok": true }, "count": 1 } },
+        { "audit": { "since": "start", "where": { "user": "ana", "capability": "notes.add", "ok": false }, "count": 1 } },
+        { "audit": { "since": "start", "where": { "user": "ana", "capability": "notes.delete", "ok": false }, "count": 1 } }
+      ]
+    }
+  ]
+}

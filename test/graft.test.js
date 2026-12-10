@@ -128,7 +128,8 @@ test("review: unserializable capability results are errors, not crashes", async 
   const { s } = app();
   s.capabilities.echo.run = () => ({ n: 1n });
   const f = await s.install(feature(`export const needs = ["echo"]; export const commands = { go: () => graft.echo({ text: "x" }) };`), { user: "u", grant: ["basic"] });
-  await assert.rejects(f.run("go"), /BigInt/);
+  await assert.rejects(f.run("go"), (e) => /internal error/.test(e.message) && !/BigInt/.test(e.message));
+  assert.match(s.auditLog.at(-1).error, /BigInt/, "the detail stays in the audit log");
   f.uninstall();
 });
 

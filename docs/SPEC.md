@@ -146,7 +146,7 @@ capability reach the feature with their message. Any other error MUST reach the
 feature only as a generic "internal error". The detail goes to the audit log.
 
 **Audit.** Every call, including refused ones, produces an entry:
-`{ at, user, feature, featureId, capability, ok, ms, error? }`. Field sizes
+`{ at, user, feature, featureId, capability, ok, ms, error?, detail? }`. Field sizes
 MUST be bounded.
 
 ## 7. Events
@@ -225,10 +225,19 @@ or null.
 
 ## 9. Conformance
 
-A host SDK is Graft-compatible if it passes the conformance suite. Today that's
-`test/graft.test.js` and `test/builtins.test.js` in the reference implementation. It will move to a
-language-neutral suite of feature files and expected outcomes, so a Python SDK
-can run the same cases.
+A host SDK is Graft-compatible if it passes every MUST-level case of the
+conformance suite in [`conformance/`](../conformance/README.md). The cases are
+JSON: a fake surface, feature sources, steps and expected outcomes. Any SDK can
+run them with a small runner of its own; the Node runner is
+`conformance/run.js`.
+
+The suite is checked against broken hosts as well as the reference. Each of
+these mistakes, introduced on purpose, fails at least one case:
+- a policy that fails open, or `"*"` that also grants network access;
+- unchecked `needs`, no revocation re-check, or leaked internal errors;
+- events broadcast to every user, or storage keyed by a feature's own name;
+- a byte quota counted in characters, followed redirects, or no request cap;
+- ticks that re-fire, or calls allowed while a feature loads.
 
 ## Changes in 0.2
 
