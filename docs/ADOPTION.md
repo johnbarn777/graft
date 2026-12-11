@@ -95,7 +95,7 @@ Not now:
 | Need | Why | Where it fits in DESIGN.md |
 | --- | --- | --- |
 | Publish `graft-sdk` | Nobody can try it | Owner's decision (section 7) |
-| Installed features survive a restart | They are held in memory today | New, before a second app |
+| Installed features survive a restart | Done: saved in the host's store, `restore()` at startup | Phase 6 |
 | `graft try` on sample data | A trial must never change real data | Phase 7 |
 | Surface generator | Cuts host setup | New |
 | Inspect a feature before granting | Needed to [share features](SHARING.md) safely | New; sharing itself fits phase 11 |

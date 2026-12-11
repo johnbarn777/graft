@@ -82,8 +82,8 @@ plan. That supports VISION's point that extensibility is sold as a premium.
 **The line:** open your own app, and you don't have to trust what users or
 their agents write.
 
-**Behind on:** publishing (nothing is on npm or PyPI), storing installed
-features across restarts, approval of single actions, versions, secrets, UI.
+**Behind on:** publishing (nothing is on npm or PyPI), approval of single
+actions, versions, UI.
 
 ## What to learn
 

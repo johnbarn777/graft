@@ -145,7 +145,7 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
   let policy = c.surface.policy ?? {};
   let clock = localTime(c.surface.clock ?? "2026-12-09T09:00");
   const marks = {};
-  const def = c.surface;
+  let def = c.surface;
   const zones = typeof def.timeZone === "object" && def.timeZone !== null ? { ...def.timeZone } : null;
   const timeZone = zones
     ? (user) => {
@@ -181,7 +181,8 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
 
   let s = build();
   let features = {};
-  const alias = (id) => Object.entries(features).find(([, f]) => f.id === id)?.[0] ?? id;
+  const ids = {};
+  const alias = (id) => Object.entries(ids).find(([, i]) => i === id)?.[0] ?? id;
   const deliveries = (list) => list.map((d) => ({ ...d, feature: alias(d.id) }));
   const source = (step) => (Array.isArray(step.source) ? step.source.join("\n") : step.source);
 
@@ -192,13 +193,13 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
       switch (kind) {
         case "install": {
           const outcome = await attempt(() => s.install(source(step), { user: step.user ?? "u", grant: step.grant ?? [], name: step.name, origin: step.origin, limits: step.limits }));
-          if (outcome.value) features[step.install] = outcome.value;
+          if (outcome.value) (features[step.install] = outcome.value), (ids[step.install] = outcome.value.id);
           problem = checkOutcome(step.expect, outcome);
           break;
         }
         case "installed": {
           const f = features[step.installed];
-          problem = checkOutcome(step.expect, { value: f && { id: alias(f.id), name: f.name, user: f.user, hash: f.hash, origin: f.origin } });
+          problem = checkOutcome(step.expect, { value: f && { id: alias(f.id), name: f.name, user: f.user, hash: f.hash, origin: f.origin, grant: [...f.grant].sort() } });
           break;
         }
         case "run":
@@ -224,9 +225,21 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
           problem = checkOutcome(step.expect, await attempt(() => s.secrets(step.secrets)));
           break;
         case "uninstall":
-          features[step.uninstall].uninstall();
+          await s.uninstall(ids[step.uninstall]);
           delete features[step.uninstall];
           break;
+        case "restore": {
+          const outcome = await attempt(async () => {
+            const results = await s.restore();
+            for (const r of results.filter((r) => r.ok)) {
+              const f = s.features(r.user).find((x) => x.id === r.id);
+              if (f) features[alias(r.id)] = f;
+            }
+            return results.map((r) => ({ feature: alias(r.id), ok: r.ok, ...(r.error && { error: r.error }) }));
+          });
+          problem = checkOutcome(step.expect, outcome);
+          break;
+        }
         case "emit": {
           const outcome = await attempt(async () => deliveries(await s.emit(step.emit, step.payload ?? {}, step.user ? { user: step.user } : {})));
           problem = step.expect?.error ? checkOutcome(step.expect, outcome) : checkOutcome({ resultMatches: step.expect?.deliveries ?? [] }, outcome);
@@ -249,6 +262,7 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
         case "restart":
           s.close();
           features = {};
+          if (typeof step.restart === "object") def = { ...def, ...step.restart };
           s = build();
           break;
         case "sleep":
@@ -297,7 +311,7 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
     }
     return { ok: true };
   } finally {
-    for (const f of Object.values(features)) f.uninstall();
+    for (const f of Object.values(features)) f?.uninstall();
     s.close();
   }
 }

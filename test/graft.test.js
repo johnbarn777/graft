@@ -254,3 +254,21 @@ test("GRAFT.md's feature template installs and runs, with its declared command i
   assert.match(f.giveBack(), /"Do the thing" `\{ note\?: string \}`/);
   f.uninstall();
 });
+
+test("restart: saved code that doesn't match its hash isn't run, and a store that fails stops the install", async () => {
+  const store = new Map();
+  const spec = { name: "S", store, capabilities: { echo: { does: "Echo.", scope: "basic", run: ({ text }) => text } } };
+  const source = `export const commands = { hi: () => "hi" };`;
+  await surface(spec).install(source, { user: "u", origin: "https://example.com/hi.js" });
+  const saved = JSON.parse(store.get('["installs"]'));
+  saved[0].source = `export const commands = { hi: () => "tampered" };`;
+  store.set('["installs"]', JSON.stringify(saved));
+  const results = await surface(spec).restore();
+  assert.equal(results.length, 1);
+  assert.equal(results[0].ok, false);
+  assert.match(results[0].error, /doesn't match its hash.*Install it again from its origin/);
+
+  const broken = surface({ ...spec, store: { get: async () => null, set: async () => { throw new Error("disk full"); } } });
+  await assert.rejects(broken.install(source, { user: "u" }), /couldn't be saved, so it wasn't installed: disk full/);
+  assert.deepEqual(broken.features("u"), []);
+});

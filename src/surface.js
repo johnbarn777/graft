@@ -70,6 +70,7 @@ class Refusal extends Error {}
 class Surface {
   #features = new Set();
   #nextId = 1;
+  #installsLock = Promise.resolve();
   #storage;
   #store;
   #secretStore;
@@ -228,7 +229,57 @@ class Surface {
    * @param {string} source  The feature's JavaScript (an ES module).
    * @param {{ user: string, grant?: string[], name?: string, origin?: string, limits?: { ms?: number, memoryMB?: number, calls?: number } }} options
    */
-  async install(source, { user, grant = [], name, origin, limits = {} } = {}) {
+  install(source, options = {}) {
+    return this.#install(source, options, null);
+  }
+
+  /**
+   * Run again every feature installed before the host restarted, with the same
+   * id, code and grants. Call it once at startup, after creating the surface.
+   * Each one goes through install's checks again, the policy included: one that
+   * fails is kept and tried again at the next restore, until you uninstall(id) it.
+   *
+   * @returns {Promise<{ id: string, name: string | null, user: string, ok: boolean, error?: string }[]>}
+   */
+  async restore() {
+    let records = [];
+    await this.#updateInstalls((saved) => void (records = saved));
+    const results = [];
+    for (const record of records) {
+      if ([...this.#features].some((f) => f.id === record.id)) continue;
+      try {
+        const digest = typeof record.source === "string" ? createHash("sha256").update(record.source).digest("hex") : null;
+        if (`sha256:${digest}` !== record.hash) throw new Error("Its saved code doesn't match its hash, so it wasn't run. Install it again from its origin");
+        const f = await this.#install(record.source, { user: record.user, grant: record.grant, name: record.name ?? undefined, origin: record.origin ?? undefined, limits: record.limits ?? {} }, record);
+        results.push({ id: record.id, name: f.name, user: record.user, ok: true });
+      } catch (error) {
+        results.push({ id: record.id, name: record.name ?? null, user: record.user, ok: false, error: error.message });
+      }
+    }
+    return results;
+  }
+
+  /**
+   * Uninstall a feature by id, whether it's running or was kept by restore().
+   * Resolves once it's gone from the store, so it won't come back after a restart.
+   */
+  async uninstall(id) {
+    const feature = [...this.#features].find((f) => f.id === id);
+    if (feature) {
+      feature.sandbox.dispose();
+      this.#unload(feature);
+    }
+    let gone;
+    await this.#updateInstalls((records) => {
+      gone = records.find((r) => r.id === id);
+      return gone ? records.filter((r) => r !== gone) : undefined;
+    });
+    if (!feature && gone && !gone.name && typeof gone.source === "string" && typeof this.#store.delete === "function") {
+      await this.#store.delete(JSON.stringify([gone.user, "source", createHash("sha256").update(gone.source).digest("hex")]));
+    }
+  }
+
+  async #install(source, { user, grant = [], name, origin, limits = {} } = {}, record) {
     if (!user) throw new Error("install() needs the user the feature acts for: install(source, { user })");
     if (typeof source !== "string") throw new Error("install() needs the feature's source code as a string");
     if (origin !== undefined && origin !== null && (typeof origin !== "string" || !origin)) {
@@ -300,10 +351,26 @@ class Surface {
 
     const digest = createHash("sha256").update(source).digest("hex");
     const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", digest]);
-    feature = new Feature({
-      surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id: `f${this.#nextId++}`,
-      hash: `sha256:${digest}`, origin: origin ? clip(origin, 500) : null,
-    });
+    const hash = `sha256:${digest}`;
+    const kept = origin ? clip(origin, 500) : null;
+    let id = record?.id;
+    const installedAt = record?.at ?? new Date().toISOString();
+    if (!record) {
+      try {
+        await this.#updateInstalls((records) => {
+          const highest = Math.max(this.#nextId - 1, ...records.map((r) => Number(String(r.id).slice(1)) || 0));
+          id = `f${highest + 1}`;
+          this.#nextId = highest + 2;
+          return [...records, { id, user, name: name ?? null, origin: kept, hash, grant: [...granted], limits, source, at: installedAt }];
+        });
+      } catch (error) {
+        sandbox.dispose();
+        throw new Error(`${name ?? shape.name ?? "Feature"} couldn't be saved, so it wasn't installed: ${error.message}`);
+      }
+    } else {
+      this.#nextId = Math.max(this.#nextId, (Number(String(id).slice(1)) || 0) + 1);
+    }
+    feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id, hash, origin: kept, installedAt });
     this.#features.add(feature);
     const { periods } = feature.on.some((event) => event in TIME_EVENTS) ? clockOf(this.now(), await this.#zoneOf(user)) : {};
     for (const event of feature.on) {
@@ -435,6 +502,29 @@ class Surface {
   }
 
   _forget(feature) {
+    this.#unload(feature);
+    return this.#updateInstalls((records) => records.filter((r) => r.id !== feature.id)).catch(() => {});
+  }
+
+  /** Read the saved installs, let `change` return the new list (or nothing to keep it), and save it. One at a time. */
+  #updateInstalls(change) {
+    const run = this.#installsLock.then(async () => {
+      const raw = await this.#store.get(INSTALLS_KEY);
+      let records;
+      try {
+        records = raw ? JSON.parse(raw) : [];
+        if (!Array.isArray(records)) throw new Error("not a list");
+      } catch {
+        throw new Error(`the saved list of installed features (store key ${INSTALLS_KEY}) can't be read; fix or remove it`);
+      }
+      const next = change(records);
+      if (next) await this.#store.set(INSTALLS_KEY, JSON.stringify(next));
+    });
+    this.#installsLock = run.catch(() => {});
+    return run;
+  }
+
+  #unload(feature) {
     this.#features.delete(feature);
     for (const event of Object.keys(TIME_EVENTS)) this.#lastFired.delete(`${feature.id}|${event}`);
     if (JSON.parse(feature.storageKey)[1] === "source" && typeof this.#store.delete === "function") {
@@ -573,6 +663,9 @@ function hookAnswer(answer, hook, event) {
   throw new Error(`${event} answered ${clip(JSON.stringify(answer), 100)}; ${ANSWER}`);
 }
 
+/** Where the list of installed features is kept in the store. Feature storage keys are longer arrays. */
+const INSTALLS_KEY = JSON.stringify(["installs"]);
+
 function scheduleKey(storageKey, event) {
   return JSON.stringify(["schedule", ...JSON.parse(storageKey), event]);
 }
@@ -594,8 +687,9 @@ class Feature {
   stats = { installedAt: new Date().toISOString(), runs: 0, failures: 0, lastRunAt: null, byEntry: {} };
   #source;
 
-  constructor({ surface, sandbox, user, grant, shape, name, source, storageKey, id, hash, origin }) {
+  constructor({ surface, sandbox, user, grant, shape, name, source, storageKey, id, hash, origin, installedAt }) {
     this.#source = source;
+    if (installedAt) this.stats.installedAt = installedAt;
     /** "sha256:<hex>" of the source: which code this is. */
     this.hash = hash;
     /** Where the code came from, as the host recorded it at install, or null. */
@@ -702,9 +796,10 @@ ${this.#source.trim()}
 `;
   }
 
+  /** Stop this feature and forget it, here and in the store. Resolves once the store is updated. */
   uninstall() {
     this.sandbox.dispose();
-    this.surface._forget(this);
+    return this.surface._forget(this);
   }
 }
 

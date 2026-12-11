@@ -84,7 +84,10 @@ integrate it, take inspiration from it, or throw it away.
   do it (`before`), within the fields you allow; a broken one is skipped.
 - **Keys stay with you.** A user stores an API key with your app once; features
   can have it added to requests for one domain, but never read it.
-- **Bounded and recorded.** CPU, time and memory limits. Every call audited.
+- **Bounded and recorded.** CPU, time and memory limits. Every call audited,
+  with the hash of the code that made it.
+- **Still there after a restart.** Installs are saved in your store; call
+  `await s.restore()` at startup and each runs again, its grants checked again.
 
 ## Try it
 

@@ -6,131 +6,369 @@
       "name": "set, get, keys and delete work with no needs and no grant",
       "spec": "8, Storage",
       "steps": [
-        { "install": "f", "source": [
-          "export const commands = { go: async () => {",
-          "  const missing = await graft.storage.get({ key: \"a\" });",
-          "  await graft.storage.set({ key: \"a\", value: { n: 1, list: [1, 2] } });",
-          "  await graft.storage.set({ key: \"b\", value: \"text\" });",
-          "  const a = await graft.storage.get({ key: \"a\" });",
-          "  const keys = (await graft.storage.keys({})).sort();",
-          "  await graft.storage.delete({ key: \"b\" });",
-          "  return { missing, a, keys, after: await graft.storage.keys({}) };",
-          "} };"
-        ] },
-        { "run": "f", "command": "go", "expect": { "result": { "missing": null, "a": { "n": 1, "list": [1, 2] }, "keys": ["a", "b"], "after": ["a"] } } }
+        {
+          "install": "f",
+          "source": [
+            "export const commands = { go: async () => {",
+            "  const missing = await graft.storage.get({ key: \"a\" });",
+            "  await graft.storage.set({ key: \"a\", value: { n: 1, list: [1, 2] } });",
+            "  await graft.storage.set({ key: \"b\", value: \"text\" });",
+            "  const a = await graft.storage.get({ key: \"a\" });",
+            "  const keys = (await graft.storage.keys({})).sort();",
+            "  await graft.storage.delete({ key: \"b\" });",
+            "  return { missing, a, keys, after: await graft.storage.keys({}) };",
+            "} };"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "expect": {
+            "result": {
+              "missing": null,
+              "a": {
+                "n": 1,
+                "list": [
+                  1,
+                  2
+                ]
+              },
+              "keys": [
+                "a",
+                "b"
+              ],
+              "after": [
+                "a"
+              ]
+            }
+          }
+        }
       ]
     },
     {
       "name": "features can't read each other's storage, even with the same display name",
       "spec": "8, Storage; 5",
       "steps": [
-        { "install": "a", "source": "export const name = \"Same\";\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"from a\" }) };" },
-        { "install": "b", "source": "export const name = \"Same\";\nexport const commands = { get: () => graft.storage.get({ key: \"k\" }) };" },
-        { "run": "a", "command": "put" },
-        { "run": "b", "command": "get", "expect": { "result": null } }
+        {
+          "install": "a",
+          "source": "export const name = \"Same\";\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"from a\" }) };"
+        },
+        {
+          "install": "b",
+          "source": "export const name = \"Same\";\nexport const commands = { get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "a",
+          "command": "put"
+        },
+        {
+          "run": "b",
+          "command": "get",
+          "expect": {
+            "result": null
+          }
+        }
       ]
     },
     {
       "name": "the same feature installed by two users keeps two separate stores",
       "spec": "8, Storage",
       "steps": [
-        { "install": "ana", "user": "ana", "name": "tagger", "source": "export const commands = { put: (i) => graft.storage.set({ key: \"k\", value: i.v }), get: () => graft.storage.get({ key: \"k\" }) };" },
-        { "install": "ben", "user": "ben", "name": "tagger", "source": "export const commands = { put: (i) => graft.storage.set({ key: \"k\", value: i.v }), get: () => graft.storage.get({ key: \"k\" }) };" },
-        { "run": "ana", "command": "put", "input": { "v": "ana's" } },
-        { "run": "ben", "command": "get", "expect": { "result": null } },
-        { "run": "ana", "command": "get", "expect": { "result": "ana's" } }
+        {
+          "install": "ana",
+          "user": "ana",
+          "name": "tagger",
+          "source": "export const commands = { put: (i) => graft.storage.set({ key: \"k\", value: i.v }), get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "install": "ben",
+          "user": "ben",
+          "name": "tagger",
+          "source": "export const commands = { put: (i) => graft.storage.set({ key: \"k\", value: i.v }), get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "ana",
+          "command": "put",
+          "input": {
+            "v": "ana's"
+          }
+        },
+        {
+          "run": "ben",
+          "command": "get",
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "run": "ana",
+          "command": "get",
+          "expect": {
+            "result": "ana's"
+          }
+        }
       ]
     },
     {
       "name": "storage is kept across updates of a named feature",
       "spec": "8, Storage",
       "steps": [
-        { "install": "v1", "name": "tagger", "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: \"saved by v1\" }) };" },
-        { "run": "v1", "command": "put" },
-        { "uninstall": "v1" },
-        { "install": "v2", "name": "tagger", "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };" },
-        { "run": "v2", "command": "get", "expect": { "result": "saved by v1" } }
+        {
+          "install": "v1",
+          "name": "tagger",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: \"saved by v1\" }) };"
+        },
+        {
+          "run": "v1",
+          "command": "put"
+        },
+        {
+          "uninstall": "v1"
+        },
+        {
+          "install": "v2",
+          "name": "tagger",
+          "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "v2",
+          "command": "get",
+          "expect": {
+            "result": "saved by v1"
+          }
+        }
       ]
     },
     {
       "name": "storage survives a host restart",
       "spec": "8, Storage",
       "steps": [
-        { "install": "f", "name": "tagger", "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 1 }) };" },
-        { "run": "f", "command": "put" },
-        { "restart": true },
-        { "install": "g", "name": "tagger", "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };" },
-        { "run": "g", "command": "get", "expect": { "result": 1 } }
+        {
+          "install": "f",
+          "name": "tagger",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 1 }) };"
+        },
+        {
+          "run": "f",
+          "command": "put"
+        },
+        {
+          "restart": true
+        },
+        {
+          "install": "g",
+          "name": "tagger",
+          "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "g",
+          "command": "get",
+          "expect": {
+            "result": 1
+          }
+        }
       ]
     },
     {
       "name": "crafted user or name strings can't make two features share storage",
       "spec": "8, Storage",
       "steps": [
-        { "install": "a", "user": "a\u0000name:b", "name": "c", "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 1 }) };" },
-        { "install": "b", "user": "a", "name": "b\u0000name:c", "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };" },
-        { "install": "c", "user": "a|b", "name": "c", "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 2 }) };" },
-        { "install": "d", "user": "a", "name": "b|c", "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };" },
-        { "run": "a", "command": "put" },
-        { "run": "c", "command": "put" },
-        { "run": "b", "command": "get", "expect": { "result": null } },
-        { "run": "d", "command": "get", "expect": { "result": null } }
+        {
+          "install": "a",
+          "user": "a\u0000name:b",
+          "name": "c",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 1 }) };"
+        },
+        {
+          "install": "b",
+          "user": "a",
+          "name": "b\u0000name:c",
+          "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "install": "c",
+          "user": "a|b",
+          "name": "c",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 2 }) };"
+        },
+        {
+          "install": "d",
+          "user": "a",
+          "name": "b|c",
+          "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "a",
+          "command": "put"
+        },
+        {
+          "run": "c",
+          "command": "put"
+        },
+        {
+          "run": "b",
+          "command": "get",
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "run": "d",
+          "command": "get",
+          "expect": {
+            "result": null
+          }
+        }
       ]
     },
     {
       "name": "the quota counts UTF-8 bytes, and a write past it changes nothing",
       "spec": "8, Storage",
       "steps": [
-        { "install": "f", "source": [
-          "export const commands = {",
-          "  small: () => graft.storage.set({ key: \"k\", value: \"kept\" }),",
-          "  cjk: () => graft.storage.set({ key: \"k\", value: \"中\".repeat(100000) }),",
-          "  get: () => graft.storage.get({ key: \"k\" })",
-          "};"
-        ] },
-        { "run": "f", "command": "small" },
-        { "run": "f", "command": "cjk", "expect": { "error": ["256"] } },
-        { "run": "f", "command": "get", "expect": { "result": "kept" } }
+        {
+          "install": "f",
+          "source": [
+            "export const commands = {",
+            "  small: () => graft.storage.set({ key: \"k\", value: \"kept\" }),",
+            "  cjk: () => graft.storage.set({ key: \"k\", value: \"中\".repeat(100000) }),",
+            "  get: () => graft.storage.get({ key: \"k\" })",
+            "};"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "small"
+        },
+        {
+          "run": "f",
+          "command": "cjk",
+          "expect": {
+            "error": [
+              "256"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "get",
+          "expect": {
+            "result": "kept"
+          }
+        }
       ]
     },
     {
       "name": "the quota covers all keys together",
       "spec": "8, Storage",
       "steps": [
-        { "install": "f", "source": "export const commands = { fill: async () => { for (let i = 0; i < 10; i++) await graft.storage.set({ key: \"k\" + i, value: \"x\".repeat(30000) }); } };" },
-        { "run": "f", "command": "fill", "expect": { "error": ["256"] } }
+        {
+          "install": "f",
+          "source": "export const commands = { fill: async () => { for (let i = 0; i < 10; i++) await graft.storage.set({ key: \"k\" + i, value: \"x\".repeat(30000) }); } };"
+        },
+        {
+          "run": "f",
+          "command": "fill",
+          "expect": {
+            "error": [
+              "256"
+            ]
+          }
+        }
       ]
     },
     {
       "name": "keys are validated, prototype keys included",
       "spec": "8, Storage",
       "steps": [
-        { "install": "f", "source": [
-          "export const commands = {",
-          "  path: () => graft.storage.set({ key: \"../other\", value: 1 }),",
-          "  proto: () => graft.storage.set({ key: \"__proto__\", value: 1 }),",
-          "  empty: () => graft.storage.set({ key: \"\", value: 1 }),",
-          "  long: () => graft.storage.set({ key: \"k\".repeat(201), value: 1 }),",
-          "  newline: () => graft.storage.set({ key: \"a\\n\", value: 1 }),",
-          "  deep: () => graft.storage.set(JSON.parse('{\"key\":\"ok\",\"value\":{\"__proto__\":{\"x\":1}}}'))",
-          "};"
-        ] },
-        { "run": "f", "command": "path", "expect": { "error": [] } },
-        { "run": "f", "command": "proto", "expect": { "error": [] } },
-        { "run": "f", "command": "empty", "expect": { "error": [] } },
-        { "run": "f", "command": "long", "expect": { "error": [] } },
-        { "run": "f", "command": "newline", "expect": { "error": [] } },
-        { "run": "f", "command": "deep", "expect": { "error": ["__proto__"] } }
+        {
+          "install": "f",
+          "source": [
+            "export const commands = {",
+            "  path: () => graft.storage.set({ key: \"../other\", value: 1 }),",
+            "  proto: () => graft.storage.set({ key: \"__proto__\", value: 1 }),",
+            "  empty: () => graft.storage.set({ key: \"\", value: 1 }),",
+            "  long: () => graft.storage.set({ key: \"k\".repeat(201), value: 1 }),",
+            "  newline: () => graft.storage.set({ key: \"a\\n\", value: 1 }),",
+            "  deep: () => graft.storage.set(JSON.parse('{\"key\":\"ok\",\"value\":{\"__proto__\":{\"x\":1}}}'))",
+            "};"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "path",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "proto",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "empty",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "long",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "newline",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "deep",
+          "expect": {
+            "error": [
+              "__proto__"
+            ]
+          }
+        }
       ]
     },
     {
       "name": "every storage call is audited",
       "spec": "6, Audit",
       "steps": [
-        { "install": "f", "source": "export const commands = { go: async () => { await graft.storage.set({ key: \"k\", value: 1 }); try { await graft.storage.set({ key: \"../x\", value: 1 }); } catch {} } };" },
-        { "run": "f", "command": "go" },
-        { "audit": { "where": { "capability": "storage.set", "ok": true }, "count": 1 } },
-        { "audit": { "where": { "capability": "storage.set", "ok": false }, "count": 1 } }
+        {
+          "install": "f",
+          "source": "export const commands = { go: async () => { await graft.storage.set({ key: \"k\", value: 1 }); try { await graft.storage.set({ key: \"../x\", value: 1 }); } catch {} } };"
+        },
+        {
+          "run": "f",
+          "command": "go"
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "storage.set",
+              "ok": true
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "storage.set",
+              "ok": false
+            },
+            "count": 1
+          }
+        }
       ]
     },
     {
@@ -138,12 +376,38 @@
       "spec": "8, Storage",
       "level": "should",
       "steps": [
-        { "install": "f", "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 1 }) };" },
-        { "run": "f", "command": "put" },
-        { "store": { "size": 1 } },
-        { "uninstall": "f" },
-        { "sleep": 10 },
-        { "store": { "size": 0 } }
+        {
+          "install": "f",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 1 }), get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "f",
+          "command": "put"
+        },
+        {
+          "run": "f",
+          "command": "get",
+          "expect": {
+            "result": 1
+          }
+        },
+        {
+          "uninstall": "f"
+        },
+        {
+          "sleep": 10
+        },
+        {
+          "install": "g",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: 1 }), get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "g",
+          "command": "get",
+          "expect": {
+            "result": null
+          }
+        }
       ]
     }
   ]

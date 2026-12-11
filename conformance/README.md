@@ -21,6 +21,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/sandbox.json` | Section 4: ambient authority, isolation, limits, timeouts |
 | `cases/install.json` | Section 5: grants, policy, needs, events, network declarations, ids |
 | `cases/provenance.json` | Section 5: each install's hash and origin, and `featureHash` in audit entries |
+| `cases/restart.json` | Section 5, Restarts: installs saved, restored with the same ids and grants, checked again, kept on failure |
 | `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
 | `cases/commands.json` | Section 3, Commands: declared inputs, checked at install and before each run |
 | `cases/before.json` | Section 7, Before hooks: features that stop or change a host action first |
@@ -120,13 +121,14 @@ the alias given in `install`.
 | `before: action, user?, payload?` | Ask the user's features before an action. The result is `{ payload, vetoed, deliveries }`, with features named by alias; check it with `expect.result`, `resultMatches` or `error`. `user: null` leaves the user out. |
 | `secret: { user?, name, value }` | Store a user's secret value (`null` removes it). `user` defaults to `"u"`. |
 | `secrets: user` | List the surface's secrets for that user, as `{ name, does, domain, stored }`. |
-| `uninstall: alias` | Uninstall. |
+| `uninstall: alias` | Uninstall by id on the surface (`uninstall(id)`), so it works on a feature a restore kept but didn't run. |
+| `restore: true` | Call `restore()`. The result is a list of `{ feature, ok, error? }`, with `feature` as the alias given at install; check it with `expect.result` or `resultMatches`. Restored features can then be run by their alias. |
 | `emit: event, user?, payload?` | `expect.deliveries` lists the deliveries. |
 | `tick: "YYYY-MM-DDTHH:MM" \| null` | Set the clock (or leave it), then deliver what's due. `expect.deliveries` lists the deliveries. |
 | `clock: "YYYY-MM-DDTHH:MM"` | Move the clock without delivering. |
 | `zones: { "<user>": zone }` | Change what the time zone lookup returns for these users. |
 | `policy: {...}` | Replace the policy, to test revocation. |
-| `restart: true` | Drop the surface and every feature, keep the store, and build a new surface. |
+| `restart: true` or `restart: { ...surface }` | Drop the surface and every feature, keep the store, and build a new surface. An object changes the surface definition from then on (for example, new `capabilities`). Nothing is restored until a `restore` step. |
 | `sleep: ms` | Wait. |
 | `mark: name` | Remember the current audit log length. |
 | `audit: { since?, last?, where?, count? \| atLeast?, nowhere? }` | Partial matches on audit entries. `errorIncludes` matches a substring of `error`. `nowhere` is text no entry may contain. |

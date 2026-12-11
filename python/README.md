@@ -67,6 +67,7 @@ graft.json match the Node host's.
 | `surface({ name, capabilities, canGrant, ... })` | `graft.surface(name=..., capabilities=..., can_grant=..., ...)` |
 | `await s.install(source, { user, grant, name, origin, limits })` | `await s.install(source, user=..., grant=..., name=..., origin=..., limits=...)` |
 | `feature.hash`, `feature.origin`; audit `featureHash` | `feature.hash`, `feature.origin`; audit `feature_hash` |
+| `await s.restore()`, `await s.uninstall(id)` | the same |
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
 | `timeZone: "Europe/Paris"` or `(user) => zone` | `time_zone="Europe/Paris"` or `lambda user: zone` (may be async) |
 | `before: {...}`, `await s.before(action, payload, { user })` | `before={...}`, `await s.before(action, payload, user=...)` |
@@ -94,7 +95,9 @@ Python-specific choices:
 - **Time.** `now` returns a `datetime`. A naive one is the host's local time;
   an aware one keeps its own zone for `day`, `month` and `hour`.
 - **Store.** A `dict` works, or any object with `get(key)` and
-  `set(key, text)`, and optionally `delete(key)`, sync or async.
+  `set(key, text)`, and optionally `delete(key)`, sync or async. It also
+  keeps the list of installs, so use a lasting store and call
+  `await s.restore()` at startup to run them again.
 - **Fetch.** Pass `fetch=async (graft.FetchRequest) -> graft.FetchResponse`
   to route `net.fetch` through your own client. The default uses the
   standard library in a thread, with no redirects and no cookies.

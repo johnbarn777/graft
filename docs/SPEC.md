@@ -185,6 +185,28 @@ exactly as given. The host MAY pass an `origin`, a non-empty string saying
 where the code came from (a URL, a Git commit); anything else MUST be refused.
 Both are kept with the feature.
 
+### Restarts
+
+Installed features MUST survive a host restart. The host saves each install
+(id, user, name, origin, hash, the grants as resolved, limits, source and
+install time) in its store, before the install succeeds: if it can't be saved,
+the install fails and nothing is installed. Uninstalling removes it.
+
+- After a restart, `restore()` runs each saved install again with the same id,
+  code and grants, and returns `{ id, name, user, ok, error? }` for each.
+- Every check of install runs again, the policy included, against the surface
+  as it is now. One that fails is kept, not run, and tried again at the next
+  `restore()`, until the host uninstalls it by id.
+- Saved code whose SHA-256 doesn't match its saved `hash` MUST NOT be run.
+- Grants are saved as resolved: `"*"` is saved as the scopes it covered, so a
+  scope added to the surface later is never granted by a restore.
+- Ids of new installs MUST NOT repeat a saved id. A second `restore()` skips
+  features already running.
+- A restored feature keeps its storage and its scheduled-event history, so its
+  events carry on (`previous` is the last day it ran).
+- The list of installs MAY sit in the same store as feature storage, under a
+  key no feature namespace can take. It holds no secrets.
+
 ## 6. Capability calls
 
 For every call the host MUST check, in order, and audit the outcome:
@@ -449,6 +471,10 @@ starts from GRAFT.md alone has built an Actual feature on each.
   use it, falling back to the zone the app runs in (section 8, Time).
   Scheduled-event payloads gained `timeZone`, and `time.now` gained `hour`
   (a fresh agent found `at`, in UTC, was the only way to the local hour).
+- **Installed features survive a restart:** each install is saved in the
+  host's store, and `restore()` runs them again after a restart with the same
+  ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
+  on the surface removes one, running or not.
 - **Which code ran:** each install records `hash` (SHA-256 of the source) and
   an optional `origin`, and every audit entry carries `featureHash`
   (section 5).

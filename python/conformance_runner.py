@@ -234,7 +234,7 @@ async def run_case(c, make_surface=graft.surface):
     state = {"policy": c["surface"].get("policy", {}), "clock": local_time(c["surface"].get("clock", "2026-12-09T09:00"))}
     marks = {}
     secret_store = {}
-    d = c["surface"]
+    d = dict(c["surface"])
     zones = dict(d["timeZone"]) if isinstance(d.get("timeZone"), dict) else None
 
     def time_zone(user):
@@ -269,9 +269,10 @@ async def run_case(c, make_surface=graft.surface):
 
     s = build()
     features = {}
+    ids = {}
 
     def alias(fid):
-        return next((a for a, f in features.items() if f.id == fid), fid)
+        return next((a for a, i in ids.items() if i == fid), fid)
 
     def deliveries(items):
         return [{**x, "feature": alias(x["id"])} for x in items]
@@ -290,10 +291,12 @@ async def run_case(c, make_surface=graft.surface):
                                                           limits=_limits(step.get("limits"))))
                 if "value" in outcome:
                     features[step["install"]] = outcome["value"]
+                    ids[step["install"]] = outcome["value"].id
                 problem = check_outcome(expect, outcome)
             elif kind == "installed":
                 f = features.get(step["installed"])
-                value = f and {"id": alias(f.id), "name": f.name, "user": f.user, "hash": f.hash, "origin": f.origin}
+                value = f and {"id": alias(f.id), "name": f.name, "user": f.user, "hash": f.hash, "origin": f.origin,
+                               "grant": sorted(f.grant)}
                 problem = check_outcome(expect, {"value": value})
             elif kind == "run":
                 problem = check_outcome(expect, await attempt(lambda: features[step["run"]].run(step["command"], step.get("input", {}))))
@@ -315,7 +318,18 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "secrets":
                 problem = check_outcome(expect, await attempt(lambda: s.secrets(step["secrets"])))
             elif kind == "uninstall":
-                features.pop(step["uninstall"]).uninstall()
+                await s.uninstall(ids[step["uninstall"]])
+                features.pop(step["uninstall"], None)
+            elif kind == "restore":
+                async def restore():
+                    results = await s.restore()
+                    for r in results:
+                        found = next((x for x in s.features(r["user"]) if x.id == r["id"]), None) if r["ok"] else None
+                        if found:
+                            features[alias(r["id"])] = found
+                    return [{"feature": alias(r["id"]), "ok": r["ok"], **({"error": r["error"]} if r.get("error") else {})}
+                            for r in results]
+                problem = check_outcome(expect, await attempt(restore))
             elif kind == "emit":
                 async def emit():
                     return deliveries(await s.emit(step["emit"], step.get("payload", {}), user=step.get("user")))
@@ -339,6 +353,8 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "restart":
                 s.close()
                 features = {}
+                if isinstance(step["restart"], dict):
+                    d.update(step["restart"])
                 s = build()
             elif kind == "sleep":
                 await asyncio.sleep(step["sleep"] / 1000)

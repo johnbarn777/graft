@@ -174,7 +174,7 @@ class Surfaces(unittest.TestCase):
             return await f.run("get")
 
         self.assertEqual(run(go()), 1)
-        self.assertEqual(len(store.data), 1)
+        self.assertEqual(sorted(store.data), ['["installs"]', '["u","name","n"]'])
 
     def test_give_back_describes_real_use(self):
         s = graft.surface(name="T", capabilities={"x.count": {"does": "Count.", "scope": "x", "input": {"n": "number?"},
@@ -201,6 +201,37 @@ class Surfaces(unittest.TestCase):
             return running, s._clock
 
         self.assertEqual(run(go()), (True, None))
+
+
+class Restarts(unittest.TestCase):
+    def test_saved_code_that_doesnt_match_its_hash_isnt_run_and_a_failing_store_stops_the_install(self):
+        import json
+        store = {}
+        spec = dict(name="S", store=store, capabilities={"echo": {"does": "Echo.", "scope": "basic", "run": lambda v, w: v}})
+        source = 'export const commands = { hi: () => "hi" };'
+
+        async def go():
+            await graft.surface(**spec).install(source, user="u", origin="https://example.com/hi.js")
+            saved = json.loads(store['["installs"]'])
+            saved[0]["source"] = 'export const commands = { hi: () => "tampered" };'
+            store['["installs"]'] = json.dumps(saved)
+            results = await graft.surface(**spec).restore()
+            self.assertEqual([r["ok"] for r in results], [False])
+            self.assertRegex(results[0]["error"], "doesn't match its hash.*Install it again from its origin")
+
+            class Full:
+                async def get(self, key):
+                    return None
+
+                async def set(self, key, text):
+                    raise OSError("disk full")
+
+            broken = graft.surface(**{**spec, "store": Full()})
+            with self.assertRaisesRegex(graft.GraftError, "couldn't be saved, so it wasn't installed: disk full"):
+                await broken.install(source, user="u")
+            self.assertEqual(broken.features("u"), [])
+
+        run(go())
 
 
 class TimeZones(unittest.TestCase):
@@ -257,7 +288,8 @@ class Secrets(unittest.TestCase):
             await f.run("go")
             self.assertEqual(seen, ["Bearer sk-ana-12345678"])
             self.assertEqual(await f.run("keys"), [])
-            self.assertEqual(store, {})
+            self.assertEqual(list(store), ['["installs"]'], "only the list of installs: no secret in the store")
+            self.assertNotIn("sk-ana", store['["installs"]'])
             await s.set_secret("ana", "key", None)
             self.assertEqual([x["stored"] for x in await s.secrets("ana")], [False])
             with self.assertRaisesRegex(graft.GraftError, 'hasn\'t stored the "key" secret'):

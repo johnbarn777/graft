@@ -243,8 +243,8 @@ Writing these down so we design against them, not around them.
 - **Platforms build it themselves.** Notion already hosts custom code, and
   Cloudflare sells the sandbox. Our answer has to be an open contract that
   works on any app, with grants and give-back. A sandbox alone is not a moat.
-- **Shipping basics.** Nothing is published, installed features don't survive a
-  restart, and there is no approval of single actions yet.
+- **Shipping basics.** Nothing is published, and there is no approval of single
+  actions yet.
 - **Incumbents profit from the gate.** Platforms that sell extensibility as a
   premium are the least likely to adopt Graft, since it cuts into that revenue.
   We don't sell to them first. We make their customers' work portable.

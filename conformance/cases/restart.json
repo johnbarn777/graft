@@ -1,0 +1,556 @@
+{
+  "about": "Section 5, Restarts: installed features survive a host restart.",
+  "surface": {
+    "capabilities": {
+      "note.add": {
+        "scope": "notes",
+        "input": {
+          "text": "string"
+        },
+        "behavior": {
+          "append": "text"
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "after a restart, restore() runs each feature again with the same id, code, origin and grants",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "origin": "https://example.com/add.js"
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "result": {
+              "id": "f",
+              "name": "Untitled feature",
+              "user": "u",
+              "hash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95",
+              "origin": "https://example.com/add.js",
+              "grant": [
+                "notes"
+              ]
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "back"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "audit": {
+            "last": {
+              "capability": "note.add",
+              "ok": true,
+              "featureHash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95"
+            }
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    },
+    {
+      "name": "features of every user come back, and uninstalled ones don't",
+      "steps": [
+        {
+          "install": "a",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "install": "b",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\n// b",
+          "grant": [
+            "notes"
+          ],
+          "user": "v"
+        },
+        {
+          "install": "c",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "uninstall": "c"
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "a",
+                "ok": true
+              },
+              {
+                "feature": "b",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "run": "b",
+          "command": "add",
+          "input": {
+            "text": "v's"
+          },
+          "expect": {
+            "ok": true
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    },
+    {
+      "name": "restore checks the policy again; a feature it refuses is kept and comes back once allowed",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "restart": true
+        },
+        {
+          "policy": {
+            "deny": [
+              {
+                "user": "*",
+                "scope": "notes"
+              }
+            ]
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "f",
+                "ok": false
+              }
+            ]
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "policy": {}
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "x"
+          },
+          "expect": {
+            "ok": true
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    },
+    {
+      "name": "restore gives back the grants as installed: \"*\" isn't widened by scopes added later",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "*"
+          ]
+        },
+        {
+          "restart": {
+            "capabilities": {
+              "note.add": {
+                "scope": "notes",
+                "input": {
+                  "text": "string"
+                },
+                "behavior": {
+                  "append": "text"
+                }
+              },
+              "note.wipe": {
+                "scope": "admin",
+                "behavior": {
+                  "return": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "grant": [
+                "notes"
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    },
+    {
+      "name": "a feature that no longer fits the surface isn't restored, and says why",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "restart": {
+            "capabilities": {}
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "f",
+                "ok": false
+              }
+            ]
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "f",
+                "ok": false
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    },
+    {
+      "name": "uninstall by id drops a kept feature for good",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "restart": {
+            "capabilities": {}
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "f",
+                "ok": false
+              }
+            ]
+          }
+        },
+        {
+          "uninstall": "f"
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    },
+    {
+      "name": "restore twice is harmless, and new installs never take a saved id",
+      "steps": [
+        {
+          "install": "a",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "restart": true
+        },
+        {
+          "install": "b",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\n// b",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "a",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "run": "a",
+          "command": "add",
+          "input": {
+            "text": "a"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "run": "b",
+          "command": "add",
+          "input": {
+            "text": "b"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "note.add",
+              "featureHash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95"
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "note.add",
+              "featureHash": "sha256:25f0edb70ea4ca9c827d09c30819d9bf6ae27e92569ccf7f8b9931a56ef0ea38"
+            },
+            "count": 1
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "a",
+                "ok": true
+              },
+              {
+                "feature": "b",
+                "ok": true
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    },
+    {
+      "name": "a restored feature keeps its storage, named or not",
+      "steps": [
+        {
+          "install": "n",
+          "source": "export const commands = { put: (i) => graft.storage.set({ key: \"k\", value: i.v }), get: () => graft.storage.get({ key: \"k\" }) };",
+          "grant": [],
+          "name": "keeper"
+        },
+        {
+          "install": "s",
+          "source": "export const commands = { put: (i) => graft.storage.set({ key: \"k\", value: i.v }), get: () => graft.storage.get({ key: \"k\" }) };\n// unnamed",
+          "grant": []
+        },
+        {
+          "run": "n",
+          "command": "put",
+          "input": {
+            "v": 7
+          }
+        },
+        {
+          "run": "s",
+          "command": "put",
+          "input": {
+            "v": 8
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "n",
+                "ok": true
+              },
+              {
+                "feature": "s",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "run": "n",
+          "command": "get",
+          "expect": {
+            "result": 7
+          }
+        },
+        {
+          "run": "s",
+          "command": "get",
+          "expect": {
+            "result": 8
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    },
+    {
+      "name": "a restored feature's scheduled events carry on from where they were",
+      "surface": {
+        "schedule": true,
+        "clock": "2026-12-09T09:00"
+      },
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const on = { \"every.day\": (p) => ({ day: p.day, previous: p.previous }) };",
+          "grant": []
+        },
+        {
+          "tick": "2026-12-10T00:05",
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "f",
+                "ok": true,
+                "result": {
+                  "day": "2026-12-10"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "clock": "2026-12-12T08:00"
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "tick": null,
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "f",
+                "ok": true,
+                "result": {
+                  "day": "2026-12-12",
+                  "previous": "2026-12-10"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "5, Restarts"
+    }
+  ]
+}

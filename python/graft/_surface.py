@@ -166,6 +166,8 @@ class Surface:
         self._storage = Storage(self._store)
         self._features: list[Feature] = []
         self._next_id = 1
+        self._installs_lock = None
+        self._installs_loop = None
         self._net_slots = asyncio.Semaphore(NET_PER_SURFACE)
         self._last_fired: dict[str, str] = {}
         self._clock: asyncio.Task | None = None
@@ -250,6 +252,52 @@ class Surface:
 
     # ── install ─────────────────────────────────────────────────────────────
 
+    async def restore(self) -> list[dict]:
+        """Run again every feature installed before the host restarted, with the same id, code and
+        grants. Call it once at startup, after creating the surface. Each one goes through install's
+        checks again, the policy included: one that fails is kept and tried again at the next
+        restore, until you uninstall(id) it.
+
+        Returns [{"id", "name", "user", "ok", "error"?}]."""
+        records = []
+        await self._update_installs(lambda saved: records.extend(saved))
+        results = []
+        for record in records:
+            if any(f.id == record.get("id") for f in self._features):
+                continue
+            try:
+                source = record.get("source")
+                digest = hashlib.sha256(source.encode("utf-8")).hexdigest() if isinstance(source, str) else None
+                if f"sha256:{digest}" != record.get("hash"):
+                    raise GraftError("Its saved code doesn't match its hash, so it wasn't run. Install it again from its origin")
+                f = await self._install(source, user=record["user"], grant=record.get("grant") or [],
+                                        name=record.get("name"), origin=record.get("origin"),
+                                        limits=record.get("limits"), record=record)
+                results.append({"id": record["id"], "name": f.name, "user": record["user"], "ok": True})
+            except Exception as error:
+                results.append({"id": record.get("id"), "name": record.get("name"), "user": record.get("user"),
+                                "ok": False, "error": str(error)})
+        return results
+
+    async def uninstall(self, id: str) -> None:
+        """Uninstall a feature by id, whether it's running or was kept by restore(). Returns once
+        it's gone from the store, so it won't come back after a restart."""
+        feature = next((f for f in self._features if f.id == id), None)
+        if feature:
+            feature.sandbox.dispose()
+            self._unload(feature)
+        gone = []
+
+        def drop(records):
+            gone.extend(r for r in records if r.get("id") == id)
+            return [r for r in records if r.get("id") != id] if gone else None
+
+        await self._update_installs(drop)
+        if not feature and gone and not gone[0].get("name") and isinstance(gone[0].get("source"), str) \
+                and self._store.can_delete:
+            digest = hashlib.sha256(gone[0]["source"].encode("utf-8")).hexdigest()
+            await self._store.delete(to_json([gone[0]["user"], "source", digest]))
+
     async def install(self, source: str, *, user: str, grant=(), name: str | None = None, origin: str | None = None,
                       limits=None) -> "Feature":
         """Install a feature for one user. `grant=["*"]` means every scope this surface has,
@@ -259,6 +307,9 @@ class Surface:
         without one, storage is tied to this exact source code. Pass `origin` to record where the code
         came from (a URL, a Git commit); the feature's `hash` ("sha256:<hex>" of the source) is
         recorded either way, and in every audit entry."""
+        return await self._install(source, user=user, grant=grant, name=name, origin=origin, limits=limits)
+
+    async def _install(self, source, *, user, grant=(), name=None, origin=None, limits=None, record=None):
         if not user:
             raise GraftError('install() needs the user the feature acts for: install(source, user="ana")')
         if not isinstance(source, str):
@@ -358,10 +409,32 @@ class Surface:
 
         digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
         storage_key = to_json([user, "name", name]) if name else to_json([user, "source", digest])
+        hash = f"sha256:{digest}"
+        kept = _clip(origin, 500) if origin else None
+        installed_at = (record or {}).get("at") or _now_iso()
+        if record is None:
+            ids = []
+
+            def add(records):
+                highest = max([self._next_id - 1, *(_id_number(r.get("id")) for r in records)])
+                ids.append(f"f{highest + 1}")
+                self._next_id = highest + 2
+                return [*records, {"id": ids[0], "user": user, "name": name, "origin": kept, "hash": hash,
+                                   "grant": list(granted), "limits": limits, "source": source, "at": installed_at}]
+
+            try:
+                await self._update_installs(add)
+            except Exception as error:
+                sandbox.dispose()
+                label = name or shape.get("name") or "Feature"
+                raise GraftError(f"{label} couldn't be saved, so it wasn't installed: {error}") from None
+            id = ids[0]
+        else:
+            id = record["id"]
+            self._next_id = max(self._next_id, _id_number(id) + 1)
         feature = Feature(surface=self, sandbox=sandbox, user=user, grant=granted, shape=shape, name=name,
-                          source=source, storage_key=storage_key, id=f"f{self._next_id}",
-                          hash=f"sha256:{digest}", origin=_clip(origin, 500) if origin else None)
-        self._next_id += 1
+                          source=source, storage_key=storage_key, id=id, hash=hash, origin=kept,
+                          installed_at=installed_at)
         holder.append(feature)
         self._features.append(feature)
         scheduled = any(event in TIME_EVENTS for event in feature.on)
@@ -496,6 +569,40 @@ class Surface:
             self._clock = asyncio.get_running_loop().create_task(every_minute())
 
     def _forget(self, feature: "Feature"):
+        """Unload a feature and drop it from the saved installs. Returns the task doing that, or None."""
+        self._unload(feature)
+        drop = self._update_installs(lambda records: [r for r in records if r.get("id") != feature.id])
+        try:
+            task = asyncio.get_running_loop().create_task(drop)
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            return task
+        except RuntimeError:
+            try:
+                asyncio.run(drop)
+            except Exception:
+                pass
+            return None
+
+    async def _update_installs(self, change):
+        """Read the saved installs, let `change` return the new list (or None to keep it), and save it.
+        One at a time."""
+        loop = asyncio.get_running_loop()
+        if self._installs_loop is not loop:
+            self._installs_loop, self._installs_lock = loop, asyncio.Lock()
+        async with self._installs_lock:
+            raw = await self._store.get(INSTALLS_KEY)
+            try:
+                records = json.loads(raw) if raw else []
+                if not isinstance(records, list):
+                    raise ValueError("not a list")
+            except ValueError:
+                raise GraftError(f"the saved list of installed features (store key {INSTALLS_KEY}) can't be read; "
+                                 "fix or remove it") from None
+            changed = change(records)
+            if changed is not None:
+                await self._store.set(INSTALLS_KEY, to_json(changed))
+
+    def _unload(self, feature: "Feature"):
         if feature in self._features:
             self._features.remove(feature)
         for event in TIME_EVENTS:
@@ -627,7 +734,8 @@ class Surface:
 
 
 class Feature:
-    def __init__(self, *, surface, sandbox, user, grant, shape, name, source, storage_key, id, hash, origin):
+    def __init__(self, *, surface, sandbox, user, grant, shape, name, source, storage_key, id, hash, origin,
+                 installed_at=None):
         self._source = source
         self.hash = hash  # "sha256:<hex>" of the source: which code this is
         self.origin = origin  # where the code came from, as the host recorded it at install, or None
@@ -649,7 +757,8 @@ class Feature:
         self.network = shape["network"]
         self.secrets = shape["secrets"]
         self.logs: list[dict] = []
-        self.stats = {"installed_at": _now_iso(), "runs": 0, "failures": 0, "last_run_at": None, "by_entry": {}}
+        self.stats = {"installed_at": installed_at or _now_iso(), "runs": 0, "failures": 0, "last_run_at": None,
+                      "by_entry": {}}
 
     async def run(self, command: str, input=None):
         """Run one of this feature's commands. If the command declared an input shape,
@@ -743,11 +852,23 @@ class Feature:
 """
 
     def uninstall(self):
+        """Stop this feature and forget it, here and in the store. Inside an event loop, returns
+        the task updating the store: await it to be sure it's gone before a restart."""
         self.sandbox.dispose()
-        self.surface._forget(self)
+        return self.surface._forget(self)
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
+
+# Where the list of installed features is kept in the store. Feature storage keys are longer arrays.
+INSTALLS_KEY = to_json(["installs"])
+
+
+def _id_number(id) -> int:
+    try:
+        return int(str(id)[1:])
+    except ValueError:
+        return 0
 
 
 _ANSWER = 'return nothing to go ahead, { change: { ... } } to change it, or { veto: "why" } to stop it'
