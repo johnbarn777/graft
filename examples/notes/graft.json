@@ -47,7 +47,7 @@
   "builtins": [
     {
       "name": "time.now",
-      "does": "The current time in the user's time zone: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", timeZone }. Use this instead of new Date(), which may be UTC.",
+      "does": "The current time: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", hour: \"HH\", timeZone }. day, month and hour are in the user's time zone; at is UTC (ISO 8601). Use this instead of new Date(), which may be UTC.",
       "input": {}
     },
     {
@@ -79,5 +79,10 @@
     }
   ],
   "network": [],
-  "secrets": []
+  "secrets": [],
+  "limits": {
+    "ms": 5000,
+    "memoryMB": 32,
+    "calls": 1000
+  }
 }

@@ -35,7 +35,8 @@ _NO_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 
 BUILTIN_CAPABILITIES = {
     "time.now": {
-        "does": 'The current time in the user\'s time zone: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. '
+        "does": 'The current time: { at, day: "YYYY-MM-DD", month: "YYYY-MM", hour: "HH", timeZone }. day, month and hour '
+        "are in the user's time zone; at is UTC (ISO 8601). "
         "Use this instead of new Date(), which may be UTC.",
         "input": {},
     },
@@ -58,7 +59,8 @@ BUILTIN_CAPABILITIES = {
 }
 
 _PAYLOAD = (
-    "Payload: `{ at, day, month, hour, timeZone, previous }` in the user's time zone: `day`/`month` are the period "
+    "Payload: `{ at, day, month, hour, timeZone, previous }`, in the user's time zone except `at` (UTC): "
+    "`day`/`month` are the period "
     "that just started, "
     "`hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null)."
 )
@@ -136,7 +138,8 @@ def zone_name(dt: datetime) -> str:
 
 def time_now(dt: datetime, zone: str | None = None):
     payload, _ = clock_of(dt, zone)
-    return {"at": payload["at"], "day": payload["day"], "month": payload["month"], "timeZone": payload["timeZone"]}
+    return {"at": payload["at"], "day": payload["day"], "month": payload["month"], "hour": payload["hour"],
+            "timeZone": payload["timeZone"]}
 
 
 # ── storage ─────────────────────────────────────────────────────────────────

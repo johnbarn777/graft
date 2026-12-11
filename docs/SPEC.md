@@ -41,13 +41,16 @@ Every surface MUST be describable as a contract, published as JSON
   "secrets": [
     { "name": "anthropic", "does": "Your Anthropic API key.", "domain": "api.anthropic.com",
       "header": "x-api-key" }
-  ]
+  ],
+  "limits": { "ms": 5000, "memoryMB": 32, "calls": 1000 }
 }
 ```
 
 `events` includes the scheduled events (section 8) when the host runs them.
 `builtins` lists the built-in capabilities the host offers; `net.fetch` appears
-only if `network` is non-empty.
+only if `network` is non-empty. `limits` are the surface's default limits per
+command or event handler (section 4); a host may set others per feature.
+`GRAFT.md` MUST state them.
 
 - **Names:** capability names MUST match `^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$`. The
   name `call`, and names starting with `call.`, `net.`, `storage.` or `time.`,
@@ -275,8 +278,8 @@ secrets.
 
 ### Time
 
-`time.now` returns `{ at, day, month, timeZone }`, with `day` and `month` in the
-user's time zone. Features MUST be told to use it instead of the sandbox clock.
+`time.now` returns `{ at, day, month, hour, timeZone }`: `day`, `month` and
+`hour` (two digits, 00–23) in the user's time zone, and `at` in UTC (ISO 8601). Features MUST be told to use it instead of the sandbox clock.
 
 The host MAY give each user a time zone: one IANA name for every user, or a
 function from user to name, spelled as in the tz database (`America/New_York`,
@@ -436,7 +439,11 @@ starts from GRAFT.md alone has built an Actual feature on each.
 - **Per-user time zones (done):** a host may give each user an IANA time zone,
   as one name or a function from user to name. `time.now` and scheduled events
   use it, falling back to the zone the app runs in (section 8, Time).
-  Scheduled-event payloads gained `timeZone`.
+  Scheduled-event payloads gained `timeZone`, and `time.now` gained `hour`
+  (a fresh agent found `at`, in UTC, was the only way to the local hour).
+- **Limits in the contract:** `limits` gives the default time, memory and call
+  limits, and GRAFT.md states them, so a feature can tell whether its work
+  fits.
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -449,6 +456,9 @@ contract alone (see `examples/actual-budget/RESULTS.md`). Event handlers now
 run one at a time in install order.
 
 ## Open questions after 0.3
+
+- **Optional secrets:** a feature that works with or without a key (ntfy's
+  public topics) must still be granted the secret to install.
 
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.

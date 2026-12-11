@@ -16,7 +16,7 @@ const NO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 export const BUILTIN_CAPABILITIES = {
   "time.now": {
-    does: "The current time in the user's time zone: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", timeZone }. Use this instead of new Date(), which may be UTC.",
+    does: "The current time: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", hour: \"HH\", timeZone }. day, month and hour are in the user's time zone; at is UTC (ISO 8601). Use this instead of new Date(), which may be UTC.",
     input: {},
   },
   "storage.get": { does: "Read a value this feature saved, or null.", input: { key: "string" } },
@@ -39,7 +39,7 @@ export const BUILTIN_CAPABILITIES = {
 };
 
 const PAYLOAD =
-  "Payload: `{ at, day, month, hour, timeZone, previous }` in the user's time zone: `day`/`month` are the period that just started, " +
+  "Payload: `{ at, day, month, hour, timeZone, previous }`, in the user's time zone except `at` (UTC): `day`/`month` are the period that just started, " +
   "`hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null).";
 export const TIME_EVENTS = {
   "every.hour": `Fires once per hour, soon after it starts (the app checks about every minute). ${PAYLOAD}`,
@@ -91,7 +91,7 @@ export function clockOf(date, zone = null) {
 
 export function timeNow(date = new Date(), zone = null) {
   const { payload } = clockOf(date, zone);
-  return { at: payload.at, day: payload.day, month: payload.month, timeZone: payload.timeZone };
+  return { at: payload.at, day: payload.day, month: payload.month, hour: payload.hour, timeZone: payload.timeZone };
 }
 
 /** Per-feature key-value storage over a host-provided store with get(key) and set(key, text). */

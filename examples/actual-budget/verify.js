@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import * as actual from "@actual-app/api";
-import { openActual, USER } from "./host.js";
+import { openActual, USER, atUserTime, SAMPLE_NTFY_TOKEN } from "./host.js";
 import { listTransactions } from "./surface.js";
 
 const read = (f) => readFile(new URL(`features/${f}`, import.meta.url), "utf8");
@@ -28,6 +28,29 @@ const checks = {
     const again = await f.run("Defer transaction", { payee: "State Farm", months: 12 });
     assert.match(JSON.stringify(again), /already deferred/);
     return "Oct 2026 – Sep 2027 each show $100.00 of Insurance; rerun refused";
+  },
+
+  async "9362 v2: defer with declared inputs, rerun safe, undo restores the budget (Graft 0.3, command inputs)"(graft) {
+    await actual.createAccount({ name: "Prepaid Expenses" }, 0);
+    const months = ["2026-10", "2026-11", "2026-12", "2027-01", "2027-06", "2027-09", "2027-10"];
+    const spentBefore = await Promise.all(months.map((m) => spent(m, "Insurance")));
+    const checkingBefore = await balance("Checking");
+    const f = await graft.install(await read("9362-defer-prepaid-v2.js"), { user: USER, grant: ["*"] });
+    const command = graft.commands(USER).find((c) => c.command === "Defer a prepaid expense");
+    assert.equal(command.input.months, "number", "the command declares its input");
+    await assert.rejects(f.run("Defer a prepaid expense", { payee: "State Farm", months: "12" }), /"months" should be a number/);
+    await f.run("Defer a prepaid expense", { payee: "State Farm", months: 12 });
+    const after = await Promise.all(months.map((m) => spent(m, "Insurance")));
+    assert.deepEqual(after, [-10000, -10000, -10000, -10000, -10000, -10000, 0], "Oct 2026 – Sep 2027 show $100.00 each");
+    assert.equal(await balance("Checking"), checkingBefore, "the real payment is untouched");
+    assert.equal(await balance("Prepaid Expenses"), 0, "holding account nets to zero after 12 months");
+    const count = (await all()).length;
+    await assert.rejects(f.run("Defer a prepaid expense", { payee: "State Farm", months: 12 }), /13 payments to "State Farm" match/);
+    assert.match(JSON.stringify(await f.run("Defer a prepaid expense", { payee: "State Farm", date: "2026-10-03", amount: -120000, months: 12 })), /Nothing new/);
+    assert.equal((await all()).length, count, "rerun adds nothing");
+    await f.run("Undo a deferral", { payee: "State Farm", date: "2026-10-03" });
+    assert.deepEqual(await Promise.all(months.map((m) => spent(m, "Insurance"))), spentBefore, "undo puts the budget back");
+    return "declared input checked before running; 12 × $100 of Insurance; rerun adds nothing (by payee alone it asks which payment); undo restores every month";
   },
 
   async "8567 loan interest from the lender's balance"(graft) {
@@ -53,6 +76,52 @@ const checks = {
     const names = (await actual.getPayees()).map((p) => p.name);
     assert.ok(!names.includes("Starbucks 09876") && !names.includes("Safeway #455"), "variant payees cleaned up");
     return "3 new bank-text variants landed on their existing payees; no duplicate payees left";
+  },
+
+  async "8768 v2: payees learned before import, so none are created (Graft 0.3, before hooks)"(graft, app) {
+    const payeesBefore = (await actual.getPayees()).map((p) => p.name).sort();
+    await graft.install(await read("8768-payee-learning-v2.js"), { user: USER, grant: ["*"] });
+    const { before, imported, ignoredChange } = await app.bankSync();
+    assert.ok(before.length === 1 && before[0].ok && before[0].changed && !ignoredChange, JSON.stringify(before));
+    const byRaw = Object.fromEntries(imported.map((t) => [t.importedPayee, t.payeeName]));
+    assert.deepEqual(byRaw, { "BLUE DOOR CAFE": "Blue Door Cafe", "STARBUCKS 09876": "Starbucks", "SAFEWAY #455": "Safeway", "SPOTIFY P1A2B3": "Spotify" });
+    assert.deepEqual(imported.map((t) => [t.date, t.amount]), [["2026-12-06", -5040], ["2026-12-07", -585], ["2026-12-07", -10244], ["2026-12-08", -1199]], "dates and amounts untouched");
+    assert.deepEqual((await actual.getPayees()).map((p) => p.name).sort(), payeesBefore, "no payee was created, so none needs merging");
+    return "4 imports filed under existing payees before import; not one payee created";
+  },
+
+  async "8768 v2: a mapping the user stored applies to the next import"(graft, app) {
+    const f = await graft.install(await read("8768-payee-learning-v2.js"), { user: USER, grant: ["*"] });
+    await f.run("Map bank payee", { match: "/^SAFEWAY/", payee: "Blue Door Cafe" });
+    const { imported } = await app.bankSync();
+    assert.equal(imported.find((t) => t.importedPayee === "SAFEWAY #455").payeeName, "Blue Door Cafe", "the user's mapping beats what was learned");
+    assert.equal(imported.find((t) => t.importedPayee === "STARBUCKS 09876").payeeName, "Starbucks");
+    return "a stored regex mapping overrides the learned payee on the next sync";
+  },
+
+  async "9400 attention alerts: once a day at the user's 9:00, key added by Actual (Graft 0.3, secrets and time zones)"(graft, app) {
+    graft.now = () => atUserTime("2026-12-11", 7);
+    const f = await graft.install(await read("9400-attention-push.js"), { user: USER, grant: ["*", "net:ntfy.sh", "secret:ntfy"] });
+    await f.run("Set up attention alerts", { topic: "budget-alerts-check" });
+    const at = async (day, hour) => {
+      graft.now = () => atUserTime(day, hour);
+      return graft.tick();
+    };
+    await at("2026-12-11", 8);
+    assert.equal(app.sent.length, 0, "nothing before the user's 9:00 (in UTC that's 19:00, on another day for most servers)");
+    const nine = await at("2026-12-11", 9);
+    assert.ok(nine.every((d) => d.ok), JSON.stringify(nine));
+    assert.equal(app.sent.length, 1, "one digest at the user's 9:00");
+    const [digest] = app.sent;
+    assert.equal(digest.url, "https://ntfy.sh/budget-alerts-check");
+    assert.ok(digest.authorized, "Actual added the user's ntfy token");
+    assert.match(String(digest.body), /categor/i);
+    await at("2026-12-11", 15);
+    await at("2026-12-12", 9);
+    assert.equal(app.sent.length, 1, "no repeat for the same open items, later that day or the next");
+    assert.ok(!JSON.stringify(graft.auditLog).includes(SAMPLE_NTFY_TOKEN), "the token never appears in the audit log");
+    assert.ok(!JSON.stringify(await f.run("What needs attention", {})).includes(SAMPLE_NTFY_TOKEN), "or in anything the feature returns");
+    return "one digest at 09:00 Pago Pago time with the token added by Actual; no repeat at 15:00 or the next day";
   },
 
   async "7001 category suggestions you accept"(graft) {
@@ -89,8 +158,8 @@ const checks = {
     const f = await graft.install(await read("6714-asset-depreciation-v2.js"), { user: USER, grant: ["*"], name: "depreciation" });
     await f.run("Track asset depreciation", { account: "Car", method: "straight", amount: 25000 });
     const posted = [];
-    for (const day of [[2027, 0, 1], [2027, 0, 1], [2027, 1, 1], [2027, 2, 1]]) {
-      const at = new Date(...day, 9);
+    for (const day of ["2027-01-01", "2027-01-01", "2027-02-01", "2027-03-01"]) {
+      const at = atUserTime(day);
       graft.now = () => at;
       posted.push((await graft.tick()).length);
     }

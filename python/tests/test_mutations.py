@@ -113,6 +113,8 @@ MUTATIONS = [
      [("_surface.py", "if f.user == user and event in f.on]:\n            delivery", "if event in f.on]:\n            delivery")]),
     ("prototype keys pass in a change", "before",
      [("_surface.py", 'bad = forbidden_key(answer["change"])', "bad = None")]),
+    ("time.now has no hour", "timezones",
+     [("_builtins.py", '"month": payload["month"], "hour": payload["hour"],', '"month": payload["month"],')]),
     ("time.now ignores the user's time zone", "timezones",
      [("_surface.py", "return time_now(self.now(), await self._zone_of(feature.user))", "return time_now(self.now())")]),
     ("scheduled events use the host's time zone", "timezones",

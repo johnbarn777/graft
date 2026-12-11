@@ -5,14 +5,20 @@
 //   node try.js                                    write GRAFT.md, list sample accounts
 //   node try.js features/x.js                      install it, list its commands and events
 //   node try.js features/x.js "Command" '{"a":1}'  run a command with JSON input
-//   node try.js features/x.js --sync               run a bank sync, deliver transactions.imported
+//   node try.js features/x.js --sync               run a bank sync: before.transactions.import, then transactions.imported
+//   node try.js features/x.js "Setup" '{...}' --sync-after   run a command, then a bank sync (to see what the command set up)
 //   node try.js features/x.js --tick 2027-01-01,2027-02-01   then let time pass: move the clock to each day
 //                                                            and fire the scheduled events that are due
-//   node try.js features/x.js "Setup" '{...}' --tick 2027-01-01 --after "Status"   run "Status" once time has passed
-//   order within one run: --sync, then the command, then --tick, then --after
-//   flags, anywhere: --grant scope,scope (default: every scope)   --give-back ["why"] --request <issue url> (print a proposal for maintainers)
+//   node try.js features/x.js "Setup" '{...}' --tick 2027-01-01 --after "Status" '{...}'   run "Status" (input optional) once time has passed
+//   order within one run: --sync, then the command, then --sync-after, then --tick, then --after
+//   --tick days run at 09:00 in the sample user's time zone (Pacific/Pago_Pago); add an hour for another time: 2027-01-01T21
+//   ntfy.sh is simulated: notifications are printed with ntfy's answer, not sent. A sample ntfy token is stored.
+//   Every run starts from a fresh copy of the sample budget, so ids differ between runs: pass names, not ids, from one run to the next.
+//   node try.js with no feature also rewrites GRAFT.md from the surface.
+//   Exit code 1 if anything failed: install, a command, a before hook, an event handler or a notification.
+//   flags, anywhere: --grant scope,scope (default "*": every scope, never network or secrets; add them: --grant "*,net:ntfy.sh,secret:ntfy")   --give-back ["why"] --request <issue url> (print a proposal for maintainers)
 import { readFile, writeFile } from "node:fs/promises";
-import { openActual, USER } from "./host.js";
+import { openActual, USER, atUserTime } from "./host.js";
 
 const args = process.argv.slice(2);
 const flag = (name, takesValue) => {
@@ -22,7 +28,10 @@ const flag = (name, takesValue) => {
   args.splice(i, 1);
   return value;
 };
+const afterAt = args.indexOf("--after");
+const afterInput = afterAt !== -1 && args[afterAt + 2]?.startsWith("{") ? args.splice(afterAt + 2, 1)[0] : undefined;
 const grantFlag = flag("--grant", true);
+const syncAfter = flag("--sync-after", false);
 const sync = flag("--sync", false);
 const giveBack = flag("--give-back", true);
 const request = flag("--request", true);
@@ -48,15 +57,17 @@ try {
     console.log(`Events: ${feature.on.join(", ") || "none"}`);
 
     const before = graft.auditLog.length;
-    if (sync) {
-      const { before, vetoed, ignoredChange, imported, deliveries } = await app.bankSync();
+    const bankSync = async () => {
+      const { before, changes, vetoed, ignoredChange, imported, deliveries } = await app.bankSync();
       if (before.length) show("Before import", before);
+      if (changes?.length) show("Changed before import (by imported_id)", changes);
       if (vetoed) show("Import vetoed", vetoed);
       if (ignoredChange) show("Changes to the import were ignored", ignoredChange);
       show("Bank sync imported", imported);
       show("Event deliveries", deliveries);
       if (deliveries.some((d) => !d.ok) || before.some((d) => !d.ok) || ignoredChange) exitCode = 1;
-    }
+    };
+    if (sync) await bankSync();
     if (command) {
       try {
         show(`Result of "${command}"`, await feature.run(command, json ? JSON.parse(json) : {}));
@@ -65,21 +76,31 @@ try {
         exitCode = 1;
       }
     }
+    if (syncAfter) await bankSync();
     if (typeof tick === "string") {
-      for (const day of tick.split(",")) {
-        const [y, m, d] = day.split("-").map(Number);
-        const at = new Date(y, m - 1, d, 9);
+      for (const when of tick.split(",")) {
+        const [day, hour = "09"] = when.split("T");
+        const at = atUserTime(day, Number(hour));
         graft.now = () => at;
-        show(`Scheduled events on ${day}`, await graft.tick());
+        const fired = await graft.tick();
+        show(`Scheduled events on ${day} at ${hour.padStart(2, "0")}:00 (user's time)`, fired);
+        if (fired.some((d) => !d.ok)) exitCode = 1;
       }
     }
     if (typeof after === "string") {
       try {
-        show(`Result of "${after}" (after time passed)`, await feature.run(after, {}));
+        show(`Result of "${after}" (after time passed)`, await feature.run(after, afterInput ? JSON.parse(afterInput) : {}));
       } catch (error) {
         show(`"${after}" failed`, error.message);
         exitCode = 1;
       }
+    }
+    if (app.sent.length) {
+      show("Notifications to ntfy.sh (simulated)", app.sent.map(({ url, headers, body, authorized, status }) => ({
+        url, status: status < 400 ? `${status}, delivered` : `${status}, refused`,
+        headers: { ...headers, ...(headers.authorization && { authorization: authorized ? "Bearer <your ntfy token, added by Actual>" : "(not your token)" }) }, body,
+      })));
+      if (app.sent.some((n) => n.status >= 400)) exitCode = 1;
     }
     if (feature.logs.length) show("Feature log", feature.logs.map((l) => `${l.level}: ${l.text}`).join("\n"));
     const calls = graft.auditLog.slice(before);

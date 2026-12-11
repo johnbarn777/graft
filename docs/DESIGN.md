@@ -19,9 +19,9 @@ conversation. Read it together with:
 | --- | --- | --- |
 | Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks and per-user time zones | `npm test`: 187 tests, 145 of them conformance cases |
 | Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 145 of 145; `python -m unittest discover -s python/tests`: 23 tests |
-| Spec | `graft/0.3` draft, sections 1–9; all 4 0.3 items done, fresh-agent rebuilds still to do | [SPEC.md](SPEC.md) |
-| Conformance suite | 145 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 145, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 73 of 73 for Node (ad hoc), 49 of 49 for Python (a standing test, `python/tests/test_mutations.py`) |
-| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone | `node examples/actual-budget/verify.js`: 8 of 8 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
+| Spec | `graft/0.3` draft, sections 1–9; all 4 0.3 items done and each proven by a fresh-agent build | [SPEC.md](SPEC.md) |
+| Conformance suite | 145 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 145, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 75 of 75 for Node (ad hoc), 50 of 50 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) | `node examples/actual-budget/verify.js`: 12 of 12 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
 
@@ -38,7 +38,8 @@ Commits so far, oldest first:
 - host-held secrets (0.3, item 2);
 - `"*"` keeps the grants listed next to it;
 - before hooks (0.3, item 3);
-- per-user time zones (0.3, item 4).
+- per-user time zones (0.3, item 4);
+- the 0.3 fresh-agent rebuilds on Actual, and the fixes they led to.
 
 ## 2. Code map
 
@@ -221,21 +222,20 @@ Kept here for the next SDK (Go, Rust…), which will hit the same questions:
 - **Still open:** a timing-free CPU-limit case, and a Python-side
   `graft try` (folds into phase 7).
 
-#### Phase 6: Graft Protocol 0.3 (next)
+#### Phase 6: Graft Protocol 0.3 (next: the four items below are done; three more are in the 2026-12-09 table)
 
 Candidates are the open questions in SPEC.md. Do them in this order, because it
 follows the friction agents actually hit:
 
-1. **Command input shapes. Done in both SDKs, except the fresh-agent rebuild.**
+1. **Command input shapes. Done.**
    A command may be `{ does, input, run }`. Install checks the declaration,
    every run checks the input against the shape read at install, and
    `commands(user)` lists `does` and `input` for a form. A plain function still
    works and takes any input. Spec: section 3, Commands. Cases:
    `cases/commands.json` (13). Each case fails against at least one of 10
    broken Node SDKs, and 4 Python mutations guard it for good. `try.js` prints
-   each command's shape. Still to do: an Actual feature rebuilt by a fresh
-   agent, with its friction in RESULTS.md.
-2. **Host-held secrets. Done in both SDKs, except the fresh-agent rebuild.**
+   each command's shape. Fresh-agent proof: #9362 v2 (RESULTS.md).
+2. **Host-held secrets. Done.**
    The surface declares `secrets` (`{ domain, does, header?, prefix? }`); the
    user stores values with `setSecret` (Python `set_secret`), kept in a
    separate `secretStore`; a feature declares `secrets`, the user grants
@@ -247,9 +247,9 @@ follows the friction agents actually hit:
    Python test renders GRAFT.md and graft.json for a surface with secrets in
    both SDKs and compares them. Found on the way and fixed in its own commit:
    `grant: ["*", "net:x"]` dropped the explicit `net:` grant, because `"*"`
-   replaced the list (both SDKs; `cases/install.json` now guards it). Still to do: a fresh-agent feature, for example a give-back
-   formatter that files an issue with a token.
-3. **Before hooks. Done in both SDKs, except the fresh-agent rebuild.** The
+   replaced the list (both SDKs; `cases/install.json` now guards it).
+   Fresh-agent proof: #9400 attention alerts through ntfy (RESULTS.md).
+3. **Before hooks. Done.** The
    surface declares `before: { name: { means, scope?, changes? } }`; features
    listen with `on["before.<name>"]` and answer nothing, `{ change }` (only the
    fields in `changes`) or `{ veto: reason }`; the host calls
@@ -261,9 +261,9 @@ follows the friction agents actually hit:
    for good. Actual's `bankSync` asks `before.transactions.import` first and
    checks changed transactions itself (bank-import fields only, none added);
    a scratch feature filed "STARBUCKS 09876" under the existing "Starbucks"
-   payee before import. Still to do: rebuild #8768 payee learning with a
-   fresh agent on the hook, and record the friction in RESULTS.md.
-4. **Per-user time zones. Done in both SDKs, except the fresh-agent rebuild.**
+   payee before import. Fresh-agent proof: #8768 v2 creates no payee at all
+   (RESULTS.md).
+4. **Per-user time zones. Done.**
    `surface({ timeZone })` (Python `time_zone=`) takes one IANA name or a
    function `(user) => name`. `time.now` and scheduled events use the user's
    zone (each user's `every.day` fires at their midnight); payloads carry
@@ -271,9 +271,9 @@ follows the friction agents actually hit:
    unknown name, the app's own zone is used. A zone change never re-fires a
    period. Spec: section 8, Time. Cases: `cases/timezones.json` (9), passing
    under any machine zone. Each case fails against at least one of 13 broken
-   Node SDKs; 5 Python mutations guard it for good. Still to do: a
-   fresh-agent feature that depends on the user's day, for example a daily
-   digest, with its friction in RESULTS.md.
+   Node SDKs; 5 Python mutations guard it for good. Fresh-agent proof: #9400
+   sends its daily digest at the user's 9:00; that agent found `time.now` had
+   no local hour, now added.
 
 **Done when:** each item has spec text, a reference implementation,
 conformance cases checked against broken SDKs, and is used by at least one
@@ -284,6 +284,13 @@ recorded in RESULTS.md.
 
 **Goal:** what `examples/actual-budget/try.js` does for Actual, every host gets
 for free.
+
+**From the 0.3 rebuilds** (RESULTS.md), the shared runner must keep what
+`try.js` gained: `--sync-after`, ticks at a given hour in the user's zone,
+input for `--after`, the before-hook diff, notification statuses, and exit 1
+on any failure. Still missing, and asked for by two agents: several steps in
+one run (set up, sync, run again, undo) without a scratch harness, and showing
+the outcome (balances, budget) after a run.
 
 **Scope**
 - `graft try <feature.js>`, driven by a host-provided `devMode` hook that

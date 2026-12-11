@@ -10,8 +10,10 @@ async function payeeIndex() {
   return new Map(payees.map((p) => [p.id, p]));
 }
 
-function localDay(d = new Date()) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** The day `d` falls on in `zone`, or in the zone the app runs in. */
+function localDay(d = new Date(), zone) {
+  if (!zone) return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
 }
 
 function simplify(t, payees) {
@@ -42,21 +44,44 @@ export async function listTransactions({ accountId, from, to }) {
   return all.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export const actualSurface = () => {
+/**
+ * @param {object} [options]
+ * @param {(user: string) => string | undefined} [options.timeZone]  Each user's IANA time zone, from Actual's user settings.
+ * @param {typeof fetch} [options.fetch]  How features reach ntfy.sh. Dev mode passes a fake.
+ * @param {Map | object} [options.secretStore]  Where users' ntfy tokens are kept.
+ */
+export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
   const graft = surface({
     name: "Actual Budget",
     about:
       "Actual is an envelope budgeting app: every dollar of income is assigned to a category each month. " +
       "All money amounts are integers in cents: -1250 means $12.50 spent, 300000 means $3,000.00 received. " +
-      "Dates are strings: days are \"YYYY-MM-DD\", months are \"YYYY-MM\". On-budget accounts feed the budget; " +
+      "Dates are strings: days are \"YYYY-MM-DD\", months are \"YYYY-MM\". Actual stores no currency: show amounts with " +
+      "the symbol the user uses ($ in the sample budget). On-budget accounts feed the budget; " +
       "off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.",
-    version: "0.2.0",
+    version: "0.3.0",
     schedule: true,
+    timeZone,
+    network: ["ntfy.sh"],
+    secrets: {
+      ntfy: {
+        domain: "ntfy.sh",
+        does:
+          "Your ntfy access token (tk_...), for push notifications to your phone through ntfy.sh. " +
+          "Send to `https://ntfy.sh/<topic>` with the message as the body; ntfy's own headers (Title, Priority, Tags, Click) work. " +
+          "The user stores the token in Actual's settings.",
+      },
+    },
+    ...(fetch && { fetch }),
+    ...(secretStore && { secretStore }),
     capabilities: {
       "app.today": {
         does: "Today's date: { day: \"YYYY-MM-DD\", month: \"YYYY-MM\" }. The same as graft.time.now; kept for older features.",
         scope: READ,
-        run: () => ({ day: localDay(graft.now()), month: localDay(graft.now()).slice(0, 7) }),
+        run: (_, { user }) => {
+          const day = localDay(graft.now(), timeZone?.(user));
+          return { day, month: day.slice(0, 7) };
+        },
       },
       "accounts.list": {
         does:
@@ -113,7 +138,8 @@ export const actualSurface = () => {
       "transactions.add": {
         does:
           "Add a transaction to an account. Returns { ok: true }. payeeName reuses the payee with that name if one exists, " +
-          "otherwise creates it. Leave categoryId out for off-budget accounts.",
+          "otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). " +
+          "Leave categoryId out for off-budget accounts.",
         scope: "transactions:write",
         input: { accountId: "string", date: "string", amount: "number", payeeName: "string?", categoryId: "string?", notes: "string?", cleared: "boolean?" },
         run: async ({ accountId, date, amount, payeeName, categoryId, notes, cleared = true }) => {
@@ -123,13 +149,18 @@ export const actualSurface = () => {
         },
       },
       "transactions.update": {
-        does: "Change fields of a transaction. Returns { ok: true }. To remove its category, pass clearCategory: true.",
+        does:
+          "Change fields of a transaction. Returns { ok: true }. To remove its category, pass clearCategory: true. " +
+          "payeeId must be a payee from payees.list: this surface can't create or change transfers.",
         scope: "transactions:write",
         input: { id: "string", date: "string?", amount: "number?", payeeId: "string?", categoryId: "string?", clearCategory: "boolean?", notes: "string?", cleared: "boolean?" },
         run: async ({ id, date, amount, payeeId, categoryId, clearCategory, notes, cleared }) => {
           if (clearCategory && categoryId) throw new Error("Pass either categoryId or clearCategory, not both");
           if (clearCategory) categoryId = null;
           if (amount !== undefined && !Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
+          if (payeeId !== undefined && (await payeeIndex()).get(payeeId)?.transfer_acct) {
+            throw new Error("That payee is a transfer to another account, and this surface can't create or change transfers. Use a payee from payees.list.");
+          }
           const fields = Object.fromEntries(
             Object.entries({ date, amount, payee: payeeId, category: categoryId, notes, cleared }).filter(([, v]) => v !== undefined),
           );
@@ -188,7 +219,9 @@ export const actualSurface = () => {
         means:
           "Transactions from the bank are about to be imported, before any payee is created. Payload: " +
           "`{ accountId, accountName, transactions: [{ date, amount, payee_name, imported_payee, imported_id, cleared }] }`. " +
-          "Change payee_name to an existing payee's name to file a transaction under it; leave out a transaction to skip it.",
+          "To change any of them, return the full list: transactions you leave out are skipped. Each keeps its imported_id; " +
+          "you may change payee_name, date, amount, cleared and notes, and add no transactions. payee_name is matched to an " +
+          "existing payee's exact name; any other name creates a new payee. If Actual can't accept the list, it imports the original.",
         scope: "transactions:write",
         changes: { transactions: "array" },
       },

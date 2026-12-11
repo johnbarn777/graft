@@ -1,6 +1,6 @@
 /** Render a surface's contract as GRAFT.md: the whole API, for people and coding agents. */
 export function renderGuide(contract, renderShape) {
-  const { name, about, version, spec, capabilities, events, builtins, network, secrets = [], before = [] } = contract;
+  const { name, about, version, spec, capabilities, events, builtins, network, secrets = [], before = [], limits = null } = contract;
   const example = capabilities[0];
   const exampleCall = example ? `await graft.${example.name}(${Object.keys(example.input).length ? "{ /* … */ }" : ""})` : "null";
   const exampleScopes = example ? [example.scope] : [];
@@ -46,10 +46,11 @@ export const on = {${hostEvents[0] ? `\n  "${hostEvents[0].name}": async (payloa
 - Capabilities are async: always \`await\` them. Inputs and results are plain JSON.
 - A command is \`{ does, input, run }\`, or just an async function, which takes any input. Declare \`input\` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
 - There is no \`fetch\`, \`require\`, \`import\`, file system, or timers. ${hasNet ? "For the network, use `graft.net.fetch` with domains you declare in `network`." : "There is no network access on this surface."}
-- For the current date, use \`graft.time.now()\`: the sandbox's own clock may not be in the user's time zone.
+- For the current date and hour, use \`graft.time.now()\`: the sandbox's own clock may not be in the user's time zone.
+- The sandbox is standard JavaScript without \`Intl\`: \`toLocaleString\` doesn't localize, so format numbers and dates yourself.
 - To remember things between runs (settings, learned data), use \`graft.storage\`, not ${name}'s own data.
 - \`console.log\` works; output goes to the feature's log.
-- Each command or event handler has a time and memory limit. Keep work small.
+- ${limits ? `Each command or event handler may run ${limits.ms / 1000} s, use ${limits.memoryMB} MB and make ${limits.calls} calls (${name} may set other limits for a feature).` : "Each command or event handler has a time and memory limit."} Keep work small.
 - Your feature acts as the user who installed it, and sees only what they can see.
 - When several features handle the same event, they run one at a time, in install order.
 
@@ -68,14 +69,14 @@ Available to every feature, with no \`needs\` entry.
 | Call | What it does | Input |
 | --- | --- | --- |
 ${builtins.map(row).join("\n")}
-${hasNet ? `\n**Network:** ${name} allows ${network.map((d) => `\`${d}\``).join(", ")}. Only HTTPS on the default port. Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. Network access is never granted by "*": the user grants each domain.\n` : ""}${secrets.length ? `\n**Secrets:** keys the user stores with ${name}. List the ones you use in \`secrets\`, and pass \`secret: "<name>"\` to \`graft.net.fetch\`: ${name} adds the key to that request, in the header below, and only for the secret's own domain. Don't set that header yourself. Your feature never sees the key: if a response repeats it, it reads \`[secret]\`. If the user hasn't stored it yet, the request fails and says so. The user grants each secret as \`"secret:<name>"\`, never by "*".\n\n| Secret | What it is | Sent only to | Header |\n| --- | --- | --- | --- |\n${secrets.map((s) => `| \`${s.name}\` | ${s.does} | \`${s.domain}\` | \`${s.header}\` |`).join("\n")}\n` : ""}
+${hasNet ? `\n**Network:** ${name} allows ${network.map((d) => `\`${d}\``).join(", ")}. Only HTTPS on the default port. Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. Network access is never granted by "*": the user grants each domain.\n` : ""}${secrets.length ? `\n**Secrets:** keys the user stores with ${name}. List the ones you use in \`secrets\`, and pass \`secret: "<name>"\` to \`graft.net.fetch\`: ${name} adds the key to that request, in the header below, and only for the secret's own domain. Don't set that header yourself. Your feature never sees the key: if a response repeats it, it reads \`[secret]\`. If the user hasn't stored it yet, \`graft.net.fetch\` throws an error that says so, and nothing is sent. The user grants each secret as \`"secret:<name>"\`, never by "*".\n\n| Secret | What it is | Sent only to | Header |\n| --- | --- | --- | --- |\n${secrets.map((s) => `| \`${s.name}\` | ${s.does} | \`${s.domain}\` | \`${s.header}\` |`).join("\n")}\n` : ""}
 ## Events
 
 ${hostEvents.length ? `| Event | What it means |\n| --- | --- |\n${hostEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}` : "This surface has no app events yet."}
 ${timeEvents.length ? `\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires once, not once per missed period: compare \`previous\` with the current period to catch up. Delivery is at most once: a handler that fails is not retried, so keep track of finished work in \`graft.storage\`.\n\n| Event | When |\n| --- | --- |\n${timeEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}\n` : ""}${before.length ? `
 ## Before hooks
 
-These run before ${name} does something, and can stop it or change it. Add a handler to \`on\` under the name below; the user must grant its scope. Return nothing to let it go ahead, \`{ veto: "why" }\` to stop it (features after yours don't run), or \`{ change: { ... } }\` with new values for the fields under "Can change". ${name} checks a change like any input: other fields, unknown fields or wrong types make it ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and each sees the changes made before it. Keep them quick: ${name} is waiting.
+These run before ${name} does something, and can stop it or change it. Add a handler to \`on\` under the name below; the user must grant its scope (no \`needs\` entry). Return nothing to let it go ahead, \`{ veto: "why" }\` to stop it (features after yours don't run), or \`{ change: { ... } }\` with new values for the fields under "Can change". A value you give replaces the old one whole: to change one item in a list, return the full list. ${name} checks a change like any input: other fields, unknown fields or wrong types make it ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and each sees the changes made before it. Keep them quick: ${name} is waiting.
 
 | Handler | What is about to happen | Can change | Scope |
 | --- | --- | --- | --- |

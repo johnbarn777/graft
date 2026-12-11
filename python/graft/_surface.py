@@ -201,6 +201,7 @@ class Surface:
             "network": list(self.network),
             "secrets": [{"name": k, "does": s["does"], "domain": s["domain"], "header": s["header"]}
                         for k, s in self.secret_specs.items()],
+            "limits": {"ms": self.limits["ms"], "memoryMB": self.limits["memory_mb"], "calls": self.limits["calls"]},
         }
 
     @property

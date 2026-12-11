@@ -167,6 +167,7 @@ class Surface {
       builtins: Object.entries(this.builtins).map(([name, b]) => ({ name, does: b.does, input: b.input })),
       network: this.network,
       secrets: Object.entries(this.secretSpecs).map(([name, s]) => ({ name, does: s.does, domain: s.domain, header: s.header })),
+      limits: { ...this.limits },
     };
   }
 

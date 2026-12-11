@@ -29,7 +29,8 @@
               "at": "2026-12-31T20:00:00.000Z",
               "day": "2027-01-01",
               "month": "2027-01",
-              "timeZone": "Asia/Tokyo"
+              "timeZone": "Asia/Tokyo",
+              "hour": "05"
             }
           }
         },
@@ -41,7 +42,8 @@
               "at": "2026-12-31T20:00:00.000Z",
               "day": "2026-12-31",
               "month": "2026-12",
-              "timeZone": "America/Los_Angeles"
+              "timeZone": "America/Los_Angeles",
+              "hour": "12"
             }
           }
         }
@@ -353,8 +355,8 @@
         {
           "describe": {
             "includes": [
-              "The current time in the user's time zone",
-              "in the user's time zone: `day`/`month`"
+              "day, month and hour are in the user's time zone; at is UTC",
+              "in the user's time zone except `at` (UTC)"
             ]
           }
         }

@@ -41,10 +41,11 @@ export const on = {
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
 - A command is `{ does, input, run }`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
 - There is no `fetch`, `require`, `import`, file system, or timers. There is no network access on this surface.
-- For the current date, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
+- For the current date and hour, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
+- The sandbox is standard JavaScript without `Intl`: `toLocaleString` doesn't localize, so format numbers and dates yourself.
 - To remember things between runs (settings, learned data), use `graft.storage`, not Notes's own data.
 - `console.log` works; output goes to the feature's log.
-- Each command or event handler has a time and memory limit. Keep work small.
+- Each command or event handler may run 5 s, use 32 MB and make 1000 calls (Notes may set other limits for a feature). Keep work small.
 - Your feature acts as the user who installed it, and sees only what they can see.
 - When several features handle the same event, they run one at a time, in install order.
 
@@ -65,7 +66,7 @@ Available to every feature, with no `needs` entry.
 
 | Call | What it does | Input |
 | --- | --- | --- |
-| `graft.time.now` | The current time in the user's time zone: { at, day: "YYYY-MM-DD", month: "YYYY-MM", timeZone }. Use this instead of new Date(), which may be UTC. | — |
+| `graft.time.now` | The current time: { at, day: "YYYY-MM-DD", month: "YYYY-MM", hour: "HH", timeZone }. day, month and hour are in the user's time zone; at is UTC (ISO 8601). Use this instead of new Date(), which may be UTC. | — |
 | `graft.storage.get` | Read a value this feature saved, or null. | `{ key: string }` |
 | `graft.storage.set` | Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature. | `{ key: string, value: any }` |
 | `graft.storage.delete` | Delete a saved key. | `{ key: string }` |

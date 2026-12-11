@@ -107,6 +107,71 @@ quota, request concurrency caps, schedule state that survives restarts, an
 unambiguous storage namespace, leak fixes, audit destinations) each have a
 regression test.
 
+## Follow-up: Graft Protocol 0.3
+
+0.3 added command input shapes, host-held secrets, before hooks and per-user
+time zones. To check each one fixes what it was meant to, three fresh agents
+each built one feature from the 0.3 GRAFT.md, the runner and the request
+text alone, with the same rules as before. Actual's surface gained ntfy.sh
+network access, an `ntfy` secret, and a time zone for the sample user before
+they started. The agents ran in parallel and didn't see each other's work.
+
+| Request | Tests | Feature | Dev-mode runs | Verified outcome | As the request asked? |
+| --- | --- | --- | --- | --- | --- |
+| [#9362](https://github.com/actualbudget/actual/issues/9362) Defer a prepaid expense, v2 | Command inputs | [9362-defer-prepaid-v2.js](features/9362-defer-prepaid-v2.js) | 15 (10 of the feature itself) | A mistyped `months` is refused before the feature runs; 12 × $100 of Insurance, Oct 2026 – Sep 2027; Checking untouched; rerun adds nothing; undo restores every month | Partly. Adds preview, undo and a list. Still offsetting entries, not a real transfer: the surface can't create accounts, transfers or deletions. |
+| [#8768](https://github.com/actualbudget/actual/issues/8768) Learn payees, v2 | Before hooks | [8768-payee-learning-v2.js](features/8768-payee-learning-v2.js) | 12 | 4 bank imports filed under existing payees **before** import: not one payee created (v1 created them, then merged them away); a stored regex mapping wins on the next sync | Yes, now before import as asked; adds user mappings and regex. No "create a rule?" prompt: no UI or rules capability. |
+| [#9400](https://github.com/actualbudget/actual/issues/9400) Tell me when something needs attention | Secrets, time zones | [9400-attention-push.js](features/9400-attention-push.js) | 16 | One digest through ntfy at 09:00 in the user's zone (Pacific/Pago_Pago), with the token added by Actual and never seen by the feature or the audit log; no repeat later that day or the next | Partly. Push, per-type toggles, a badge count as a command, new-import alerts. No real icon badge, settings page, schedules or deep links: features can't touch the UI, and the surface has no schedules. |
+
+**Totals:** 3 of 3 solve the core problem, and 4 new independent checks pass
+(12 of 12 in all). 43 dev-mode runs; the first run of each feature worked for
+#8768 and #9362, not for #9400 (the default grant has no network). Zero changes
+to Actual.
+
+**What the agents found, and what was done:**
+
+- **A wrong line in Graft's own GRAFT.md.** `time.now` said "the current time
+  in the user's time zone", but `at` is UTC and there was no hour. A handler
+  outside `every.hour` couldn't tell the user's hour; the #9400 agent worked
+  out the UTC offset from hourly ticks. Fixed in both SDKs: `time.now` returns
+  `hour`, and says `at` is UTC.
+- **A side door in Actual's surface.** `transactions.update` with a transfer
+  payee's id silently made a linked transfer, creating a transaction in a
+  second account. It's nothing the user couldn't do in Actual, but nothing in
+  the contract said so. Now refused, with an error saying the surface can't
+  make transfers. `transactions.add` says an account's name makes an ordinary
+  payee.
+- **Before-hook text that invited a mistake.** "Leave out a transaction to
+  skip it" made it easy to drop transactions while renaming one. GRAFT.md now
+  says a changed value replaces the old one whole, so return the full list;
+  Actual's text says which fields may change, that `imported_id` is how
+  transactions are matched, and how `payee_name` is matched.
+- **Unstated limits and built-ins.** GRAFT.md now states the time, memory and
+  call limits (also in the contract as `limits`), that there's no `Intl`, that
+  a before hook needs no `needs` entry, and that a missing secret makes
+  `net.fetch` throw.
+- **Dev mode.** The simulated ntfy refused anonymous posts, which ntfy.sh
+  accepts, and `try.js` listed refused notifications as sent and exited 0
+  after failed scheduled runs. All fixed. `try.js` also gained `--sync-after`
+  (run a command, then sync: the only way to see a stored mapping act),
+  `--tick day`T`hour`, input for `--after`, a diff of what before hooks
+  changed, and a header that says ids change between runs and how to grant
+  network and secrets.
+- **Still open:**
+  - Several steps in one dev-mode run (defer, rerun, undo) still needs a
+    scratch harness, and `try.js` doesn't show balances afterwards. Both are
+    phase 7 inputs.
+  - A secret can't be optional: a feature that could post to a public ntfy
+    topic must still be granted the key. Now an open question in SPEC.md.
+  - #9362 v2, re-run by payee alone, asks which payment is meant, because
+    its own monthly entries carry the same payee. Nothing is doubled.
+  - Actual's surface has no accounts, transfers, deletions, schedules or
+    rules, and the 9400 feature still carries its UTC-offset workaround,
+    which is no longer needed.
+- **Time zones and Actual's clock.** Actual leaves future-dated entries out
+  of its balances, judged by the server's clock. A user ahead of the server
+  would see that day's entries missing. The sample user is in UTC−11 for that
+  reason; Actual would have to compute "today" per user to fix it.
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

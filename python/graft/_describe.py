@@ -11,16 +11,27 @@ import json
 from ._shape import render_shape
 
 
+def _num(n) -> str:
+    """A number as JavaScript's String(n) writes it: 5, not 5.0."""
+    return str(int(n)) if float(n).is_integer() else repr(float(n))
+
+
 def render_guide(contract: dict) -> str:
     name, about, version, spec = contract["name"], contract["about"], contract["version"], contract["spec"]
     capabilities, events, builtins, network = (
         contract["capabilities"], contract["events"], contract["builtins"], contract["network"])
     secrets = contract.get("secrets") or []
     hooks = contract.get("before") or []
+    limits = contract.get("limits")
+    limits_rule = (
+        f"Each command or event handler may run {_num(limits['ms'] / 1000)} s, use {_num(limits['memoryMB'])} MB and make "
+        f"{_num(limits['calls'])} calls ({name} may set other limits for a feature)."
+        if limits else "Each command or event handler has a time and memory limit."
+    )
     hooks_note = (
         "\n## Before hooks\n\n"
         f"These run before {name} does something, and can stop it or change it. Add a handler to `on` under the "
-        "name below; the user must grant its scope. Return nothing to let it go ahead, `{ veto: \"why\" }` to stop "
+        "name below; the user must grant its scope (no `needs` entry). Return nothing to let it go ahead, `{ veto: \"why\" }` to stop "
         "it (features after yours don't run), or `{ change: { ... } }` with new values for the fields under "
         f'"Can change". {name} checks a change like any input: other fields, unknown fields or wrong types make it '
         "ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and "
@@ -71,7 +82,7 @@ def render_guide(contract: dict) -> str:
         f"\n**Secrets:** keys the user stores with {name}. List the ones you use in `secrets`, and pass "
         f'`secret: "<name>"` to `graft.net.fetch`: {name} adds the key to that request, in the header below, and '
         "only for the secret's own domain. Don't set that header yourself. Your feature never sees the key: if a "
-        "response repeats it, it reads `[secret]`. If the user hasn't stored it yet, the request fails and says so. "
+        "response repeats it, it reads `[secret]`. If the user hasn't stored it yet, `graft.net.fetch` throws an error that says so, and nothing is sent. "
         'The user grants each secret as `"secret:<name>"`, never by "*".\n\n'
         "| Secret | What it is | Sent only to | Header |\n| --- | --- | --- | --- |\n"
         + "\n".join(f"| `{s['name']}` | {s['does']} | `{s['domain']}` | `{s['header']}` |" for s in secrets) + "\n"
@@ -131,10 +142,11 @@ export const on = {{{first_event}}};
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
 - A command is `{{ does, input, run }}`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
 - There is no `fetch`, `require`, `import`, file system, or timers. {network_rule}
-- For the current date, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
+- For the current date and hour, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
+- The sandbox is standard JavaScript without `Intl`: `toLocaleString` doesn't localize, so format numbers and dates yourself.
 - To remember things between runs (settings, learned data), use `graft.storage`, not {name}'s own data.
 - `console.log` works; output goes to the feature's log.
-- Each command or event handler has a time and memory limit. Keep work small.
+- {limits_rule} Keep work small.
 - Your feature acts as the user who installed it, and sees only what they can see.
 - When several features handle the same event, they run one at a time, in install order.
 
