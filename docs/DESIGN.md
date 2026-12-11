@@ -17,11 +17,11 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval | `npm test`: 219 tests, 175 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 175 of 175; `python -m unittest discover -s python/tests`: 25 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval | `npm test`: 220 tests, 176 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime | `python python/conformance_runner.py`: 176 of 176; `python -m unittest discover -s python/tests`: 25 tests |
 | Spec | `graft/0.3` draft, sections 1–9; all 4 0.3 items done and each proven by a fresh-agent build | [SPEC.md](SPEC.md) |
-| Conformance suite | 175 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 175, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 104 of 104 for Node (ad hoc), 66 of 66 for Python (a standing test, `python/tests/test_mutations.py`) |
-| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) and one with approval (#5651 v2) | `node examples/actual-budget/verify.js`: 14 of 14 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
+| Conformance suite | 176 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 176, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 108 of 108 for Node (ad hoc), 68 of 68 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) and one with approval (#5651 v2) | `node examples/actual-budget/verify.js`: 15 of 15 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
 
@@ -225,7 +225,7 @@ Kept here for the next SDK (Go, Rust…), which will hit the same questions:
 - **Still open:** a timing-free CPU-limit case, and a Python-side
   `graft try` (folds into phase 7).
 
-#### Phase 6: Graft Protocol 0.3 (done: the four items below and the three in the 2026-12-09 table, then a fresh-agent build with approval, #5651 v2; its friction is in RESULTS.md and not yet fixed)
+#### Phase 6: Graft Protocol 0.3 (done: the four items below and the three in the 2026-12-09 table, then a fresh-agent build with approval, #5651 v2, and the fixes for what it found)
 
 Candidates are the open questions in SPEC.md. Do them in this order, because it
 follows the friction agents actually hit:
@@ -356,7 +356,7 @@ order above, this is newer.
 | --- | --- | --- |
 | Installed features survive a restart | Done: `restore()`, `uninstall(id)`, `cases/restart.json` (9) | A restarted host runs them again with the same grants |
 | Record a hash and origin per install, also in audit entries | Done: `cases/provenance.json` (6) | An audit entry says which code ran |
-| Human approval for single writes (capabilities marked read, write, destructive) | Done: `effect`, `approve`, `approvals()`, `cases/approvals.json` (15); Actual's merges need a yes | The call fails with "waiting for approval" and succeeds on retry. It never waits inside a run |
+| Human approval for single writes (capabilities marked read, write, destructive) | Done: `effect`, `approve`, `approvals()`, `cases/approvals.json` (16); Actual's merges need a yes | The call fails with "waiting for approval" and succeeds on retry. It never waits inside a run |
 | `graft try` never touches real data | Phase 7 | The shared runner only uses sample data |
 | MCP server for a surface | Phase 9, moved ahead of phase 8 | An agent can read the guide, try and request install; a person approves grants |
 | Surface generator from code, OpenAPI or MCP | New, before phase 11 | A generated Actual surface is compared with the hand-written one |

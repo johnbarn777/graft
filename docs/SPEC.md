@@ -262,16 +262,20 @@ is time-limited:
 
 - With no approval for this exact call (same feature, capability and input,
   compared as JSON with sorted keys), the host MUST create one, `waiting`,
-  and fail the call with an error that says it is waiting for approval and
-  to run the same command with the same input again once approved. Asking
-  again while one is waiting MUST NOT create another.
+  and fail the call with an error that contains `waiting for approval` and
+  says to run the same command with the same input again once approved.
+  Asking again while one is waiting MUST NOT create another.
 - The host lists approvals (`approvals(user)`: id, user, feature, featureId,
   featureHash, capability, does, input, status, at, expiresAt), and a person
   answers with `approve(id)` or `deny(id)`.
 - An `approved` call goes through once: the approval is used up before the
   capability runs.
-- A `denied` call fails with an error saying the user said no, and the
+- A `denied` call fails with an error that contains `said no`, and the
   capability doesn't run.
+- These errors say "the user", not the user's id: they are shown to the
+  person and read by the feature, and an id reads as a name. They don't
+  repeat the input, which stays out of the audit log; the host shows it with
+  the approval.
 - Approvals expire 24 hours after they were asked for, by the surface's
   clock. At most 20 MAY wait per user; past that, calls fail and say so.
 - Uninstalling a feature drops its approvals. Approvals MAY be lost on
@@ -279,7 +283,9 @@ is time-limited:
 
 A yes is used only by a call made again: an event handler isn't run again by
 the host, so a feature that does destructive work on an event SHOULD also
-offer a command that does the same.
+offer a command that does the same. A feature MAY catch the waiting error
+to undo an earlier step of its own, and SHOULD then throw it again, so the
+run ends with it. GRAFT.md says all of this to the feature's author.
 
 ## 7. Events
 
@@ -510,7 +516,9 @@ starts from GRAFT.md alone has built an Actual feature on each.
   need a person's yes for each call (default `destructive`). The call fails
   "waiting for approval" and goes through once when retried after a yes
   (section 6, Approval). The contract gained `effect` and `approval` per
-  capability; audit entries gained `approval`.
+  capability; audit entries gained `approval`. A fresh agent's build then
+  fixed the errors' wording (they named the user by id) and GRAFT.md's text:
+  the exact words to match, catching to undo, and calls from event handlers.
 - **Installed features survive a restart:** each install is saved in the
   host's store, and `restore()` runs them again after a restart with the same
   ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
@@ -540,7 +548,11 @@ run one at a time in install order.
   restarts often loses waiting calls; the feature asks again on its next run.
 - **Approval from event handlers:** a yes is used only when the same call is
   made again. A feature that merges on an event and has no command to rerun
-  (Actual #8768 v1) never uses its yes.
+  (Actual #8768 v1) never uses its yes. A fresh agent (#5651 v2) worked
+  around it by asking from the handler and using the yes from a command.
+- **Asking before a call that would fail:** approval is checked before the
+  capability runs, so a call the capability will refuse (Actual's merge of two
+  different amounts) still asks, and fails only after the yes.
 
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.

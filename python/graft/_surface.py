@@ -279,12 +279,12 @@ class Surface:
             del self._approvals[found["id"]]
             return
         if found and found["status"] == "denied":
-            raise Refusal(f'{feature.user} said no to "{capability}" with this input (approval {found["id"]}), so it '
+            raise Refusal(f'The user said no to "{capability}" with this input (approval {found["id"]}), so it '
                           "didn't run. Don't try it again; tell the user, and ask what they want instead")
         if not found:
             waiting = sum(1 for a in self._approvals.values() if a["user"] == feature.user and a["status"] == "waiting")
             if waiting >= APPROVALS_WAITING:
-                raise Refusal(f'"{capability}" needs {feature.user}\'s approval, and {APPROVALS_WAITING} calls are already '
+                raise Refusal(f'"{capability}" needs the user\'s approval, and {APPROVALS_WAITING} calls are already '
                               "waiting for it. Ask them to approve or deny those first")
             now = self.now()
             id = f"a{self._next_approval}"
@@ -296,7 +296,7 @@ class Surface:
                 "_key": key, "_expires": (now + timedelta(hours=APPROVAL_HOURS)).timestamp(),
             }
             entry["approval"] = id
-        raise Refusal(f'"{capability}" is waiting for approval ({entry["approval"]}): it needs {feature.user}\'s yes '
+        raise Refusal(f'"{capability}" is waiting for approval ({entry["approval"]}): it needs the user\'s yes '
                       f"each time, so it didn't run. {self.name} has asked them. Stop here; once they approve, run the "
                       "same command with the same input again")
 

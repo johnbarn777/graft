@@ -234,6 +234,26 @@ const checks = {
     return "after two noes nothing merged, both amounts are as they were, and neither pair is offered again";
   },
 
+  async "transactions.merge with amount: nothing changes while it waits"(graft, app) {
+    await app.bankSync();
+    const [pending, posted] = (await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01").sort((a, b) => b.amount - a.amount);
+    const f = await graft.install(
+      `export const needs = ["transactions.merge"];\nexport const commands = { merge: (i) => graft.transactions.merge(i) };`,
+      { user: USER, grant: ["*"] },
+    );
+    const input = { firstId: pending.id, secondId: posted.id, amount: posted.amount };
+    const bare = { firstId: pending.id, secondId: posted.id };
+    await assert.rejects(f.run("merge", bare), WAITING);
+    for (const a of graft.approvals(USER)) graft.approve(a.id);
+    await assert.rejects(f.run("merge", bare), /amounts differ\. Pass amount/);
+    await assert.rejects(f.run("merge", input), WAITING);
+    const amounts = async () => (await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01").map((t) => t.amount).sort((a, b) => a - b);
+    assert.deepEqual(await amounts(), [-5040, -4200], "a waiting merge changes no amount");
+    assert.equal(await approveAndRerun(graft, f, "merge", input), 1);
+    assert.deepEqual(await amounts(), [-5040], "one call merged them at the tipped amount");
+    return "differing amounts without amount say what to pass (after a yes); while waiting both amounts stay; after one yes, one call merges at $50.40";
+  },
+
   async "8768 + 5651 together on one sync"(graft, app) {
     await graft.install(await read("8768-payee-learning.js"), { user: USER, grant: ["*"] });
     await graft.install(await read("5651-tip-merge.js"), { user: USER, grant: ["*"] });

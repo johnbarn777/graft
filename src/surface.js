@@ -248,11 +248,11 @@ class Surface {
       return;
     }
     if (found?.status === "denied") {
-      throw new Refusal(`${feature.user} said no to "${capability}" with this input (approval ${found.id}), so it didn't run. Don't try it again; tell the user, and ask what they want instead`);
+      throw new Refusal(`The user said no to "${capability}" with this input (approval ${found.id}), so it didn't run. Don't try it again; tell the user, and ask what they want instead`);
     }
     if (!found) {
       if ([...this.#approvals.values()].filter((a) => a.user === feature.user && a.status === "waiting").length >= APPROVALS_WAITING) {
-        throw new Refusal(`"${capability}" needs ${feature.user}'s approval, and ${APPROVALS_WAITING} calls are already waiting for it. Ask them to approve or deny those first`);
+        throw new Refusal(`"${capability}" needs the user's approval, and ${APPROVALS_WAITING} calls are already waiting for it. Ask them to approve or deny those first`);
       }
       const now = this.now();
       const id = `a${this.#nextApproval++}`;
@@ -262,7 +262,7 @@ class Surface {
       });
       entry.approval = id;
     }
-    throw new Refusal(`"${capability}" is waiting for approval (${entry.approval}): it needs ${feature.user}'s yes each time, so it didn't run. ${this.name} has asked them. Stop here; once they approve, run the same command with the same input again`);
+    throw new Refusal(`"${capability}" is waiting for approval (${entry.approval}): it needs the user's yes each time, so it didn't run. ${this.name} has asked them. Stop here; once they approve, run the same command with the same input again`);
   }
 
   /**

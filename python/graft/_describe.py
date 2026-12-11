@@ -80,10 +80,13 @@ def render_guide(contract: dict) -> str:
     several = sum(1 for c in capabilities if c.get("approval")) > 1
     approval_note = (
         f"\n**Approval:** {approved} {'need' if several else 'needs'} the user's yes for each call. A call doesn't "
-        "wait for it: the first one throws an error saying it is waiting for approval, and nothing happens. Don't "
-        "catch that error; let your command end, so the user sees it. Once they approve, running the same command "
-        "with exactly the same input goes through, once. If they say no, the call throws an error saying so: don't "
-        "try again.\n"
+        'wait for it: the first one throws an error containing "waiting for approval", and nothing happens. '
+        "The user is shown the call and its input. Let that error end your command, so the user sees it; if "
+        "you catch it to undo an earlier step, throw it again. Once they approve, the same call with exactly "
+        "the same input goes through, once: run the same command with the same input again. A call from an "
+        "event handler asks too, but the handler isn't run again, so its yes is used only when a command "
+        'makes the same call. If they say no, the call throws an error containing "said no": don\'t make that '
+        "call again.\n"
         if approved else ""
     )
     net_note = (

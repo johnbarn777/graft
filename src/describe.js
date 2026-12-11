@@ -63,7 +63,7 @@ ${capabilities.map((c) => `| \`graft.${c.name}\` | ${c.does}${c.approval ? " **N
 
 Input types: \`string\`, \`number\`, \`boolean\`, \`object\`, \`array\`, \`any\`. A \`?\` marks an optional field. Unknown fields are rejected.
 ${approved.length ? `
-**Approval:** ${approved.map((c) => `\`graft.${c.name}\``).join(", ")} ${approved.length > 1 ? "need" : "needs"} the user's yes for each call. A call doesn't wait for it: the first one throws an error saying it is waiting for approval, and nothing happens. Don't catch that error; let your command end, so the user sees it. Once they approve, running the same command with exactly the same input goes through, once. If they say no, the call throws an error saying so: don't try again.
+**Approval:** ${approved.map((c) => `\`graft.${c.name}\``).join(", ")} ${approved.length > 1 ? "need" : "needs"} the user's yes for each call. A call doesn't wait for it: the first one throws an error containing "waiting for approval", and nothing happens. The user is shown the call and its input. Let that error end your command, so the user sees it; if you catch it to undo an earlier step, throw it again. Once they approve, the same call with exactly the same input goes through, once: run the same command with the same input again. A call from an event handler asks too, but the handler isn't run again, so its yes is used only when a command makes the same call. If they say no, the call throws an error containing "said no": don't make that call again.
 ` : ""}
 ## Built-ins
 

@@ -17,6 +17,7 @@
 //   node try.js with no feature also rewrites GRAFT.md from the surface.
 //   Calls marked "Needs the user's approval each time" in GRAFT.md wait for a yes: the output lists them.
 //   --approve says yes as the user would, then runs the same command again with the same input (up to 5 times).
+//   --deny says no as the user would, then runs the same command again once, so you see what the feature does with a no.
 //   An event handler isn't run again: a yes is only used by a command that makes the same call again.
 //   Exit code 1 if anything failed: install, a command, a before hook, an event handler or a notification.
 //   flags, anywhere: --grant scope,scope (default "*": every scope, never network or secrets; add them: --grant "*,net:ntfy.sh,secret:ntfy")   --give-back ["why"] --request <issue url> (print a proposal for maintainers)
@@ -41,6 +42,8 @@ const request = flag("--request", true);
 const tick = flag("--tick", true);
 const after = flag("--after", true);
 const approve = flag("--approve", false);
+const deny = flag("--deny", false);
+if (approve && deny) throw new Error("Pass --approve or --deny, not both.");
 const [file, command, json] = args;
 const show = (label, value) => console.log(`\n## ${label}\n` + (typeof value === "string" ? value : JSON.stringify(value, null, 2)));
 
@@ -79,11 +82,12 @@ try {
           return;
         } catch (error) {
           show(`"${name}" failed${label}`, error.message);
-          if (!approve || !waiting().length || round === 5) {
+          if (!(approve || (deny && round === 0)) || !waiting().length || round === 5) {
             exitCode = 1;
             return;
           }
-          show("Approved, as the user would (--approve); running it again", waiting().map((a) => graft.approve(a.id)).map(({ capability, input }) => ({ capability, input })));
+          if (deny) show("Refused, as the user would (--deny); running it again", waiting().map((a) => graft.deny(a.id)).map(({ capability, input }) => ({ capability, input })));
+          else show("Approved, as the user would (--approve); running it again", waiting().map((a) => graft.approve(a.id)).map(({ capability, input }) => ({ capability, input })));
         }
       }
     };
@@ -100,10 +104,12 @@ try {
         if (fired.some((d) => !d.ok)) exitCode = 1;
       }
     }
-    if (typeof after === "string") await runCommand(after, afterInput ? JSON.parse(afterInput) : {}, " (after time passed)");
+    if (typeof after === "string") await runCommand(after, afterInput ? JSON.parse(afterInput) : {}, typeof tick === "string" ? " (after time passed)" : " (--after)");
     if (waiting().length) {
       show("Waiting for the user's approval", waiting().map(({ capability, input }) => ({ capability, input })));
-      console.log(approve ? "Only a command that makes the same call again uses a yes." : "Add --approve to say yes as the user and run the command again.");
+      console.log(command || typeof after === "string"
+        ? (approve || deny ? "Only a command that makes the same call again uses an answer." : "Add --approve (or --deny) to answer as the user and run the command again.")
+        : "An event handler isn't run again: add a command that makes the same call, with --approve or --deny, to see the answer used.");
     }
     if (app.sent.length) {
       show("Notifications to ntfy.sh (simulated)", app.sent.map(({ url, headers, body, authorized, status }) => ({

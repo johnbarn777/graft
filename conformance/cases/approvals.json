@@ -334,6 +334,66 @@
       "spec": "6, Approval"
     },
     {
+      "name": "approval errors say \"the user\", not the user's id, and don't repeat the input",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "user": "maria-7",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "secret-note-91"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "the user's yes"
+            ],
+            "errorExcludes": [
+              "maria-7",
+              "secret-note-91"
+            ]
+          }
+        },
+        {
+          "deny": "#1",
+          "expect": {
+            "resultMatches": {
+              "status": "denied"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "secret-note-91"
+          },
+          "expect": {
+            "error": [
+              "the user said no"
+            ],
+            "errorExcludes": [
+              "maria-7",
+              "secret-note-91"
+            ]
+          }
+        },
+        {
+          "audit": {
+            "nowhere": "secret-note-91"
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
       "name": "an approval is for the feature that asked, not another one making the same call",
       "steps": [
         {
@@ -1238,7 +1298,10 @@
             "includes": [
               "| `graft.note.wipe` | Delete a note for good. **Needs the user's approval each time.** |",
               "**Approval:** `graft.note.wipe` needs the user's yes for each call",
-              "Don't catch that error"
+              "throws an error containing \"waiting for approval\"",
+              "if you catch it to undo an earlier step, throw it again",
+              "A call from an event handler asks too, but the handler isn't run again",
+              "throws an error containing \"said no\""
             ]
           }
         }

@@ -135,7 +135,8 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
           "For everything, use from: \"1900-01-01\". Returns " +
           "[{ id, accountId, date, amount, payeeId, payeeName, importedPayee, categoryId, notes, cleared, transferAccountId }]. " +
           "importedPayee is the raw text the bank sent; payeeName is what the user calls the payee. " +
-          "transferAccountId is set when the transaction is a transfer to or from another account, otherwise null.",
+          "transferAccountId is set when the transaction is a transfer to or from another account, otherwise null. " +
+          "A pending charge the bank hasn't settled yet has cleared: false.",
         scope: READ,
         effect: "read",
         input: { from: "string", to: "string", accountId: "string?" },
@@ -177,18 +178,25 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
       "transactions.merge": {
         does:
           "Merge two transactions that are the same real purchase (for example a pending one and its cleared version). " +
-          "Both must have the same amount: to merge a pending charge with its tipped version, first set the pending one's " +
-          "amount with transactions.update. Actual keeps the better-sourced one and deletes the other. Returns { keptId }.",
+          "If their amounts differ (a pending charge and its tipped version), pass amount: the amount to keep. Both take it " +
+          "only as part of the merge, so nothing changes until the merge happens. Actual keeps the one the bank imported " +
+          "(else the one with an importedPayee, else the earlier one), with its own date and amount, fills its empty payee, " +
+          "category and notes from the other, marks it cleared if either was, and deletes the other. Returns { keptId }.",
         scope: "transactions:write",
         effect: "destructive",
-        input: { firstId: "string", secondId: "string" },
-        run: async ({ firstId, secondId }) => {
+        input: { firstId: "string", secondId: "string", amount: "number?" },
+        run: async ({ firstId, secondId, amount }) => {
+          if (amount !== undefined && !Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
+          const { data: found } = await actual.aqlQuery(actual.q("transactions").filter({ id: { $oneof: [firstId, secondId] } }).select(["id", "amount"]));
+          if (found.length !== 2 || firstId === secondId) throw new Error("firstId and secondId must be two different transactions from transactions.list");
+          if (amount === undefined && found[0].amount !== found[1].amount) {
+            throw new Error("The two amounts differ. Pass amount, the amount to keep (for a tipped charge, the cleared one's), and merge again.");
+          }
+          if (amount !== undefined) for (const t of found) await actual.updateTransaction(t.id, { amount });
           try {
             return { keptId: await actual.mergeTransactions([firstId, secondId]) };
           } catch (error) {
-            if (/different amounts/i.test(error.message)) {
-              throw new Error("Both transactions must have the same amount. Set one's amount with transactions.update, then merge.");
-            }
+            if (amount !== undefined) for (const t of found) await actual.updateTransaction(t.id, { amount: t.amount });
             throw error;
           }
         },

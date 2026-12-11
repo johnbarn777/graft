@@ -196,7 +196,8 @@ rules as before: GRAFT.md, the runner and the request text, nothing else.
 | --- | --- | --- | --- | --- |
 | [#5651](https://github.com/actualbudget/actual/issues/5651) Merge pre-tip and tipped charges, v2 | [5651-tip-merge-v2.js](features/5651-tip-merge-v2.js) | 10 (7 of the feature itself; its first real run worked) | The sync asks for the yes at once and changes nothing. After 2 yeses, "Merge tipped charges" merges Blue Door ($42.00 + tip = $50.40) and PHO HOA, keeping the pending charge's category and notes. A rerun merges nothing. After two noes nothing changes and neither pair is offered again | Matched and categorized, yes. Automatically, no: each merge needs the user's yes, so the user approves and runs one command. |
 
-Two new independent checks pass (14 of 14 in all).
+Two new independent checks pass, and one more after the fixes below (15 of
+15 in all).
 
 **What the agent did with approval that v1 couldn't.** Its event handler
 attempts the merge during the sync. That files the approval request right
@@ -229,6 +230,31 @@ agent found this by trial, not from GRAFT.md.
 - **Smaller points.** GRAFT.md doesn't say that pending charges are
   `cleared: false`. `--after` output says "(after time passed)" without
   `--tick`.
+
+**What was done:**
+
+- **Graft, both SDKs.** Approval errors say "the user", not the user's id.
+  They still don't repeat the input, which stays out of the audit log; the
+  host shows it with the approval. GRAFT.md now gives the exact words to
+  match ("waiting for approval", "said no"). It says that a feature catching
+  the error to undo a step should throw it again, and that a handler's call
+  asks too but only a command uses the yes. SPEC section 6 says the same. A
+  new conformance case catches a broken SDK that names the user or repeats
+  the input.
+- **Actual's surface.** `transactions.merge` takes `amount`, the amount to
+  keep, so a tipped pair merges in one call, and nothing changes while it
+  waits. It states what Actual keeps: the bank-imported one's date and
+  amount, with empty payee, category and notes filled from the other.
+  `transactions.list` says a pending charge is `cleared: false`.
+- **`try.js`.** `--deny` answers no as the user. After a sync with no
+  command, the hint says a handler isn't run again. `--after` without
+  `--tick` is labelled as such.
+- **Still open.**
+  - The feature was left as the agent wrote it: it doesn't use the new
+    `amount` and still undoes its own update.
+  - Approval is checked before the capability runs, so a merge of two
+    different amounts asks for a yes and fails only afterwards. This is now
+    a SPEC open question.
 
 ## Caveats
 
