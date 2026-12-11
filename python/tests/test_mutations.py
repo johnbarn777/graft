@@ -40,6 +40,8 @@ MUTATIONS = [
      [("_devmode.py", 'return value.get("ok") is not False, {', "return True, {")]),
     ("the sample data's ok: False is ignored", "devmode",
      [("_devmode.py", '            if not shown[0]:\n                report["ok"] = False\n', "")]),
+    ("graft new's command grants no network", "devmode",
+     [("_devmode.py", '([f"net:{contract[\'network\'][0]}"] if contract["network"] else [])', "[]")]),
     ("GRAFT.md always explains graft try", "devmode",
      [("_describe.py", 'if contract.get("devMode") else ""', 'if True else ""')]),
     ("policy fails open when it throws or times out", "install",

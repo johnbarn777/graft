@@ -143,6 +143,7 @@ the alias given in `install`.
 | `describe: { includes?, excludes? }` | GRAFT.md must contain each text in `includes` and none in `excludes`. |
 | `contract: true` | The contract as JSON; check it with `expect.result` or `resultMatches`. |
 | `try: source \| null, args?` | Run `graft try` programmatically on the surface: the SDK's own runner with `args` (what follows the file on the command line). The result is the report (SPEC section 10); check it with `resultMatches`, or `error` when the arguments or `devMode` are wrong. `null` lists the host's steps and sample data. |
+| `new: "file.js"` | Make the feature `graft new file.js` would write, then try it with the arguments graft new suggests. The result is `{ name, args, report }`. |
 
 **Expectations**
 

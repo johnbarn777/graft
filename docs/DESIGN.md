@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`) | `npm test`: 250 tests, 200 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints | `python python/conformance_runner.py`: 200 of 200; `python -m unittest discover -s python/tests`: 27 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`) | `npm test`: 253 tests, 202 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints | `python python/conformance_runner.py`: 202 of 202; `python -m unittest discover -s python/tests`: 28 tests |
 | Spec | `graft/0.3` draft, sections 1–10; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10 | [SPEC.md](SPEC.md) |
-| Conformance suite | 200 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 200, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 140 of 140 for Node (ad hoc), 77 of 77 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 202 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 202, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 144 of 144 for Node (ad hoc), 78 of 78 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) and one with approval (#5651 v2) | `node examples/actual-budget/verify.js`: 15 of 15 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -44,7 +44,8 @@ Commits so far, oldest first:
 - installed features that survive a restart (`restore()`);
 - a person's yes for single destructive calls (`effect`, `approvals()`);
 - a fresh-agent build of #5651 with approval, and the fixes it led to;
-- developer mode for every host: `graft try` in both SDKs (phase 7).
+- developer mode for every host: `graft try` in both SDKs (phase 7);
+- `graft new`, the feature template as a file.
 
 ## 2. Code map
 
@@ -289,7 +290,7 @@ conformance cases checked against broken SDKs, and is used by at least one
 Actual feature rebuilt by a fresh agent from GRAFT.md alone, with its friction
 recorded in RESULTS.md.
 
-#### Phase 7: Developer mode for every host (in progress: the shared runner is done; `graft new` and a fresh-agent build next)
+#### Phase 7: Developer mode for every host (in progress: the shared runner and `graft new` are done; a fresh-agent build next)
 
 **Goal:** what Actual's own `try.js` did for Actual, every host gets for free.
 
@@ -315,7 +316,13 @@ recorded in RESULTS.md.
    are in: several steps in one run, and the outcome after it. Found on the
    way: Python's GRAFT.md had lost a sentence on before hooks that Node has;
    fixed, with a parity test over before hooks, approval and dev mode.
-2. **`graft new <file.js>`** writes the feature template from GRAFT.md.
+2. **`graft new <file.js>`. Done.** It writes the template from the host's
+   GRAFT.md (its first `js` block, so the two can't drift), named after the
+   file, never over an existing file, and prints the `graft try` command that
+   runs it as it is, granting the template's network domain and secret.
+   GRAFT.md's "Trying a feature" names it. Cases: 2 more in
+   `cases/devmode.json` (26), each failing against at least one of 4 more
+   broken Node SDKs; 1 more Python mutation; both CLIs write the same file.
 3. **Fresh-agent proof:** an agent with GRAFT.md alone (no `try.js` header)
    builds an Actual feature with `npx graft try`, and its friction goes in
    RESULTS.md.

@@ -45,7 +45,8 @@
               "--run",
               "--emit",
               "--tick",
-              "--approve"
+              "--approve",
+              "graft new my-feature.js"
             ]
           }
         },
@@ -79,6 +80,81 @@
           "expect": {
             "resultMatches": {
               "devMode": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "graft new writes GRAFT.md's template, named after the file, and it runs in graft try as it is",
+      "spec": "10",
+      "steps": [
+        {
+          "new": "tip-merge.js",
+          "expect": {
+            "resultMatches": {
+              "name": "Tip merge",
+              "args": [
+                "Do the thing"
+              ],
+              "report": {
+                "ok": true,
+                "feature": {
+                  "name": "Tip merge",
+                  "needs": [
+                    "app.who"
+                  ]
+                },
+                "steps": [
+                  {
+                    "command": "Do the thing",
+                    "input": {},
+                    "ok": true,
+                    "result": {
+                      "user": "sam",
+                      "feature": "Tip merge"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "graft new's command grants the network domain and the secret its template declares",
+      "spec": "10",
+      "surface": {
+        "network": [
+          "api.example.com"
+        ],
+        "secrets": {
+          "key": {
+            "domain": "api.example.com",
+            "does": "Your Example key."
+          }
+        }
+      },
+      "steps": [
+        {
+          "new": "pinger.js",
+          "expect": {
+            "resultMatches": {
+              "name": "Pinger",
+              "args": [
+                "Do the thing",
+                "--grant",
+                "*,net:api.example.com,secret:key"
+              ],
+              "report": {
+                "ok": true,
+                "steps": [
+                  {
+                    "ok": true
+                  }
+                ]
+              }
             }
           }
         }

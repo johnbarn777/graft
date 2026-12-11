@@ -6,7 +6,7 @@
 //   node conformance/run.js network    run the cases in cases/network.json
 import { readdir, readFile } from "node:fs/promises";
 import { surface as referenceSurface } from "../src/index.js";
-import { tryFeature as referenceTry } from "../src/devmode.js";
+import * as referenceDevmode from "../src/devmode.js";
 
 const CASES = new URL("./cases/", import.meta.url);
 
@@ -139,7 +139,7 @@ const attempt = async (fn) => {
 
 // ── running a case ───────────────────────────────────────────────────────
 
-export async function runCase(c, { surface = referenceSurface, tryFeature = referenceTry } = {}) {
+export async function runCase(c, { surface = referenceSurface, devmode = referenceDevmode } = {}) {
   const shared = { log: [] };
   const store = new Map();
   const secretStore = new Map();
@@ -341,9 +341,15 @@ export async function runCase(c, { surface = referenceSurface, tryFeature = refe
           break;
         case "try": {
           const code = Array.isArray(step.try) ? step.try.join("\n") : step.try;
-          problem = checkOutcome(step.expect, await attempt(() => tryFeature(s, code, step.args ?? [])));
+          problem = checkOutcome(step.expect, await attempt(() => devmode.tryFeature(s, code, step.args ?? [])));
           break;
         }
+        case "new":
+          problem = checkOutcome(step.expect, await attempt(async () => {
+            const { name, source, args } = devmode.newFeature(s, step.new);
+            return { name, args, report: await devmode.tryFeature(s, source, args) };
+          }));
+          break;
         case "approvals":
           problem = checkOutcome(step.expect, await attempt(async () => s.approvals(step.approvals === true ? undefined : step.approvals).map(shownApproval)));
           break;

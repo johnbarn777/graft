@@ -50,6 +50,7 @@ def render_guide(contract: dict) -> str:
         f"{name} has a developer mode: `graft try` installs your feature on a fresh copy of {name} with sample data, "
         "runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every "
         "change before you hand the feature over.\n\n"
+        "- `graft new my-feature.js` writes the template above to a new file, ready to try.\n"
         f"- `graft try` lists {name}'s own steps (such as a sync) and its sample data.\n"
         "- `graft try my-feature.js` installs it and lists its commands and events.\n"
         "- `graft try my-feature.js \"Do the thing\" '{\"note\":\"hi\"}'` runs a command with JSON input.\n"

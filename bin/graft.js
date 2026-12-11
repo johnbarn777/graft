@@ -3,14 +3,15 @@
 //
 //   graft try <feature.js> [steps] [options]   try a feature on the app's sample data
 //   graft try                                  list the app's own steps and its sample data
+//   graft new <feature.js>                     write GRAFT.md's feature template to a new file
 //   graft guide                                print the app's GRAFT.md
 //
 // The app is found through graft.dev.js, in this folder or one above (or --host <file>):
 // a module whose default export is the app's surface, with devMode set.
-import { readFile, access } from "node:fs/promises";
+import { readFile, writeFile, access } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { tryFeature, renderReport, USAGE } from "../src/devmode.js";
+import { tryFeature, renderReport, newFeature, USAGE } from "../src/devmode.js";
 
 const DEV_FILE = "graft.dev.js";
 
@@ -49,7 +50,17 @@ async function main(argv) {
     process.stdout.write((await findHost(hostFile)).describe());
     return 0;
   }
-  if (command !== "try") throw new Error(`Unknown command "${command}". Use graft try or graft guide`);
+  if (command === "new") {
+    const [file] = rest;
+    if (!file || !file.endsWith(".js")) throw new Error("graft new needs the feature's file name, ending in .js: graft new my-feature.js");
+    const made = newFeature(await findHost(hostFile), file);
+    await writeFile(file, made.source, { flag: "wx" }).catch((error) => {
+      throw new Error(error.code === "EEXIST" ? `${file} already exists. Pick another name, or remove it first` : `Can't write ${file}: ${error.message}`);
+    });
+    console.log(`Wrote ${file}: the template from GRAFT.md, named "${made.name}". It runs as it is:\n  ${made.next}`);
+    return 0;
+  }
+  if (command !== "try") throw new Error(`Unknown command "${command}". Use graft try, graft new or graft guide`);
   const host = await findHost(hostFile);
   const file = rest.length && !rest[0].startsWith("--") ? rest.shift() : null;
   const source = file === null ? null : await readFile(file, "utf8").catch(() => {

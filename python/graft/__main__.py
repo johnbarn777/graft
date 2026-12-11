@@ -2,6 +2,7 @@
 
     python -m graft try <feature.js> [steps] [options]   try a feature on the app's sample data
     python -m graft try                                  list the app's own steps and its sample data
+    python -m graft new <feature.js>                     write GRAFT.md's feature template to a new file
     python -m graft guide                                print the app's GRAFT.md
 
 The app is found through graft.dev.py, in this folder or one above (or --host <file>): a module with the
@@ -16,7 +17,7 @@ import json
 import sys
 from pathlib import Path
 
-from ._devmode import USAGE, render_report, try_feature
+from ._devmode import USAGE, new_feature, render_report, try_feature
 from ._surface import GraftError, Surface
 
 DEV_FILE = "graft.dev.py"
@@ -59,8 +60,22 @@ async def main(argv: list[str]) -> int:
     if command == "guide":
         sys.stdout.write(find_host(host_file).describe())
         return 0
+    if command == "new":
+        file = rest[0] if rest else ""
+        if not file.endswith(".js"):
+            raise GraftError("graft new needs the feature's file name, ending in .js: graft new my-feature.js")
+        made = new_feature(find_host(host_file), file)
+        try:
+            with open(file, "x", encoding="utf-8") as out:
+                out.write(made["source"])
+        except FileExistsError:
+            raise GraftError(f"{file} already exists. Pick another name, or remove it first") from None
+        except OSError as error:
+            raise GraftError(f"Can't write {file}: {error}") from None
+        print(f'Wrote {file}: the template from GRAFT.md, named "{made["name"]}". It runs as it is:\n  {made["next"]}')
+        return 0
     if command != "try":
-        raise GraftError(f'Unknown command "{command}". Use graft try or graft guide')
+        raise GraftError(f'Unknown command "{command}". Use graft try, graft new or graft guide')
     host = find_host(host_file)
     file = rest.pop(0) if rest and not rest[0].startswith("--") else None
     try:

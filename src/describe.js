@@ -89,6 +89,7 @@ ${before.map((h) => `| \`before.${h.name}\` | ${h.means} | ${h.changes ? renderS
 
 ${name} has a developer mode: \`graft try\` installs your feature on a fresh copy of ${name} with sample data, runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand the feature over.
 
+- \`graft new my-feature.js\` writes the template above to a new file, ready to try.
 - \`graft try\` lists ${name}'s own steps (such as a sync) and its sample data.
 - \`graft try my-feature.js\` installs it and lists its commands and events.
 - \`graft try my-feature.js "Do the thing" '{"note":"hi"}'\` runs a command with JSON input.

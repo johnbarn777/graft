@@ -143,6 +143,30 @@ class NodeParity(unittest.TestCase):
                 self.assertEqual(same(py.stdout), same(js.stdout))
                 self.assertEqual(py.stderr, js.stderr)
 
+    def test_graft_new_writes_what_the_node_cli_writes(self):
+        import os
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        node = shutil.which("node")
+        if not node or not (ROOT / "node_modules").exists():
+            self.skipTest("needs node and npm install")
+        notes_dir = ROOT / "examples" / "notes"
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs = []
+            for runner, name in (([node, str(ROOT / "bin" / "graft.js")], "js"), ([sys.executable, "-m", "graft"], "py")):
+                folder = Path(tmp) / name
+                folder.mkdir()
+                r = subprocess.run([*runner, "new", "my-tagger.js", "--host", str(notes_dir / f"graft.dev.{name}")],
+                                   cwd=folder, env=env, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                outputs.append((r.stdout, (folder / "my-tagger.js").read_text("utf-8")))
+            self.assertEqual(outputs[0], outputs[1])
+            self.assertIn('export const name = "My tagger";', outputs[0][1])
+
     def test_the_wasm_is_the_one_node_runs(self):
         import hashlib
 

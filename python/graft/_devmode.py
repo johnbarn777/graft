@@ -44,6 +44,7 @@ Every run starts from a fresh copy of the sample data, so ids differ between run
 Exit code 1 if anything failed: install, a step, or the app's own check of its sample data.
 
 graft try                      list the app's own steps and its sample data
+graft new <feature.js>         write GRAFT.md's feature template to a new file, ready to try
 graft guide                    print the app's GRAFT.md"""
 
 
@@ -66,6 +67,25 @@ async def open_dev_mode(host) -> dict:
         if not isinstance(action, dict) or not callable(action.get("run")) or not isinstance(action.get("does"), str):
             raise GraftError(f'{name}\'s dev_mode step "{key}" should be {{"does": ..., "run": fn(input)}}')
     return {**session, "actions": actions}
+
+
+def new_feature(host, file: str) -> dict:
+    """The feature template from the host's GRAFT.md, named after the file, and the graft try arguments that run it
+    as it is: its example command, granting the network domain and secret the template declares."""
+    base = re.sub(r"[-_.\s]+", " ", re.sub(r"\.[^.]*$", "", re.split(r"[\\/]", str(file))[-1])).strip()
+    name = base[0].upper() + base[1:] if base else "My feature"
+    template = re.search(r"```js\n(.*?)```", host.describe(), re.S).group(1)
+    source = template.replace('export const name = "My feature";',
+                              f"export const name = {json.dumps(name, ensure_ascii=False)};")
+    contract = host.contract
+    extra = ([f"net:{contract['network'][0]}"] if contract["network"] else []) + (
+        [f"secret:{contract['secrets'][0]['name']}"] if contract["secrets"] else [])
+    args = ["Do the thing", *(["--grant", ",".join(["*", *extra])] if extra else [])]
+
+    def quote(a):
+        return a if re.fullmatch(r"[\w./:-]+", a, re.ASCII) else f'"{a}"'
+
+    return {"name": name, "source": source, "args": args, "next": "graft try " + " ".join(quote(a) for a in [file, *args])}
 
 
 def parse_try_args(args, actions=None) -> dict:

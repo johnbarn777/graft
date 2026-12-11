@@ -488,7 +488,7 @@ these mistakes, introduced on purpose, fails at least one case:
   every try, ticks in the app's zone instead of the user's, ignores a failed
   step or the host's own check, or lets network domains in by default.
 
-The Python SDK keeps 77 such broken copies as a standing test
+The Python SDK keeps 78 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -545,6 +545,10 @@ level in Python. `graft guide` prints the host's `GRAFT.md`.
 - refuse wrong arguments before anything runs, with an error naming the fix.
 
 With no feature, `graft try` lists the host's own steps and its sample data.
+`graft new <file.js>` writes the template from the host's `GRAFT.md` (its
+first `js` block), named after the file, and never over an existing file. It
+prints the `graft try` command that runs the template as it is: its example
+command, granting the network domain and secret the template declares.
 `--json` prints the report as JSON; both SDKs build the same report and print
 the same text for it. The report:
 

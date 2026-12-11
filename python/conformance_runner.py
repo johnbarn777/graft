@@ -449,6 +449,13 @@ async def run_case(c, make_surface=graft.surface):
                 devmode = importlib.import_module(make_surface.__module__.rsplit(".", 1)[0] + "._devmode")
                 problem = check_outcome(step.get("expect"),
                                         await attempt(lambda: devmode.try_feature(s, code, step.get("args", []))))
+            elif kind == "new":
+                devmode = importlib.import_module(make_surface.__module__.rsplit(".", 1)[0] + "._devmode")
+
+                async def made():
+                    m = devmode.new_feature(s, step["new"])
+                    return {"name": m["name"], "args": m["args"], "report": await devmode.try_feature(s, m["source"], m["args"])}
+                problem = check_outcome(step.get("expect"), await attempt(made))
             elif kind == "approvals":
                 who = None if step["approvals"] is True else step["approvals"]
 

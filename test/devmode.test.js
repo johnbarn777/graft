@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,5 +66,25 @@ test("graft finds graft.dev.js in a folder above, or takes --host", () => {
     assert.equal(given.status, 0, given.stderr);
   } finally {
     rmSync(empty, { recursive: true, force: true });
+  }
+});
+
+test("graft new writes the template, named after the file, that runs as it is; it never overwrites", () => {
+  const dir = mkdtempSync(join(tmpdir(), "graft-new-"));
+  try {
+    const file = join(dir, "show-todos.js");
+    const made = graft(["new", file]);
+    assert.equal(made.status, 0, made.stderr);
+    assert.match(made.stdout, /named "Show todos"\. It runs as it is:\n {2}graft try .*show-todos\.js "Do the thing"\n$/);
+    assert.match(readFileSync(file, "utf8"), /^export const name = "Show todos";\n/);
+    assert.equal(graft(["try", file, "Do the thing"]).status, 0);
+    writeFileSync(file, "// mine\n");
+    const again = graft(["new", file]);
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /already exists\. Pick another name/);
+    assert.equal(readFileSync(file, "utf8"), "// mine\n");
+    assert.match(graft(["new", join(dir, "x.ts")]).stderr, /ending in \.js: graft new my-feature\.js/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

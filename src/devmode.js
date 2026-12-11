@@ -32,6 +32,7 @@ Every run starts from a fresh copy of the sample data, so ids differ between run
 Exit code 1 if anything failed: install, a step, or the app's own check of its sample data.
 
 graft try                      list the app's own steps and its sample data
+graft new <feature.js>         write GRAFT.md's feature template to a new file, ready to try
 graft guide                    print the app's GRAFT.md`;
 
 /** Open the host's developer mode: a fresh surface over sample data. Throws an error naming the fix. */
@@ -49,6 +50,22 @@ export async function openDevMode(host) {
     if (typeof action?.run !== "function" || typeof action.does !== "string") throw new Error(`${host.name}'s devMode step "${name}" should be { does, run(input) }`);
   }
   return { ...session, actions };
+}
+
+/**
+ * The feature template from the host's GRAFT.md, named after the file, and the graft try arguments that run it
+ * as it is: its example command, granting the network domain and secret the template declares.
+ */
+export function newFeature(host, file) {
+  const base = String(file).split(/[\\/]/).pop().replace(/\.[^.]*$/, "").replace(/[-_.\s]+/g, " ").trim();
+  const name = base ? base[0].toUpperCase() + base.slice(1) : "My feature";
+  const template = /```js\n([\s\S]*?)```/.exec(host.describe())[1];
+  const source = template.replace('export const name = "My feature";', `export const name = ${JSON.stringify(name)};`);
+  const { network, secrets } = host.contract;
+  const extra = [...(network.length ? [`net:${network[0]}`] : []), ...(secrets.length ? [`secret:${secrets[0].name}`] : [])];
+  const args = ["Do the thing", ...(extra.length ? ["--grant", ["*", ...extra].join(",")] : [])];
+  const quote = (a) => (/^[\w./:-]+$/.test(a) ? a : `"${a}"`);
+  return { name, source, args, next: `graft try ${[file, ...args].map(quote).join(" ")}` };
 }
 
 /** Read graft try's arguments (after the feature file). Throws an error naming the fix. */
