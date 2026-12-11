@@ -55,7 +55,8 @@ loading, and return that list. The ten-line example stays ten lines.
 - **Data leaving.** A feature with read access and one network domain can send
   what it reads to that domain. The install screen has to say so.
 - **Damage within a grant.** A feature with write access can write bad data.
-  Approval of single writes (see [LANDSCAPE.md](LANDSCAPE.md)) helps.
+  Approval of single calls helps: destructive ones wait for the user's yes by
+  default, and a host can require it for every write (`approve`).
 - **A bad update.** Code under the same install name keeps the stored data.
   Show the new code on every update, and ask for grants again when `needs` or
   `network` change.

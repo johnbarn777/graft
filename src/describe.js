@@ -8,6 +8,7 @@ export function renderGuide(contract, renderShape) {
   const timeEvents = events.filter((e) => e.name.startsWith("every."));
   const hasNet = builtins.some((b) => b.name === "net.fetch");
   const row = (b) => `| \`graft.${b.name}\` | ${b.does} | ${renderShape(b.input)} |`;
+  const approved = capabilities.filter((c) => c.approval);
 
   return `# Building features for ${name}
 
@@ -58,10 +59,12 @@ export const on = {${hostEvents[0] ? `\n  "${hostEvents[0].name}": async (payloa
 
 | Call | What it does | Input | Scope |
 | --- | --- | --- | --- |
-${capabilities.map((c) => `| \`graft.${c.name}\` | ${c.does} | ${renderShape(c.input)} | \`${c.scope}\` |`).join("\n") || "| — | This surface has no capabilities yet. | | |"}
+${capabilities.map((c) => `| \`graft.${c.name}\` | ${c.does}${c.approval ? " **Needs the user's approval each time.**" : ""} | ${renderShape(c.input)} | \`${c.scope}\` |`).join("\n") || "| — | This surface has no capabilities yet. | | |"}
 
 Input types: \`string\`, \`number\`, \`boolean\`, \`object\`, \`array\`, \`any\`. A \`?\` marks an optional field. Unknown fields are rejected.
-
+${approved.length ? `
+**Approval:** ${approved.map((c) => `\`graft.${c.name}\``).join(", ")} ${approved.length > 1 ? "need" : "needs"} the user's yes for each call. A call doesn't wait for it: the first one throws an error saying it is waiting for approval, and nothing happens. Don't catch that error; let your command end, so the user sees it. Once they approve, running the same command with exactly the same input goes through, once. If they say no, the call throws an error saying so: don't try again.
+` : ""}
 ## Built-ins
 
 Available to every feature, with no \`needs\` entry.

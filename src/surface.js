@@ -12,6 +12,9 @@ const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
 const AUDIT_KEEP = 1000;
 const LOGS_KEEP = 100;
 const POLICY_MS = 2000;
+const EFFECTS = ["read", "write", "destructive"];
+const APPROVAL_MS = 24 * 60 * 60 * 1000;
+const APPROVALS_WAITING = 20;
 export const SPEC = "graft/0.3";
 const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
 
@@ -37,7 +40,12 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @param {string[]} [spec.network]  Domains features may be granted, e.g. ["api.anthropic.com", "*.github.com"]. Default: none.
  * @param {boolean} [spec.schedule]  Run scheduled events (every.hour, every.day, every.month). Default: false.
  * @param {{ get(key: string): any, set(key: string, value: string): any }} [spec.store]
- *   Where feature storage lives. Default: in memory (lost on restart). A Map works; so does any async key-value store.
+ *   Where feature storage and the list of installs live. Default: in memory (lost on restart). A Map works; so does
+ *   any async key-value store. Call `restore()` at startup to run saved installs again.
+ * @param {("read" | "write" | "destructive")[]} [spec.approve]
+ *   Effects that need the user's approval for each call. Default: ["destructive"]. A call that needs one doesn't
+ *   wait: it fails with "waiting for approval", and `approvals(user)`, `approve(id)` and `deny(id)` let a person answer.
+ *   Once approved, the same feature calling the same capability with the same input goes through, once.
  * @param {Record<string, { domain: string, does: string, header?: string, prefix?: string }>} [spec.secrets]
  *   Keys users store with you, which you add to features' requests for one domain, e.g.
  *   { github: { domain: "api.github.com", does: "A GitHub token." } }. Sent as `Authorization: Bearer <key>`
@@ -54,12 +62,14 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @typedef {object} Capability
  * @property {string} does                   What it does, in a sentence.
  * @property {string} [scope]                Permission scope; defaults to the capability's name.
+ * @property {"read" | "write" | "destructive"} [effect]  What a call does to the user's data. Default: "write".
  * @property {Record<string, string>} [input] Field -> "string" | "number" | "boolean" | "object" | "array" | "any", "?" suffix for optional.
  * @property {(input: object, who: { user: string, feature: string, featureId: string }) => any} run
  *   Return JSON-safe data. Throw a plain `new Error(message)` to send that message to the feature;
  *   any other error is reported to the feature as an internal error and kept in the audit log.
  *
- * @typedef {{ at: string, user: string, feature: string, featureId: string, featureHash: string, capability: string, ok: boolean, ms: number, error?: string, detail?: string }} AuditEntry
+ * @typedef {{ at: string, user: string, feature: string, featureId: string, featureHash: string, capability: string, ok: boolean, ms: number, error?: string, detail?: string, approval?: string }} AuditEntry
+ * @typedef {{ id: string, user: string, feature: string, featureId: string, featureHash: string, capability: string, does: string, input: any, status: "waiting" | "approved" | "denied", at: string, expiresAt: string }} Approval
  */
 export function surface(spec) {
   return new Surface(spec);
@@ -77,12 +87,14 @@ class Surface {
   #netSlots = limiter(NET_PER_SURFACE);
   #clock = null;
   #lastFired = new Map();
+  #approvals = new Map();
+  #nextApproval = 1;
   auditLog = [];
 
   constructor({
     name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
     network = [], schedule = false, store = new Map(), fetch = globalThis.fetch, now = () => new Date(),
-    secrets = {}, secretStore = new Map(), before = {}, timeZone,
+    secrets = {}, secretStore = new Map(), before = {}, timeZone, approve = ["destructive"],
   }) {
     if (typeof timeZone === "string") {
       const problem = zoneProblem(timeZone);
@@ -99,7 +111,12 @@ class Surface {
       if (reserved) throw new Error(`"${reserved}" names are built in; rename capability "${key}"`);
       if (typeof cap.run !== "function") throw new Error(`Capability "${key}" needs a run(input, who) function`);
       if (!cap.does) throw new Error(`Capability "${key}" needs a one-sentence "does" description`);
+      if (cap.effect !== undefined && !EFFECTS.includes(cap.effect)) throw new Error(`Capability "${key}" effect should be "read", "write" or "destructive"`);
     }
+    if (!Array.isArray(approve) || !approve.every((e) => EFFECTS.includes(e))) {
+      throw new Error(`approve should list the effects that need the user's approval, from "read", "write" and "destructive", like ["destructive"]`);
+    }
+    this.approvalEffects = [...new Set(approve)];
     for (const event of Object.keys(events)) {
       if (event.startsWith(RESERVED_EVENT_PREFIX)) throw new Error(`"${RESERVED_EVENT_PREFIX}" events are built in; rename event "${event}"`);
       if (event.startsWith(BEFORE_PREFIX)) throw new Error(`"${BEFORE_PREFIX}" names are for hooks; declare "${event.slice(BEFORE_PREFIX.length)}" in before, not events`);
@@ -162,6 +179,8 @@ class Surface {
         does: cap.does,
         scope: scopeOf(name, cap),
         input: cap.input ?? {},
+        effect: effectOf(cap),
+        approval: this.approvalEffects.includes(effectOf(cap)),
       })),
       events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means })),
       before: Object.entries(this.hooks).map(([name, h]) => ({ name, means: h.means, scope: h.scope, changes: h.changes })),
@@ -180,6 +199,70 @@ class Surface {
   /** The contract as Markdown (GRAFT.md), for people and coding agents. */
   describe() {
     return renderGuide(this.contract, renderShape);
+  }
+
+  /**
+   * Calls waiting for a person's answer, and answers not yet used, oldest first.
+   * Show the user each one (`does` and `input` say what it will do), then call
+   * approve(id) or deny(id). An approval lasts 24 hours.
+   *
+   * @param {string} [user]  Only this user's. Default: everyone's.
+   * @returns {Approval[]}
+   */
+  approvals(user) {
+    this.#dropExpiredApprovals();
+    return [...this.#approvals.values()].filter((a) => user === undefined || a.user === user).map(shown);
+  }
+
+  /** Let one waiting call go ahead: the next identical call from that feature runs, once. */
+  approve(id) {
+    return this.#answer(id, "approved");
+  }
+
+  /** Refuse one waiting call: the feature's identical calls fail with "said no" until it expires. */
+  deny(id) {
+    return this.#answer(id, "denied");
+  }
+
+  #answer(id, status) {
+    this.#dropExpiredApprovals();
+    const approval = this.#approvals.get(id);
+    if (!approval) throw new Error(`No approval "${clip(id, 100)}" is waiting. It may have expired (approvals last 24 hours) or been used. List them with approvals(user)`);
+    approval.status = status;
+    return shown(approval);
+  }
+
+  #dropExpiredApprovals() {
+    const now = this.now().getTime();
+    for (const [id, a] of this.#approvals) if (Date.parse(a.expiresAt) <= now) this.#approvals.delete(id);
+  }
+
+  /** Use an approval for this exact call, or ask for one. Returns the approval's id; throws while there is no yes. */
+  #approval(feature, capability, cap, input, entry) {
+    this.#dropExpiredApprovals();
+    const key = JSON.stringify([feature.id, capability, canonical(input)]);
+    const found = [...this.#approvals.values()].find((a) => a.key === key);
+    if (found) entry.approval = found.id;
+    if (found?.status === "approved") {
+      this.#approvals.delete(found.id);
+      return;
+    }
+    if (found?.status === "denied") {
+      throw new Refusal(`${feature.user} said no to "${capability}" with this input (approval ${found.id}), so it didn't run. Don't try it again; tell the user, and ask what they want instead`);
+    }
+    if (!found) {
+      if ([...this.#approvals.values()].filter((a) => a.user === feature.user && a.status === "waiting").length >= APPROVALS_WAITING) {
+        throw new Refusal(`"${capability}" needs ${feature.user}'s approval, and ${APPROVALS_WAITING} calls are already waiting for it. Ask them to approve or deny those first`);
+      }
+      const now = this.now();
+      const id = `a${this.#nextApproval++}`;
+      this.#approvals.set(id, {
+        id, user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability, does: cap.does,
+        input, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
+      });
+      entry.approval = id;
+    }
+    throw new Refusal(`"${capability}" is waiting for approval (${entry.approval}): it needs ${feature.user}'s yes each time, so it didn't run. ${this.name} has asked them. Stop here; once they approve, run the same command with the same input again`);
   }
 
   /**
@@ -526,6 +609,7 @@ class Surface {
 
   #unload(feature) {
     this.#features.delete(feature);
+    for (const [id, a] of this.#approvals) if (a.featureId === feature.id) this.#approvals.delete(id);
     for (const event of Object.keys(TIME_EVENTS)) this.#lastFired.delete(`${feature.id}|${event}`);
     if (JSON.parse(feature.storageKey)[1] === "source" && typeof this.#store.delete === "function") {
       Promise.resolve(this.#store.delete(feature.storageKey)).catch(() => {});
@@ -578,6 +662,7 @@ class Surface {
       const input = parseInput(capability, rawInput);
       const problem = checkShape(input, cap.input ?? {});
       if (problem) throw new Refusal(`${capability}: ${problem}`);
+      if (this.approvalEffects.includes(effectOf(cap))) this.#approval(feature, capability, cap, input, entry);
       const text = toJson(await cap.run(input, { user: feature.user, feature: feature.name, featureId: feature.id }));
       entry.ok = true;
       return text;
@@ -809,6 +894,22 @@ function own(table, key) {
 
 function scopeOf(name, cap) {
   return cap.scope ?? name;
+}
+
+/** An approval as the host sees it: a copy, without the internal match key. */
+function shown({ key, ...approval }) {
+  return structuredClone(approval);
+}
+
+function effectOf(cap) {
+  return cap.effect ?? "write";
+}
+
+/** JSON with object keys sorted, so two equal inputs compare equal. */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
+  return JSON.stringify(value);
 }
 
 function clip(text, max) {

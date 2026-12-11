@@ -8,7 +8,9 @@
       "name": "notes.list",
       "does": "List the user's notes.",
       "scope": "notes:read",
-      "input": {}
+      "input": {},
+      "effect": "read",
+      "approval": false
     },
     {
       "name": "notes.get",
@@ -16,7 +18,9 @@
       "scope": "notes:read",
       "input": {
         "id": "string"
-      }
+      },
+      "effect": "read",
+      "approval": false
     },
     {
       "name": "notes.update",
@@ -26,7 +30,9 @@
         "id": "string",
         "title": "string?",
         "body": "string?"
-      }
+      },
+      "effect": "write",
+      "approval": false
     },
     {
       "name": "ai.summarize",
@@ -34,7 +40,9 @@
       "scope": "ai",
       "input": {
         "text": "string"
-      }
+      },
+      "effect": "read",
+      "approval": false
     }
   ],
   "events": [

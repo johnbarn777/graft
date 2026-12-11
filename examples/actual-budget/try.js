@@ -15,6 +15,9 @@
 //   ntfy.sh is simulated: notifications are printed with ntfy's answer, not sent. A sample ntfy token is stored.
 //   Every run starts from a fresh copy of the sample budget, so ids differ between runs: pass names, not ids, from one run to the next.
 //   node try.js with no feature also rewrites GRAFT.md from the surface.
+//   Calls marked "Needs the user's approval each time" in GRAFT.md wait for a yes: the output lists them.
+//   --approve says yes as the user would, then runs the same command again with the same input (up to 5 times).
+//   An event handler isn't run again: a yes is only used by a command that makes the same call again.
 //   Exit code 1 if anything failed: install, a command, a before hook, an event handler or a notification.
 //   flags, anywhere: --grant scope,scope (default "*": every scope, never network or secrets; add them: --grant "*,net:ntfy.sh,secret:ntfy")   --give-back ["why"] --request <issue url> (print a proposal for maintainers)
 import { readFile, writeFile } from "node:fs/promises";
@@ -37,6 +40,7 @@ const giveBack = flag("--give-back", true);
 const request = flag("--request", true);
 const tick = flag("--tick", true);
 const after = flag("--after", true);
+const approve = flag("--approve", false);
 const [file, command, json] = args;
 const show = (label, value) => console.log(`\n## ${label}\n` + (typeof value === "string" ? value : JSON.stringify(value, null, 2)));
 
@@ -67,15 +71,24 @@ try {
       show("Event deliveries", deliveries);
       if (deliveries.some((d) => !d.ok) || before.some((d) => !d.ok) || ignoredChange) exitCode = 1;
     };
-    if (sync) await bankSync();
-    if (command) {
-      try {
-        show(`Result of "${command}"`, await feature.run(command, json ? JSON.parse(json) : {}));
-      } catch (error) {
-        show(`"${command}" failed`, error.message);
-        exitCode = 1;
+    const waiting = () => graft.approvals(USER).filter((a) => a.status === "waiting");
+    const runCommand = async (name, input, label) => {
+      for (let round = 0; ; round++) {
+        try {
+          show(`Result of "${name}"${label}`, await feature.run(name, input));
+          return;
+        } catch (error) {
+          show(`"${name}" failed${label}`, error.message);
+          if (!approve || !waiting().length || round === 5) {
+            exitCode = 1;
+            return;
+          }
+          show("Approved, as the user would (--approve); running it again", waiting().map((a) => graft.approve(a.id)).map(({ capability, input }) => ({ capability, input })));
+        }
       }
-    }
+    };
+    if (sync) await bankSync();
+    if (command) await runCommand(command, json ? JSON.parse(json) : {}, "");
     if (syncAfter) await bankSync();
     if (typeof tick === "string") {
       for (const when of tick.split(",")) {
@@ -87,13 +100,10 @@ try {
         if (fired.some((d) => !d.ok)) exitCode = 1;
       }
     }
-    if (typeof after === "string") {
-      try {
-        show(`Result of "${after}" (after time passed)`, await feature.run(after, afterInput ? JSON.parse(afterInput) : {}));
-      } catch (error) {
-        show(`"${after}" failed`, error.message);
-        exitCode = 1;
-      }
+    if (typeof after === "string") await runCommand(after, afterInput ? JSON.parse(afterInput) : {}, " (after time passed)");
+    if (waiting().length) {
+      show("Waiting for the user's approval", waiting().map(({ capability, input }) => ({ capability, input })));
+      console.log(approve ? "Only a command that makes the same call again uses a yes." : "Add --approve to say yes as the user and run the command again.");
     }
     if (app.sent.length) {
       show("Notifications to ntfy.sh (simulated)", app.sent.map(({ url, headers, body, authorized, status }) => ({

@@ -82,6 +82,9 @@ integrate it, take inspiration from it, or throw it away.
   installed it, and only sees their events.
 - **Asked first.** Features can stop or adjust an action you name before you
   do it (`before`), within the fields you allow; a broken one is skipped.
+- **A person says yes.** Mark a capability `effect: "destructive"` and each
+  call waits for the user's approval; the feature runs it again once they
+  say yes.
 - **Keys stay with you.** A user stores an API key with your app once; features
   can have it added to requests for one domain, but never read it.
 - **Bounded and recorded.** CPU, time and memory limits. Every call audited,

@@ -68,6 +68,8 @@ graft.json match the Node host's.
 | `await s.install(source, { user, grant, name, origin, limits })` | `await s.install(source, user=..., grant=..., name=..., origin=..., limits=...)` |
 | `feature.hash`, `feature.origin`; audit `featureHash` | `feature.hash`, `feature.origin`; audit `feature_hash` |
 | `await s.restore()`, `await s.uninstall(id)` | the same |
+| capability `effect: "destructive"`, `approve: ["destructive"]` | `"effect": "destructive"`, `approve=["destructive"]` |
+| `s.approvals(user)`, `s.approve(id)`, `s.deny(id)` | the same; fields in Python style (`feature_id`, `expires_at`) |
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
 | `timeZone: "Europe/Paris"` or `(user) => zone` | `time_zone="Europe/Paris"` or `lambda user: zone` (may be async) |
 | `before: {...}`, `await s.before(action, payload, { user })` | `before={...}`, `await s.before(action, payload, user=...)` |

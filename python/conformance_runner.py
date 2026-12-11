@@ -67,7 +67,7 @@ def capability(definition, shared):
         raise Exception(f"conformance runner: unknown behavior {json.dumps(b)}")
 
     return {"does": definition.get("does", "A test capability."), "scope": definition.get("scope"),
-            "input": definition.get("input"), "run": run}
+            "input": definition.get("input"), "effect": definition.get("effect"), "run": run}
 
 
 def policy_check(policy, user, scope):
@@ -259,6 +259,7 @@ async def run_case(c, make_surface=graft.surface):
             can_grant=lambda user, scope: policy_check(state["policy"], user, scope),
             now=lambda: state["clock"],
             time_zone=time_zone if zones is not None else d.get("timeZone"),
+            **({"approve": d["approve"]} if "approve" in d else {}),
         )
 
     if "surfaceError" in c:
@@ -273,6 +274,22 @@ async def run_case(c, make_surface=graft.surface):
 
     def alias(fid):
         return next((a for a, i in ids.items() if i == fid), fid)
+
+    approval_names = {}
+
+    def approval_name(aid):
+        return approval_names.get(aid, aid)
+
+    def approval_id(name):
+        return next((a for a, n in approval_names.items() if n == name), name)
+
+    def name_approvals():
+        for a in s.approvals():
+            approval_names.setdefault(a["id"], f"#{len(approval_names) + 1}")
+
+    def shown_approval(a):
+        a = {_camel(k): v for k, v in a.items()}
+        return {**a, "id": approval_name(a["id"]), "featureId": alias(a["featureId"])}
 
     def deliveries(items):
         return [{**x, "feature": alias(x["id"])} for x in items]
@@ -363,7 +380,7 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "audit":
                 a = step["audit"]
                 entries = s.audit_log[marks[a["since"]]:] if "since" in a else s.audit_log
-                entries = [{_camel(k): v for k, v in e.items()} for e in entries]
+                entries = [{_camel(k): (approval_name(v) if k == "approval" else v) for k, v in e.items()} for e in entries]
 
                 def fits(e, want):
                     rest = {k: v for k, v in want.items() if k != "errorIncludes"}
@@ -399,8 +416,19 @@ async def run_case(c, make_surface=graft.surface):
                 missing = next((w for w in step["describe"]["includes"] if w not in md), None)
                 if missing:
                     problem = f'GRAFT.md should contain "{missing}"'
+            elif kind == "approvals":
+                who = None if step["approvals"] is True else step["approvals"]
+
+                async def listed():
+                    return [shown_approval(a) for a in s.approvals(who)]
+                problem = check_outcome(expect, await attempt(listed))
+            elif kind in ("approve", "deny"):
+                async def answer():
+                    return shown_approval(getattr(s, kind)(approval_id(step[kind])))
+                problem = check_outcome(expect, await attempt(answer))
             else:
                 problem = f"unknown step {json.dumps(step)}"
+            name_approvals()
             if problem:
                 return False, f"step {i + 1} ({kind}): {problem}"
         return True, None

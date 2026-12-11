@@ -9,11 +9,11 @@ import re
 import time
 import traceback
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ._builtins import (
     BEFORE_PREFIX, BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
-    TIME_EVENTS, Refusal, Storage, StoreAdapter, clock_of, default_fetch, host_matches, is_covered,
+    TIME_EVENTS, Refusal, Storage, StoreAdapter, clock_of, default_fetch, host_matches, is_covered, iso_utc,
     is_host_pattern, maybe_await, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
     zone_problem,
 )
@@ -28,6 +28,9 @@ DEFAULT_LIMITS = {"ms": 5000, "memory_mb": 32, "calls": 1000}
 AUDIT_KEEP = 1000
 LOGS_KEEP = 100
 POLICY_SECONDS = 2.0
+EFFECTS = ("read", "write", "destructive")
+APPROVAL_HOURS = 24
+APPROVALS_WAITING = 20
 _NAME = re.compile(r"^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$", re.ASCII)
 
 
@@ -58,7 +61,8 @@ def surface(**spec) -> "Surface":
         name="Notes",                      # your app's name
         about="...",                       # a sentence or two for feature authors
         version="1.0.0",
-        capabilities={"notes.list": {"does": "...", "scope": "notes:read", "input": {...}, "run": fn}},
+        capabilities={"notes.list": {"does": "...", "scope": "notes:read", "input": {...}, "run": fn,
+                                     "effect": "read"}},   # read, write (the default) or destructive
         events={"note.saved": "A note was saved. Payload: { id }"},
         before={"note.delete": {"means": "...", "scope": "notes:write", "changes": {...}}},
                                              # actions features may stop or change first: call before() and
@@ -68,7 +72,10 @@ def surface(**spec) -> "Surface":
         limits={"ms": 5000, "memory_mb": 32, "calls": 1000},  # per run of a command or event handler
         network=["api.example.com"],         # domains features may be granted; default none
         schedule=False,                      # run every.hour / every.day / every.month
-        store=None,                          # where feature storage lives; a dict works; default in memory
+        store=None,                          # where feature storage and the list of installs live; a dict
+                                             # works; default in memory. Call restore() at startup
+        approve=["destructive"],             # effects that need the user's yes for each call: the call fails
+                                             # "waiting for approval"; answer with approvals(), approve(), deny()
         fetch=None,                          # async (FetchRequest) -> FetchResponse; default: the standard library
         now=None,                            # () -> datetime; replace it to simulate time
         time_zone=lambda user: "Europe/Paris",
@@ -88,7 +95,7 @@ def surface(**spec) -> "Surface":
 class Surface:
     def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
                  audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None,
-                 secrets=None, secret_store=None, before=None, time_zone=None):
+                 secrets=None, secret_store=None, before=None, time_zone=None, approve=("destructive",)):
         if isinstance(time_zone, str):
             problem = zone_problem(time_zone)
             if problem:
@@ -113,10 +120,18 @@ class Surface:
                 raise GraftError(f'Capability "{key}" needs a run(input, who) function')
             if not cap.get("does"):
                 raise GraftError(f'Capability "{key}" needs a one-sentence "does" description')
+            if cap.get("effect") is not None and cap["effect"] not in EFFECTS:
+                raise GraftError(f'Capability "{key}" effect should be "read", "write" or "destructive"')
             try:
                 validate_shape(cap.get("input") or {}, f'Capability "{key}"')
             except ValueError as error:
                 raise GraftError(str(error)) from None
+        if isinstance(approve, str) or not all(isinstance(e, str) and e in EFFECTS for e in approve):
+            raise GraftError('approve should list the effects that need the user\'s approval, from "read", "write" '
+                             'and "destructive", like ["destructive"]')
+        self.approval_effects = list(dict.fromkeys(approve))
+        self._approvals: dict[str, dict] = {}
+        self._next_approval = 1
         for event in events:
             if event.startswith(RESERVED_EVENT_PREFIX):
                 raise GraftError(f'"{RESERVED_EVENT_PREFIX}" events are built in; rename event "{event}"')
@@ -193,7 +208,8 @@ class Surface:
             "about": self.about,
             "version": self.version,
             "capabilities": [
-                {"name": k, "does": c["does"], "scope": _scope_of(k, c), "input": c.get("input") or {}}
+                {"name": k, "does": c["does"], "scope": _scope_of(k, c), "input": c.get("input") or {},
+                 "effect": _effect_of(c), "approval": _effect_of(c) in self.approval_effects}
                 for k, c in self.capabilities.items()
             ],
             "events": [{"name": k, "means": v} for k, v in self.all_events.items()],
@@ -219,6 +235,70 @@ class Surface:
     # ── install ─────────────────────────────────────────────────────────────
 
     # ── secrets ─────────────────────────────────────────────────────────────
+
+    # ── approvals ───────────────────────────────────────────────────────────
+
+    def approvals(self, user: str | None = None) -> list[dict]:
+        """Calls waiting for a person's answer, and answers not yet used, oldest first. Show the user
+        each one (`does` and `input` say what it will do), then call approve(id) or deny(id). An
+        approval lasts 24 hours. Pass a user for only theirs."""
+        self._drop_expired_approvals()
+        return [_shown(a) for a in self._approvals.values() if user is None or a["user"] == user]
+
+    def approve(self, id: str) -> dict:
+        """Let one waiting call go ahead: the next identical call from that feature runs, once."""
+        return self._answer(id, "approved")
+
+    def deny(self, id: str) -> dict:
+        """Refuse one waiting call: the feature's identical calls fail with "said no" until it expires."""
+        return self._answer(id, "denied")
+
+    def _answer(self, id, status):
+        self._drop_expired_approvals()
+        approval = self._approvals.get(id)
+        if approval is None:
+            raise GraftError(f'No approval "{_clip(id, 100)}" is waiting. It may have expired (approvals last 24 hours) '
+                             "or been used. List them with approvals(user)")
+        approval["status"] = status
+        return _shown(approval)
+
+    def _drop_expired_approvals(self):
+        now = self.now().timestamp()
+        for id in [id for id, a in self._approvals.items() if a["_expires"] <= now]:
+            del self._approvals[id]
+
+    def _approval(self, feature, capability, cap, value, entry):
+        """Use an approval for this exact call, or ask for one. Raises while there is no yes."""
+        self._drop_expired_approvals()
+        key = to_json([feature.id, capability, json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                                          separators=(",", ":"))])
+        found = next((a for a in self._approvals.values() if a["_key"] == key), None)
+        if found:
+            entry["approval"] = found["id"]
+        if found and found["status"] == "approved":
+            del self._approvals[found["id"]]
+            return
+        if found and found["status"] == "denied":
+            raise Refusal(f'{feature.user} said no to "{capability}" with this input (approval {found["id"]}), so it '
+                          "didn't run. Don't try it again; tell the user, and ask what they want instead")
+        if not found:
+            waiting = sum(1 for a in self._approvals.values() if a["user"] == feature.user and a["status"] == "waiting")
+            if waiting >= APPROVALS_WAITING:
+                raise Refusal(f'"{capability}" needs {feature.user}\'s approval, and {APPROVALS_WAITING} calls are already '
+                              "waiting for it. Ask them to approve or deny those first")
+            now = self.now()
+            id = f"a{self._next_approval}"
+            self._next_approval += 1
+            self._approvals[id] = {
+                "id": id, "user": feature.user, "feature": feature.name, "feature_id": feature.id,
+                "feature_hash": feature.hash, "capability": capability, "does": cap["does"], "input": value,
+                "status": "waiting", "at": iso_utc(now), "expires_at": iso_utc(now + timedelta(hours=APPROVAL_HOURS)),
+                "_key": key, "_expires": (now + timedelta(hours=APPROVAL_HOURS)).timestamp(),
+            }
+            entry["approval"] = id
+        raise Refusal(f'"{capability}" is waiting for approval ({entry["approval"]}): it needs {feature.user}\'s yes '
+                      f"each time, so it didn't run. {self.name} has asked them. Stop here; once they approve, run the "
+                      "same command with the same input again")
 
     async def set_secret(self, user: str, name: str, value: str | None):
         """Store, replace or (with None) remove a user's value for one of this surface's secrets.
@@ -605,6 +685,8 @@ class Surface:
     def _unload(self, feature: "Feature"):
         if feature in self._features:
             self._features.remove(feature)
+        for id in [id for id, a in self._approvals.items() if a["feature_id"] == feature.id]:
+            del self._approvals[id]
         for event in TIME_EVENTS:
             self._last_fired.pop(f"{feature.id}|{event}", None)
         if json.loads(feature.storage_key)[1] == "source" and self._store.can_delete:
@@ -664,6 +746,8 @@ class Surface:
             problem = check_shape(value, cap.get("input") or {})
             if problem:
                 raise Refusal(f"{capability}: {problem}")
+            if _effect_of(cap) in self.approval_effects:
+                self._approval(feature, capability, cap, value, entry)
             who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
             text = _result_json(await maybe_await(cap["run"](value, who)))
             entry["ok"] = True
@@ -922,6 +1006,15 @@ def _schedule_key(storage_key: str, event: str) -> str:
 
 def _scope_of(name: str, cap: dict) -> str:
     return cap.get("scope") or name
+
+
+def _effect_of(cap: dict) -> str:
+    return cap.get("effect") or "write"
+
+
+def _shown(approval: dict) -> dict:
+    """An approval as the host sees it: a copy, without the internal fields."""
+    return json.loads(json.dumps({k: v for k, v in approval.items() if not k.startswith("_")}))
 
 
 def _clip(text, limit: int) -> str:

@@ -172,6 +172,25 @@ to Actual.
   would see that day's entries missing. The sample user is in UTC−11 for that
   reason; Actual would have to compute "today" per user to fix it.
 
+## Follow-up: approval for destructive calls
+
+Actual's surface now marks its reads `effect: "read"` and its two merges
+(`payees.merge`, `transactions.merge`) `"destructive"`, so each merge waits for
+the user's yes. GRAFT.md says so, and `try.js --approve` plays the user. What
+`verify.js` checks now:
+
+- **#5651, tip merge:** nothing merges on sync. After a yes, the feature's own
+  command, run again, makes the same call and merges. Two merges, two yeses.
+- **#8768 v1, payee learning:** its merge happens only in an event handler, and
+  the host doesn't run handlers again, so a yes is never used: the variant
+  payees stay. v2 (before hooks) creates no payees, so it needs no merge. A
+  feature that does destructive work on an event should also have a command
+  that does it (SPEC 6, Approval).
+- **Both on one sync:** each asks for its own merge, apart.
+
+The features weren't rebuilt for this: the agents wrote them before approval
+existed. A fresh agent's rebuild, with GRAFT.md's approval text, is still to do.
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

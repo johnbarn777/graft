@@ -234,6 +234,33 @@ class Restarts(unittest.TestCase):
         run(go())
 
 
+class Approvals(unittest.TestCase):
+    def test_the_host_lists_approves_and_denies_and_answers_are_copies(self):
+        seen = []
+        s = graft.surface(name="S", audit=lambda e: seen.append(e.get("approval")), capabilities={
+            "note.wipe": {"does": "Wipe.", "scope": "notes", "effect": "destructive", "input": {"id": "string"},
+                          "run": lambda v, w: v["id"]}})
+
+        async def go():
+            f = await s.install('export const needs = ["note.wipe"]; export const commands = { w: (i) => graft.note.wipe(i) };',
+                                user="u", grant=["notes"])
+            with self.assertRaisesRegex(graft.GraftError, r"waiting for approval \(a1\)"):
+                await f.run("w", {"id": "1"})
+            listed = s.approvals("u")[0]
+            listed["status"] = "approved"
+            self.assertEqual(s.approvals("u")[0]["status"], "waiting")
+            self.assertNotIn("_key", listed)
+            self.assertEqual(s.approve(listed["id"])["status"], "approved")
+            self.assertEqual(await f.run("w", {"id": "1"}), "1")
+            self.assertEqual(seen, ["a1", "a1"])
+            self.assertEqual(s.contract["capabilities"][0], {"name": "note.wipe", "does": "Wipe.", "scope": "notes",
+                                                             "input": {"id": "string"}, "effect": "destructive",
+                                                             "approval": True})
+            await f.uninstall()
+
+        run(go())
+
+
 class TimeZones(unittest.TestCase):
     def test_a_lookup_that_never_answers_falls_back_to_the_apps_zone_after_2_s(self):
         from datetime import datetime, timezone

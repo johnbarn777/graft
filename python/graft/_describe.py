@@ -71,9 +71,21 @@ def render_guide(contract: dict) -> str:
         "For the network, use `graft.net.fetch` with domains you declare in `network`."
         if has_net else "There is no network access on this surface."
     )
+    approval_mark = " **Needs the user's approval each time.**"
     cap_rows = "\n".join(
-        f"| `graft.{c['name']}` | {c['does']} | {render_shape(c['input'])} | `{c['scope']}` |" for c in capabilities
+        f"| `graft.{c['name']}` | {c['does']}{approval_mark if c.get('approval') else ''}"
+        f" | {render_shape(c['input'])} | `{c['scope']}` |" for c in capabilities
     ) or "| — | This surface has no capabilities yet. | | |"
+    approved = ", ".join(f"`graft.{c['name']}`" for c in capabilities if c.get("approval"))
+    several = sum(1 for c in capabilities if c.get("approval")) > 1
+    approval_note = (
+        f"\n**Approval:** {approved} {'need' if several else 'needs'} the user's yes for each call. A call doesn't "
+        "wait for it: the first one throws an error saying it is waiting for approval, and nothing happens. Don't "
+        "catch that error; let your command end, so the user sees it. Once they approve, running the same command "
+        "with exactly the same input goes through, once. If they say no, the call throws an error saying so: don't "
+        "try again.\n"
+        if approved else ""
+    )
     net_note = (
         f"\n**Network:** {name} allows {', '.join(f'`{d}`' for d in network)}. Only HTTPS on the default port. "
         "Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. "
@@ -157,7 +169,7 @@ export const on = {{{first_event}}};
 {cap_rows}
 
 Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.
-
+{approval_note}
 ## Built-ins
 
 Available to every feature, with no `needs` entry.

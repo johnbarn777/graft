@@ -27,6 +27,7 @@ function capability(def, shared) {
     does: def.does ?? "A test capability.",
     scope: def.scope,
     input: def.input,
+    effect: def.effect,
     run: async (input, who) => {
       if ("return" in b) return b.return;
       if ("echo" in b) return b.echo === true ? input : input[b.echo];
@@ -171,6 +172,7 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
       canGrant: (user, scope) => policyCheck(policy, user, scope),
       now: () => clock,
       timeZone,
+      ...(def.approve && { approve: def.approve }),
     });
 
   if (c.surfaceError) {
@@ -184,6 +186,13 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
   const ids = {};
   const alias = (id) => Object.entries(ids).find(([, i]) => i === id)?.[0] ?? id;
   const deliveries = (list) => list.map((d) => ({ ...d, feature: alias(d.id) }));
+  const approvalNames = new Map();
+  const approvalName = (id) => approvalNames.get(id) ?? id;
+  const approvalId = (name) => [...approvalNames].find(([, n]) => n === name)?.[0] ?? name;
+  const nameApprovals = () => {
+    for (const a of s.approvals()) if (!approvalNames.has(a.id)) approvalNames.set(a.id, `#${approvalNames.size + 1}`);
+  };
+  const shownApproval = (a) => ({ ...a, id: approvalName(a.id), featureId: alias(a.featureId) });
   const source = (step) => (Array.isArray(step.source) ? step.source.join("\n") : step.source);
 
   try {
@@ -273,7 +282,7 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
           break;
         case "audit": {
           const a = step.audit;
-          const entries = a.since ? s.auditLog.slice(marks[a.since]) : s.auditLog;
+          const entries = (a.since ? s.auditLog.slice(marks[a.since]) : s.auditLog).map((e) => (e.approval ? { ...e, approval: approvalName(e.approval) } : e));
           const fits = (e, want) => {
             const { errorIncludes, ...rest } = want;
             return !mismatch(rest, e) && (!errorIncludes || (e.error ?? "").toLowerCase().includes(errorIncludes.toLowerCase()));
@@ -304,9 +313,17 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
           if (missing) problem = `GRAFT.md should contain "${missing}"`;
           break;
         }
+        case "approvals":
+          problem = checkOutcome(step.expect, await attempt(async () => s.approvals(step.approvals === true ? undefined : step.approvals).map(shownApproval)));
+          break;
+        case "approve":
+        case "deny":
+          problem = checkOutcome(step.expect, await attempt(async () => shownApproval(s[kind](approvalId(step[kind])))));
+          break;
         default:
           problem = `unknown step ${JSON.stringify(step)}`;
       }
+      nameApprovals();
       if (problem) return { ok: false, reason: `step ${i + 1} (${kind}): ${problem}` };
     }
     return { ok: true };

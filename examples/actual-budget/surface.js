@@ -78,6 +78,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
       "app.today": {
         does: "Today's date: { day: \"YYYY-MM-DD\", month: \"YYYY-MM\" }. The same as graft.time.now; kept for older features.",
         scope: READ,
+        effect: "read",
         run: (_, { user }) => {
           const day = localDay(graft.now(), timeZone?.(user));
           return { day, month: day.slice(0, 7) };
@@ -88,6 +89,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
           "List accounts: [{ id, name, offBudget, closed, balance }]. balance is in cents as of Actual's real today: " +
           "future-dated transactions are not included. For a balance on another day, sum transactions.list up to that day.",
         scope: READ,
+        effect: "read",
         run: async () =>
           Promise.all(
             (await actual.getAccounts()).map(async (a) => ({
@@ -102,6 +104,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
       "categories.list": {
         does: "List categories: [{ id, name, group, isIncome }].",
         scope: READ,
+        effect: "read",
         run: async () => {
           const groups = await actual.getCategoryGroups();
           return groups.flatMap((g) =>
@@ -112,11 +115,13 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
       "payees.list": {
         does: "List payees: [{ id, name }].",
         scope: READ,
+        effect: "read",
         run: async () => (await actual.getPayees()).filter((p) => !p.transfer_acct).map((p) => ({ id: p.id, name: p.name })),
       },
       "payees.merge": {
         does: "Merge payees into one: every transaction of the mergeIds payees moves to targetId, and those payees are deleted.",
         scope: "payees:write",
+        effect: "destructive",
         input: { targetId: "string", mergeIds: "array" },
         run: async ({ targetId, mergeIds }) => {
           if (!mergeIds.every((id) => typeof id === "string")) throw new Error("mergeIds must be an array of payee ids");
@@ -132,6 +137,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
           "importedPayee is the raw text the bank sent; payeeName is what the user calls the payee. " +
           "transferAccountId is set when the transaction is a transfer to or from another account, otherwise null.",
         scope: READ,
+        effect: "read",
         input: { from: "string", to: "string", accountId: "string?" },
         run: listTransactions,
       },
@@ -174,6 +180,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
           "Both must have the same amount: to merge a pending charge with its tipped version, first set the pending one's " +
           "amount with transactions.update. Actual keeps the better-sourced one and deletes the other. Returns { keptId }.",
         scope: "transactions:write",
+        effect: "destructive",
         input: { firstId: "string", secondId: "string" },
         run: async ({ firstId, secondId }) => {
           try {
@@ -191,6 +198,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
           "Get one month of the budget: { month, toBudget, categories: [{ id, name, group, budgeted, spent, balance }] }. " +
           "spent is negative when money went out.",
         scope: READ,
+        effect: "read",
         input: { month: "string" },
         run: async ({ month }) => {
           const m = await actual.getBudgetMonth(month);

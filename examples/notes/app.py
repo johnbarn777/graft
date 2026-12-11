@@ -49,11 +49,13 @@ notes = graft.surface(
         "notes.list": {
             "does": "List the user's notes.",
             "scope": "notes:read",
+            "effect": "read",
             "run": lambda _, who: db.get(who.user, []),
         },
         "notes.get": {
             "does": "Get one note by id.",
             "scope": "notes:read",
+            "effect": "read",
             "input": {"id": "string"},
             "run": lambda value, who: find(who.user, value["id"]),
         },
@@ -66,6 +68,7 @@ notes = graft.surface(
         "ai.summarize": {
             "does": "Summarize text in one line using Notes' own model.",
             "scope": "ai",
+            "effect": "read",
             "input": {"text": "string"},
             "run": lambda value, who: proprietary_summarize(value["text"]),
         },

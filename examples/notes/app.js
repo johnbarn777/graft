@@ -25,11 +25,13 @@ export const notes = surface({
     "notes.list": {
       does: "List the user's notes.",
       scope: "notes:read",
+      effect: "read",
       run: (_, { user }) => db.get(user) ?? [],
     },
     "notes.get": {
       does: "Get one note by id.",
       scope: "notes:read",
+      effect: "read",
       input: { id: "string" },
       run: ({ id }, { user }) => {
         const note = (db.get(user) ?? []).find((n) => n.id === id);
@@ -50,6 +52,7 @@ export const notes = surface({
     "ai.summarize": {
       does: "Summarize text in one line using Notes' own model.",
       scope: "ai",
+      effect: "read",
       input: { text: "string" },
       run: ({ text }) => proprietarySummarize(text),
     },

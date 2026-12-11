@@ -27,7 +27,7 @@ Every surface MUST be describable as a contract, published as JSON
   "version": "1.0.0",
   "capabilities": [
     { "name": "notes.update", "does": "Change a note.", "scope": "notes:write",
-      "input": { "id": "string", "title": "string?" } }
+      "input": { "id": "string", "title": "string?" }, "effect": "write", "approval": false }
   ],
   "events": [
     { "name": "note.saved", "means": "The user saved a note. Payload: { id, title, body }." }
@@ -64,6 +64,11 @@ command or event handler (section 4); a host may set others per feature.
 - **Secrets:** keys users store with the host, each sent to one domain
   (section 8, Secrets). Empty by default.
 - **Scope:** a string. If omitted, it defaults to the capability name.
+- **Effect:** what a call does to the user's data: `read`, `write` or
+  `destructive` (deletes or merges something for good). If omitted, it is
+  `write`. **Approval** is `true` when each call needs the user's yes
+  (section 6, Approval); `GRAFT.md` MUST mark those capabilities and say how
+  to retry.
 - **Input:** an object that maps each field to one of `string`, `number`,
   `boolean`, `object`, `array` or `any`. A `?` suffix marks a field optional.
   Feature commands declare their input with the same shapes (section 3).
@@ -221,8 +226,10 @@ For every call the host MUST check, in order, and audit the outcome:
    `prototype` are rejected at any depth.
    Numbers are JavaScript numbers (doubles), in every host language.
 7. The input matches the declared shape. Unknown fields are rejected.
+8. If the capability needs approval, an approval for this exact call exists
+   (section 6, Approval).
 
-Built-ins skip steps 3–5 (they need no `needs` entry or scope), except
+Built-ins skip steps 3–5 and 8 (they need no `needs` entry or scope), except
 `net.fetch`, which has its own checks in section 8.
 
 Then the host calls the capability with `(input, { user, feature, featureId })`,
@@ -242,10 +249,37 @@ JSON: Node writes them as `null`, as `JSON.stringify` does, and Python refuses
 them as an internal error. Capabilities SHOULD NOT return them.
 
 **Audit.** Every call, including refused ones, produces an entry:
-`{ at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail? }`,
+`{ at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }`,
 where `featureHash` is the feature's `hash`, so every entry says which code
-ran. Field sizes
+ran, and `approval` names the approval a call asked for or used. Field sizes
 MUST be bounded.
+
+### Approval
+
+A host chooses which effects need a person's yes for each call: by default
+`destructive` only. A call never waits for that yes inside a run, since a run
+is time-limited:
+
+- With no approval for this exact call (same feature, capability and input,
+  compared as JSON with sorted keys), the host MUST create one, `waiting`,
+  and fail the call with an error that says it is waiting for approval and
+  to run the same command with the same input again once approved. Asking
+  again while one is waiting MUST NOT create another.
+- The host lists approvals (`approvals(user)`: id, user, feature, featureId,
+  featureHash, capability, does, input, status, at, expiresAt), and a person
+  answers with `approve(id)` or `deny(id)`.
+- An `approved` call goes through once: the approval is used up before the
+  capability runs.
+- A `denied` call fails with an error saying the user said no, and the
+  capability doesn't run.
+- Approvals expire 24 hours after they were asked for, by the surface's
+  clock. At most 20 MAY wait per user; past that, calls fail and say so.
+- Uninstalling a feature drops its approvals. Approvals MAY be lost on
+  restart.
+
+A yes is used only by a call made again: an event handler isn't run again by
+the host, so a feature that does destructive work on an event SHOULD also
+offer a command that does the same.
 
 ## 7. Events
 
@@ -471,6 +505,12 @@ starts from GRAFT.md alone has built an Actual feature on each.
   use it, falling back to the zone the app runs in (section 8, Time).
   Scheduled-event payloads gained `timeZone`, and `time.now` gained `hour`
   (a fresh agent found `at`, in UTC, was the only way to the local hour).
+- **Approval for single calls:** a capability declares its `effect` (`read`,
+  `write`, `destructive`), and a host's `approve` option lists the effects that
+  need a person's yes for each call (default `destructive`). The call fails
+  "waiting for approval" and goes through once when retried after a yes
+  (section 6, Approval). The contract gained `effect` and `approval` per
+  capability; audit entries gained `approval`.
 - **Installed features survive a restart:** each install is saved in the
   host's store, and `restore()` runs them again after a restart with the same
   ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
@@ -496,6 +536,11 @@ run one at a time in install order.
 
 - **Optional secrets:** a feature that works with or without a key (ntfy's
   public topics) must still be granted the secret to install.
+- **Approvals across restarts:** approvals live in memory. A host that
+  restarts often loses waiting calls; the feature asks again on its next run.
+- **Approval from event handlers:** a yes is used only when the same call is
+  made again. A feature that merges on an event and has no command to rerun
+  (Actual #8768 v1) never uses its yes.
 
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.

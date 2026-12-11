@@ -1,0 +1,1281 @@
+{
+  "about": "Section 6, Approval: capabilities that need a person's yes for each call.",
+  "surface": {
+    "clock": "2026-12-09T09:00Z",
+    "events": {
+      "note.saved": "A note was saved. Payload: { id }"
+    },
+    "capabilities": {
+      "note.wipe": {
+        "does": "Delete a note for good.",
+        "scope": "notes",
+        "effect": "destructive",
+        "input": {
+          "id": "string"
+        },
+        "behavior": {
+          "append": "id"
+        }
+      },
+      "note.add": {
+        "scope": "notes",
+        "effect": "write",
+        "input": {
+          "text": "string"
+        },
+        "behavior": {
+          "append": "text"
+        }
+      },
+      "note.list": {
+        "scope": "notes",
+        "effect": "read",
+        "behavior": {
+          "return": []
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "a destructive call waits for approval, and runs once after it",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "approvals": "u",
+          "expect": {
+            "result": [
+              {
+                "id": "#1",
+                "user": "u",
+                "feature": "Untitled feature",
+                "featureId": "f",
+                "featureHash": "sha256:af85761c5db4cd116a4397ad17e8c7b8a92b8c8431dcce8ee3a18863b794867a",
+                "capability": "note.wipe",
+                "does": "Delete a note for good.",
+                "input": {
+                  "id": "n1"
+                },
+                "status": "waiting",
+                "at": "2026-12-09T09:00:00.000Z",
+                "expiresAt": "2026-12-10T09:00:00.000Z"
+              }
+            ]
+          }
+        },
+        {
+          "approve": "#1",
+          "expect": {
+            "resultMatches": {
+              "id": "#1",
+              "status": "approved"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "result": [
+              "n1"
+            ]
+          }
+        },
+        {
+          "approvals": "u",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "note.wipe",
+              "approval": "#1",
+              "ok": false
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "note.wipe",
+              "approval": "#1",
+              "ok": true
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "last": {
+              "capability": "note.wipe",
+              "approval": "#2",
+              "ok": false,
+              "errorIncludes": "waiting for approval"
+            }
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "only the approved input goes through; asking again while waiting doesn't ask twice",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n2"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "approvals": "u",
+          "expect": {
+            "resultMatches": [
+              {
+                "id": "#1",
+                "input": {
+                  "id": "n1"
+                }
+              },
+              {
+                "id": "#2",
+                "input": {
+                  "id": "n2"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "approve": "#1"
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n2"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "result": [
+              "n1"
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "a denied call fails, says so, and never runs",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "deny": "#1",
+          "expect": {
+            "resultMatches": {
+              "status": "denied"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "said no",
+              "note.wipe",
+              "don't try it again"
+            ],
+            "errorExcludes": [
+              "waiting"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "said no"
+            ]
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "note.wipe",
+              "ok": true
+            },
+            "count": 0
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "an approval is for the feature that asked, not another one making the same call",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "install": "g",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };\n// another",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "approve": "#1"
+        },
+        {
+          "run": "g",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "approvals": "u",
+          "expect": {
+            "resultMatches": [
+              {
+                "featureId": "f",
+                "status": "approved"
+              },
+              {
+                "featureId": "g",
+                "status": "waiting"
+              }
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "result": [
+              "n1"
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "by default only destructive calls need approval; approve lists the effects that do",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\", \"note.add\", \"note.list\"];\nexport const commands = {\n  wipe: (i) => graft.note.wipe({ id: i.id }),\n  add: (i) => graft.note.add({ text: i.text }),\n  list: () => graft.note.list(),\n};",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "a"
+          },
+          "expect": {
+            "result": [
+              "a"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "list",
+          "input": {},
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "restart": {
+            "approve": [
+              "write",
+              "destructive"
+            ]
+          }
+        },
+        {
+          "install": "g",
+          "source": "export const needs = [\"note.wipe\", \"note.add\", \"note.list\"];\nexport const commands = {\n  wipe: (i) => graft.note.wipe({ id: i.id }),\n  add: (i) => graft.note.add({ text: i.text }),\n  list: () => graft.note.list(),\n};",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "g",
+          "command": "add",
+          "input": {
+            "text": "b"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.add"
+            ]
+          }
+        },
+        {
+          "run": "g",
+          "command": "list",
+          "input": {},
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "restart": {
+            "approve": []
+          }
+        },
+        {
+          "install": "h",
+          "source": "export const needs = [\"note.wipe\", \"note.add\", \"note.list\"];\nexport const commands = {\n  wipe: (i) => graft.note.wipe({ id: i.id }),\n  add: (i) => graft.note.add({ text: i.text }),\n  list: () => graft.note.list(),\n};",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "h",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "result": [
+              "a",
+              "n1"
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "a capability without an effect counts as a write",
+      "surface": {
+        "approve": [
+          "write"
+        ],
+        "capabilities": {
+          "note.add": {
+            "scope": "notes",
+            "input": {
+              "text": "string"
+            },
+            "behavior": {
+              "echo": "text"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "a"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval"
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "approvals are checked after grants and input, so a refused call asks nothing",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "policy": {
+            "deny": [
+              {
+                "user": "*",
+                "scope": "notes"
+              }
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "no longer allowed"
+            ],
+            "errorExcludes": [
+              "approval"
+            ]
+          }
+        },
+        {
+          "policy": {}
+        },
+        {
+          "install": "g",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: () => graft.note.wipe({ id: 5 }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "g",
+          "command": "wipe",
+          "input": {},
+          "expect": {
+            "error": [
+              "id"
+            ],
+            "errorExcludes": [
+              "approval"
+            ]
+          }
+        },
+        {
+          "approvals": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "approvals last 24 hours",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "approve": "#1"
+        },
+        {
+          "clock": "2026-12-10T08:59Z"
+        },
+        {
+          "approvals": "u",
+          "expect": {
+            "resultMatches": [
+              {
+                "id": "#1"
+              }
+            ]
+          }
+        },
+        {
+          "clock": "2026-12-10T09:00Z"
+        },
+        {
+          "approvals": "u",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "approve": "#1",
+          "expect": {
+            "error": [
+              "expired",
+              "approvals(user)"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "approvals are listed per user, and an unknown one says how to find them",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "install": "g",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ],
+          "user": "v"
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "g",
+          "command": "wipe",
+          "input": {
+            "id": "n9"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "approvals": "v",
+          "expect": {
+            "resultMatches": [
+              {
+                "user": "v",
+                "input": {
+                  "id": "n9"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "approvals": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "user": "u"
+              },
+              {
+                "user": "v"
+              }
+            ]
+          }
+        },
+        {
+          "approve": "nope",
+          "expect": {
+            "error": [
+              "no approval",
+              "approvals(user)"
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "at most 20 calls wait per user",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n0"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n2"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n3"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n4"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n5"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n6"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n7"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n8"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n9"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n10"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n11"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n12"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n13"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n14"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n15"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n16"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n17"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n18"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n19"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n20"
+          },
+          "expect": {
+            "error": [
+              "20 calls are already waiting",
+              "approve or deny"
+            ]
+          }
+        },
+        {
+          "approve": "#1"
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n0"
+          },
+          "expect": {
+            "result": [
+              "n0"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n20"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n21"
+          },
+          "expect": {
+            "error": [
+              "20 calls are already waiting"
+            ]
+          }
+        },
+        {
+          "deny": "#2"
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n21"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "said no"
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "uninstalling a feature drops its approvals",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "wipe",
+          "input": {
+            "id": "n1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.wipe",
+              "same input"
+            ]
+          }
+        },
+        {
+          "uninstall": "f"
+        },
+        {
+          "approvals": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "an event handler's call waits for approval too",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.wipe\"];\nexport const on = { \"note.saved\": (p) => graft.note.wipe({ id: p.id }) };",
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "emit": "note.saved",
+          "user": "u",
+          "payload": {
+            "id": "n1"
+          },
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "f",
+                "ok": false
+              }
+            ]
+          }
+        },
+        {
+          "approve": "#1"
+        },
+        {
+          "emit": "note.saved",
+          "user": "u",
+          "payload": {
+            "id": "n1"
+          },
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "GRAFT.md and the contract say which calls need approval",
+      "steps": [
+        {
+          "describe": {
+            "includes": [
+              "| `graft.note.wipe` | Delete a note for good. **Needs the user's approval each time.** |",
+              "**Approval:** `graft.note.wipe` needs the user's yes for each call",
+              "Don't catch that error"
+            ]
+          }
+        }
+      ],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "a capability's effect must be read, write or destructive",
+      "surface": {
+        "capabilities": {
+          "x.y": {
+            "effect": "delete"
+          }
+        }
+      },
+      "surfaceError": [
+        "effect",
+        "read",
+        "write",
+        "destructive"
+      ],
+      "steps": [],
+      "spec": "6, Approval"
+    },
+    {
+      "name": "approve must list effects",
+      "surface": {
+        "approve": [
+          "admin"
+        ]
+      },
+      "surfaceError": [
+        "approve",
+        "destructive"
+      ],
+      "steps": [],
+      "spec": "6, Approval"
+    }
+  ]
+}

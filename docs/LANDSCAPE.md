@@ -82,14 +82,13 @@ plan. That supports VISION's point that extensibility is sold as a premium.
 **The line:** open your own app, and you don't have to trust what users or
 their agents write.
 
-**Behind on:** publishing (nothing is on npm or PyPI), approval of single
-actions, versions, UI.
+**Behind on:** publishing (nothing is on npm or PyPI), versions, UI.
 
 ## What to learn
 
 | From | Idea | Notes for Graft |
 | --- | --- | --- |
-| Corsair | Mark capabilities read, write or destructive, and let the host require a yes | A property of a capability, not a fourth noun. A run can't wait for the answer: a timeout stops the feature until reinstall (SPEC 4.6). Fail the call with "waiting for approval" and let it be retried |
+| Corsair | Mark capabilities read, write or destructive, and let the host require a yes | A property of a capability, not a fourth noun. A run can't wait for the answer: a timeout stops the feature until reinstall (SPEC 4.6). Fail the call with "waiting for approval" and let it be retried. Done in 0.3 (SPEC 6, Approval) |
 | Executor | Versions and rollback | Agents will break working features |
 | Executor | Secrets the feature never sees | Matches "host-held secrets" in SPEC's open questions |
 | Corsair | A generator for new plugins | Ours drafts a whole surface: see [ADOPTION.md](ADOPTION.md) |

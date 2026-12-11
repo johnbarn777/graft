@@ -21,6 +21,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/sandbox.json` | Section 4: ambient authority, isolation, limits, timeouts |
 | `cases/install.json` | Section 5: grants, policy, needs, events, network declarations, ids |
 | `cases/provenance.json` | Section 5: each install's hash and origin, and `featureHash` in audit entries |
+| `cases/approvals.json` | Section 6, Approval: calls that wait for a person's yes, approve, deny, expiry, bounds |
 | `cases/restart.json` | Section 5, Restarts: installs saved, restored with the same ids and grants, checked again, kept on failure |
 | `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
 | `cases/commands.json` | Section 3, Commands: declared inputs, checked at install and before each run |
@@ -60,12 +61,13 @@ warning, not a failure.
 | Key | Meaning |
 | --- | --- |
 | `name` | Surface name. Default `"Test"`. |
-| `capabilities` | `{ "<name>": { scope, input?, does?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional. |
+| `capabilities` | `{ "<name>": { scope, input?, does?, effect?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional. |
 | `events` | `{ "<event>": "description" }` |
 | `before` | `{ "<action>": { means, scope?, changes? } }`, the before hooks, as the SDK takes them. |
 | `network` | The surface's domain allowlist. |
 | `schedule` | Whether the host runs scheduled events. |
 | `limits` | `{ ms, memoryMB, calls }` for every feature. |
+| `approve` | The effects that need approval, as the SDK takes them. Left out, the SDK's default (`["destructive"]`). |
 | `clock` | The fake clock's start, `"YYYY-MM-DDTHH:MM"` in the host's local time, or with a trailing `Z` in UTC. Default `2026-12-09T09:00`. Time built-ins and scheduled events MUST read this clock. Every clock and tick value takes the same two forms. |
 | `timeZone` | Either a zone name for every user, or `{ "<user>": zone }`: the runner turns this into a lookup function. A user that isn't listed gets nothing back, and `{ "throws": "message" }` makes the lookup throw. |
 | `policy` | The `canGrant` policy, below. |
@@ -123,6 +125,8 @@ the alias given in `install`.
 | `secrets: user` | List the surface's secrets for that user, as `{ name, does, domain, stored }`. |
 | `uninstall: alias` | Uninstall by id on the surface (`uninstall(id)`), so it works on a feature a restore kept but didn't run. |
 | `restore: true` | Call `restore()`. The result is a list of `{ feature, ok, error? }`, with `feature` as the alias given at install; check it with `expect.result` or `resultMatches`. Restored features can then be run by their alias. |
+| `approvals: user \| true` | List approvals for that user (`true`: everyone's), in the spec's field names. Ids read `#1`, `#2`… in the order the approvals were asked for, in every SDK, and audit entries' `approval` uses the same names. |
+| `approve: "#n"`, `deny: "#n"` | Answer an approval. The result is the approval as listed. |
 | `emit: event, user?, payload?` | `expect.deliveries` lists the deliveries. |
 | `tick: "YYYY-MM-DDTHH:MM" \| null` | Set the clock (or leave it), then deliver what's due. `expect.deliveries` lists the deliveries. |
 | `clock: "YYYY-MM-DDTHH:MM"` | Move the clock without delivering. |

@@ -11,6 +11,22 @@ import { listTransactions } from "./surface.js";
 
 const read = (f) => readFile(new URL(`features/${f}`, import.meta.url), "utf8");
 const all = () => listTransactions({ from: "2026-01-01", to: "2027-12-31" });
+const WAITING = /waiting for approval/;
+
+/** The user says yes to every call waiting for it, then the command runs again, until it goes through. Returns the yeses. */
+async function approveAndRerun(graft, feature, command, input = {}) {
+  let yeses = 0;
+  for (let round = 0; round < 5; round++) {
+    for (const a of graft.approvals(USER).filter((a) => a.status === "waiting")) (graft.approve(a.id), yeses++);
+    try {
+      await feature.run(command, input);
+      return yeses;
+    } catch (error) {
+      if (!WAITING.test(error.message)) throw error;
+    }
+  }
+  throw new Error(`"${command}" still waits for approval after 5 yeses`);
+}
 // Actual's balance excludes future-dated entries unless given a cutoff, so check as of the end of 2027.
 const balance = async (name) => actual.getAccountBalance((await actual.getAccounts()).find((a) => a.name === name).id, new Date("2028-01-01"));
 const spent = async (month, category) => (await actual.getBudgetMonth(month)).categoryGroups.flatMap((g) => g.categories).find((c) => c.name === category).spent;
@@ -64,18 +80,15 @@ const checks = {
     return "added one $305.70 interest charge; loan matches lender; rerun added nothing";
   },
 
-  async "8768 learn payees from imported names"(graft, app) {
+  async "8768 learn payees from imported names: its payee merge waits for a yes (Graft 0.3, approval)"(graft, app) {
     await graft.install(await read("8768-payee-learning.js"), { user: USER, grant: ["*"] });
     const { deliveries } = await app.bankSync();
-    assert.ok(deliveries.every((d) => d.ok), JSON.stringify(deliveries));
-    const synced = (await all()).filter((t) => t.date >= "2026-12-06");
-    const byRaw = Object.fromEntries(synced.map((t) => [t.importedPayee, t.payeeName]));
-    assert.equal(byRaw["STARBUCKS 09876"], "Starbucks");
-    assert.equal(byRaw["SAFEWAY #455"], "Safeway");
-    assert.equal(byRaw["SPOTIFY P1A2B3"], "Spotify");
+    assert.ok(deliveries.length === 1 && !deliveries[0].ok && WAITING.test(deliveries[0].error), JSON.stringify(deliveries));
+    const [asked, ...more] = graft.approvals(USER);
+    assert.ok(asked && !more.length && asked.capability === "payees.merge" && asked.status === "waiting", JSON.stringify(graft.approvals(USER)));
     const names = (await actual.getPayees()).map((p) => p.name);
-    assert.ok(!names.includes("Starbucks 09876") && !names.includes("Safeway #455"), "variant payees cleaned up");
-    return "3 new bank-text variants landed on their existing payees; no duplicate payees left";
+    assert.ok(names.includes("Starbucks 09876") && names.includes("Safeway #455"), "no payee merged without a yes");
+    return "the variant payees' merge waits for the user's yes, and nothing is merged before it; v1 merges only from its event handler, so nothing runs it again after a yes (v2 creates no payees, so it needs none)";
   },
 
   async "8768 v2: payees learned before import, so none are created (Graft 0.3, before hooks)"(graft, app) {
@@ -174,25 +187,31 @@ const checks = {
 
   async "5651 merge pending and tipped charges"(graft, app) {
     const f = await graft.install(await read("5651-tip-merge.js"), { user: USER, grant: ["*"] });
-    await app.bankSync();
-    const blue = (await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01");
-    assert.deepEqual(blue.map((t) => t.amount), [-5040], "pending $42.00 + posted $50.40 became one $50.40");
-    await f.run("Match tipped transactions", {});
+    const blueDoor = async () => (await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01");
+    const { deliveries } = await app.bankSync();
+    assert.ok(!deliveries[0].ok && WAITING.test(deliveries[0].error), JSON.stringify(deliveries));
+    assert.equal((await blueDoor()).length, 2, "nothing merged on sync before the user's yes");
+    const yeses = await approveAndRerun(graft, f, "Match tipped transactions");
+    assert.deepEqual((await blueDoor()).map((t) => t.amount), [-5040], "pending $42.00 + posted $50.40 became one $50.40");
     const pho = (await all()).filter((t) => t.payeeName === "PHO HOA");
     assert.equal(pho.length, 1);
     assert.equal(pho[0].amount, -3600);
-    return "Blue Door merged on sync; PHO HOA pair merged on command; tipped amounts kept";
+    assert.equal(yeses, 2, "one yes per merge");
+    assert.equal(graft.auditLog.filter((e) => e.capability === "transactions.merge" && e.ok).length, 2);
+    return "each merge waited for the user's yes (none on sync); after 2 yeses the command, run again, merged Blue Door and PHO HOA; tipped amounts kept";
   },
 
   async "8768 + 5651 together on one sync"(graft, app) {
     await graft.install(await read("8768-payee-learning.js"), { user: USER, grant: ["*"] });
     await graft.install(await read("5651-tip-merge.js"), { user: USER, grant: ["*"] });
     const { deliveries } = await app.bankSync();
-    assert.ok(deliveries.every((d) => d.ok), JSON.stringify(deliveries));
+    assert.ok(deliveries.length === 2 && deliveries.every((d) => !d.ok && WAITING.test(d.error)), JSON.stringify(deliveries));
+    assert.deepEqual(graft.approvals(USER).map((a) => [a.feature, a.capability]).sort(), [["Payee learning", "payees.merge"], ["Tip merge", "transactions.merge"]]);
+    const tips = graft.features(USER).find((f) => f.name === "Tip merge");
+    await approveAndRerun(graft, tips, "Match tipped transactions");
     const synced = (await all()).filter((t) => t.date >= "2026-12-05");
     assert.equal(synced.filter((t) => t.payeeName === "Blue Door Cafe").length, 1);
-    assert.equal(synced.find((t) => t.importedPayee === "STARBUCKS 09876")?.payeeName, "Starbucks");
-    return "both features handled the same import without stepping on each other";
+    return "on one sync each feature asked for its own merge, apart; after a yes, Tip merge's command merged Blue Door";
   },
 };
 

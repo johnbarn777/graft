@@ -272,3 +272,22 @@ test("restart: saved code that doesn't match its hash isn't run, and a store tha
   await assert.rejects(broken.install(source, { user: "u" }), /couldn't be saved, so it wasn't installed: disk full/);
   assert.deepEqual(broken.features("u"), []);
 });
+
+test("approvals: the host lists, approves and denies; answers are copies, and the audit hook sees the approval", async () => {
+  const seen = [];
+  const s = surface({
+    name: "S", audit: (e) => seen.push(e.approval),
+    capabilities: { "note.wipe": { does: "Wipe.", scope: "notes", effect: "destructive", input: { id: "string" }, run: ({ id }) => id } },
+  });
+  const f = await s.install(`export const needs = ["note.wipe"]; export const commands = { w: (i) => graft.note.wipe(i) };`, { user: "u", grant: ["notes"] });
+  await assert.rejects(f.run("w", { id: "1" }), /waiting for approval \(a1\)/);
+  const [listed] = s.approvals("u");
+  listed.status = "approved";
+  assert.equal(s.approvals("u")[0].status, "waiting", "approvals() hands out copies");
+  assert.ok(!("key" in listed));
+  assert.equal(s.approve(listed.id).status, "approved");
+  assert.equal(await f.run("w", { id: "1" }), "1");
+  assert.deepEqual(seen, ["a1", "a1"]);
+  assert.deepEqual(s.contract.capabilities[0], { name: "note.wipe", does: "Wipe.", scope: "notes", input: { id: "string" }, effect: "destructive", approval: true });
+  f.uninstall();
+});
