@@ -191,9 +191,14 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
       let problem = null;
       switch (kind) {
         case "install": {
-          const outcome = await attempt(() => s.install(source(step), { user: step.user ?? "u", grant: step.grant ?? [], name: step.name, limits: step.limits }));
+          const outcome = await attempt(() => s.install(source(step), { user: step.user ?? "u", grant: step.grant ?? [], name: step.name, origin: step.origin, limits: step.limits }));
           if (outcome.value) features[step.install] = outcome.value;
           problem = checkOutcome(step.expect, outcome);
+          break;
+        }
+        case "installed": {
+          const f = features[step.installed];
+          problem = checkOutcome(step.expect, { value: f && { id: alias(f.id), name: f.name, user: f.user, hash: f.hash, origin: f.origin } });
           break;
         }
         case "run":

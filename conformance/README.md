@@ -20,6 +20,7 @@ runner the same way. Don't copy or fork the cases.
 | --- | --- |
 | `cases/sandbox.json` | Section 4: ambient authority, isolation, limits, timeouts |
 | `cases/install.json` | Section 5: grants, policy, needs, events, network declarations, ids |
+| `cases/provenance.json` | Section 5: each install's hash and origin, and `featureHash` in audit entries |
 | `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
 | `cases/commands.json` | Section 3, Commands: declared inputs, checked at install and before each run |
 | `cases/before.json` | Section 7, Before hooks: features that stop or change a host action first |
@@ -112,7 +113,8 @@ the alias given in `install`.
 
 | Step | Meaning |
 | --- | --- |
-| `install: alias, source, user?, grant?, name?, limits?` | Install a feature. `source` is a string or an array of lines. `user` defaults to `"u"`. |
+| `install: alias, source, user?, grant?, name?, origin?, limits?` | Install a feature. `source` is a string or an array of lines. `user` defaults to `"u"`. |
+| `installed: alias` | The feature as `{ id, name, user, hash, origin }`, with `id` as its alias; check it with `expect.result` or `resultMatches`. Audit entries are matched with the spec's field names (`featureHash`), in every SDK. |
 | `run: alias, command, input?` | Run a command. |
 | `commands: user` | List the commands the host offers that user, as `{ feature: alias, command, does, input }`. Check them with `expect.result`. |
 | `before: action, user?, payload?` | Ask the user's features before an action. The result is `{ payload, vetoed, deliveries }`, with features named by alias; check it with `expect.result`, `resultMatches` or `error`. `user: null` leaves the user out. |

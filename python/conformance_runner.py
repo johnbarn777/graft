@@ -126,6 +126,12 @@ def local_time(text):
     return datetime(y, m, d, h, mi, tzinfo=timezone.utc if utc else None)
 
 
+def _camel(key: str) -> str:
+    """feature_hash -> featureHash: audit entries in Python style, compared as the cases spell them."""
+    head, *rest = key.split("_")
+    return head + "".join(w[:1].upper() + w[1:] for w in rest)
+
+
 # ── matching ──────────────────────────────────────────────────────────────
 
 
@@ -280,10 +286,15 @@ async def run_case(c, make_surface=graft.surface):
             problem = None
             if kind == "install":
                 outcome = await attempt(lambda: s.install(source(step), user=step.get("user", "u"), grant=step.get("grant", []),
-                                                          name=step.get("name"), limits=_limits(step.get("limits"))))
+                                                          name=step.get("name"), origin=step.get("origin"),
+                                                          limits=_limits(step.get("limits"))))
                 if "value" in outcome:
                     features[step["install"]] = outcome["value"]
                 problem = check_outcome(expect, outcome)
+            elif kind == "installed":
+                f = features.get(step["installed"])
+                value = f and {"id": alias(f.id), "name": f.name, "user": f.user, "hash": f.hash, "origin": f.origin}
+                problem = check_outcome(expect, {"value": value})
             elif kind == "run":
                 problem = check_outcome(expect, await attempt(lambda: features[step["run"]].run(step["command"], step.get("input", {}))))
             elif kind == "commands":
@@ -336,6 +347,7 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "audit":
                 a = step["audit"]
                 entries = s.audit_log[marks[a["since"]]:] if "since" in a else s.audit_log
+                entries = [{_camel(k): v for k, v in e.items()} for e in entries]
 
                 def fits(e, want):
                     rest = {k: v for k, v in want.items() if k != "errorIncludes"}

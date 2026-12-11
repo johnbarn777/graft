@@ -76,7 +76,7 @@ nothing from the author. A version label or Git tag is only for people to read.
 
 | Need | Notes |
 | --- | --- |
-| Record the hash and origin of each install | Also in each audit entry. Today an entry has only `featureId`, a counter that restarts with the process |
+| Record the hash and origin of each install | Done: `feature.hash`, `install(..., { origin })`, and `featureHash` in each audit entry |
 | Update on request, never by itself | Show the code changes and any new `needs` or `network` |
 | Roll back to an earlier version | Keep the old sources, not just their hashes |
 | Keep data across versions | Install under a stable name. Without one, storage is tied to the exact source, and uninstalling deletes it |

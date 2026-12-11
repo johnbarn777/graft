@@ -1,0 +1,250 @@
+{
+  "about": "Section 5, Install: which code is installed, and which code ran.",
+  "surface": {
+    "capabilities": {
+      "note.add": {
+        "scope": "notes",
+        "input": {
+          "text": "string"
+        },
+        "behavior": {
+          "append": "text"
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "an install records the SHA-256 of its source as hash, and the origin the host gives",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes"
+          ],
+          "origin": "https://github.com/ana/notes-tools/blob/3f2c1e0/add.js",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };"
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "hash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95",
+              "origin": "https://github.com/ana/notes-tools/blob/3f2c1e0/add.js",
+              "user": "u"
+            }
+          }
+        }
+      ],
+      "spec": "5, Install"
+    },
+    {
+      "name": "without an origin, the hash is still recorded and origin is null",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes"
+          ],
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };"
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "result": {
+              "id": "f",
+              "name": "Untitled feature",
+              "user": "u",
+              "hash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95",
+              "origin": null
+            }
+          }
+        }
+      ],
+      "spec": "5, Install"
+    },
+    {
+      "name": "the hash is of the exact UTF-8 source, the same in every SDK",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Café ☕ notes\";\nexport const commands = { hi: () => \"héllo 👋\" };"
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "hash": "sha256:3081130971f45f1270299b27e533ec68f21eea5aa110c391f894470d00875e7a",
+              "name": "Café ☕ notes"
+            }
+          }
+        }
+      ],
+      "spec": "5, Install"
+    },
+    {
+      "name": "the same source gives the same hash; one changed character gives another",
+      "steps": [
+        {
+          "install": "a",
+          "grant": [
+            "notes"
+          ],
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };"
+        },
+        {
+          "install": "b",
+          "grant": [
+            "notes"
+          ],
+          "user": "v",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };"
+        },
+        {
+          "install": "c",
+          "grant": [
+            "notes"
+          ],
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\n// v2"
+        },
+        {
+          "installed": "a",
+          "expect": {
+            "resultMatches": {
+              "hash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95"
+            }
+          }
+        },
+        {
+          "installed": "b",
+          "expect": {
+            "resultMatches": {
+              "hash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95"
+            }
+          }
+        },
+        {
+          "installed": "c",
+          "expect": {
+            "resultMatches": {
+              "hash": "sha256:bd8e129f910d3a8eecfb3d9e8fd6fd22765cb1baf1773115398b9950b7c938fc"
+            }
+          }
+        }
+      ],
+      "spec": "5, Install"
+    },
+    {
+      "name": "every audit entry names the code that ran, refused calls included",
+      "steps": [
+        {
+          "install": "a",
+          "grant": [
+            "notes"
+          ],
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };"
+        },
+        {
+          "install": "c",
+          "grant": [
+            "notes"
+          ],
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\n// v2"
+        },
+        {
+          "install": "s",
+          "grant": [
+            "notes"
+          ],
+          "source": "export const commands = { go: () => graft.call(\"note.add\", { text: \"x\" }) };"
+        },
+        {
+          "run": "a",
+          "command": "add",
+          "input": {
+            "text": "one"
+          }
+        },
+        {
+          "run": "c",
+          "command": "add",
+          "input": {
+            "text": "two"
+          }
+        },
+        {
+          "run": "s",
+          "command": "go",
+          "expect": {
+            "error": [
+              "needs"
+            ]
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "note.add",
+              "ok": true,
+              "featureHash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95"
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "note.add",
+              "ok": true,
+              "featureHash": "sha256:bd8e129f910d3a8eecfb3d9e8fd6fd22765cb1baf1773115398b9950b7c938fc"
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "note.add",
+              "ok": false,
+              "featureHash": "sha256:280687aa9ce5a68f5c941ad9dac0b854bebbadddad21cfa2b3daca64d7edeacc"
+            },
+            "count": 1
+          }
+        }
+      ],
+      "spec": "5, Install"
+    },
+    {
+      "name": "origin must be a non-empty string",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "origin": 5,
+          "expect": {
+            "error": [
+              "origin"
+            ]
+          }
+        },
+        {
+          "install": "g",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "origin": "",
+          "expect": {
+            "error": [
+              "origin"
+            ]
+          }
+        }
+      ],
+      "spec": "5, Install"
+    }
+  ]
+}

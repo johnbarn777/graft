@@ -250,14 +250,22 @@ class Surface:
 
     # ── install ─────────────────────────────────────────────────────────────
 
-    async def install(self, source: str, *, user: str, grant=(), name: str | None = None, limits=None) -> "Feature":
+    async def install(self, source: str, *, user: str, grant=(), name: str | None = None, origin: str | None = None,
+                      limits=None) -> "Feature":
         """Install a feature for one user. `grant=["*"]` means every scope this surface has,
         each still subject to `can_grant`; other entries next to it are kept, so
         `["*", "net:api.example.com"]` adds that domain. Network access and secrets are never included in "*":
         grant each domain as "net:<domain>" and each secret as "secret:<name>". Pass a stable `name` so the feature's storage survives updates;
-        without one, storage is tied to this exact source code."""
+        without one, storage is tied to this exact source code. Pass `origin` to record where the code
+        came from (a URL, a Git commit); the feature's `hash` ("sha256:<hex>" of the source) is
+        recorded either way, and in every audit entry."""
         if not user:
             raise GraftError('install() needs the user the feature acts for: install(source, user="ana")')
+        if not isinstance(source, str):
+            raise GraftError("install() needs the feature's source code as a string")
+        if origin is not None and (not isinstance(origin, str) or not origin):
+            raise GraftError("origin should say where the code came from, as a string, like "
+                             '"https://github.com/ana/budget-tools/blob/3f2c1e0/alerts.js"')
         grant = list(grant or [])
         granted = dict.fromkeys([*self.scopes, *(g for g in grant if g != "*")] if "*" in grant else grant)
         for scope in granted:
@@ -348,12 +356,11 @@ class Surface:
             label = name or (shape or {}).get("name") or "Feature"
             raise GraftError(f"{label} {error}") from None
 
-        if name:
-            storage_key = to_json([user, "name", name])
-        else:
-            storage_key = to_json([user, "source", hashlib.sha256(source.encode("utf-8")).hexdigest()])
+        digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        storage_key = to_json([user, "name", name]) if name else to_json([user, "source", digest])
         feature = Feature(surface=self, sandbox=sandbox, user=user, grant=granted, shape=shape, name=name,
-                          source=source, storage_key=storage_key, id=f"f{self._next_id}")
+                          source=source, storage_key=storage_key, id=f"f{self._next_id}",
+                          hash=f"sha256:{digest}", origin=_clip(origin, 500) if origin else None)
         self._next_id += 1
         holder.append(feature)
         self._features.append(feature)
@@ -527,6 +534,7 @@ class Surface:
     async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None) -> str:
         started = time.perf_counter()
         entry = {"at": _now_iso(), "user": feature.user, "feature": feature.name, "feature_id": feature.id,
+                 "feature_hash": feature.hash,
                  "capability": _clip(capability, 100), "ok": False, "ms": 0}
         try:
             if refusal:
@@ -619,8 +627,10 @@ class Surface:
 
 
 class Feature:
-    def __init__(self, *, surface, sandbox, user, grant, shape, name, source, storage_key, id):
+    def __init__(self, *, surface, sandbox, user, grant, shape, name, source, storage_key, id, hash, origin):
         self._source = source
+        self.hash = hash  # "sha256:<hex>" of the source: which code this is
+        self.origin = origin  # where the code came from, as the host recorded it at install, or None
         self.surface = surface
         self.sandbox = sandbox
         self.storage_key = storage_key
@@ -721,6 +731,7 @@ class Feature:
 
 ## Real use
 
+- Code `{self.hash}`{f", from {self.origin}" if self.origin else ""}
 - Installed {st["installed_at"]}, last run {st["last_run_at"] or "never"}
 - {st["runs"]} run{"" if st["runs"] == 1 else "s"}, {st["failures"]} failed: {entries}
 

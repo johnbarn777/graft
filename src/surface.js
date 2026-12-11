@@ -59,7 +59,7 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   Return JSON-safe data. Throw a plain `new Error(message)` to send that message to the feature;
  *   any other error is reported to the feature as an internal error and kept in the audit log.
  *
- * @typedef {{ at: string, user: string, feature: string, featureId: string, capability: string, ok: boolean, ms: number, error?: string, detail?: string }} AuditEntry
+ * @typedef {{ at: string, user: string, feature: string, featureId: string, featureHash: string, capability: string, ok: boolean, ms: number, error?: string, detail?: string }} AuditEntry
  */
 export function surface(spec) {
   return new Surface(spec);
@@ -221,13 +221,19 @@ class Surface {
    * secret as "secret:<name>".
    *
    * Pass a stable `name` so the feature's storage survives updates. Without
-   * one, storage is tied to this exact source code.
+   * one, storage is tied to this exact source code. Pass `origin` to record
+   * where the code came from (a URL, a Git commit); the feature's `hash`
+   * ("sha256:<hex>" of the source) is recorded either way, and in every audit entry.
    *
    * @param {string} source  The feature's JavaScript (an ES module).
-   * @param {{ user: string, grant?: string[], name?: string, limits?: { ms?: number, memoryMB?: number, calls?: number } }} options
+   * @param {{ user: string, grant?: string[], name?: string, origin?: string, limits?: { ms?: number, memoryMB?: number, calls?: number } }} options
    */
-  async install(source, { user, grant = [], name, limits = {} } = {}) {
+  async install(source, { user, grant = [], name, origin, limits = {} } = {}) {
     if (!user) throw new Error("install() needs the user the feature acts for: install(source, { user })");
+    if (typeof source !== "string") throw new Error("install() needs the feature's source code as a string");
+    if (origin !== undefined && origin !== null && (typeof origin !== "string" || !origin)) {
+      throw new Error('origin should say where the code came from, as a string, like "https://github.com/ana/budget-tools/blob/3f2c1e0/alerts.js"');
+    }
 
     const granted = new Set(grant.includes("*") ? [...this.scopes, ...grant.filter((g) => g !== "*")] : grant);
     for (const scope of granted) {
@@ -292,8 +298,12 @@ class Surface {
       throw new Error(`${name ?? shape?.name ?? "Feature"} ${error.message}`);
     }
 
-    const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", createHash("sha256").update(source).digest("hex")]);
-    feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id: `f${this.#nextId++}` });
+    const digest = createHash("sha256").update(source).digest("hex");
+    const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", digest]);
+    feature = new Feature({
+      surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id: `f${this.#nextId++}`,
+      hash: `sha256:${digest}`, origin: origin ? clip(origin, 500) : null,
+    });
     this.#features.add(feature);
     const { periods } = feature.on.some((event) => event in TIME_EVENTS) ? clockOf(this.now(), await this.#zoneOf(user)) : {};
     for (const event of feature.on) {
@@ -461,7 +471,7 @@ class Surface {
 
   async #call(feature, capability, rawInput, refusal) {
     const started = performance.now();
-    const entry = { at: new Date().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, capability: clip(capability, 100), ok: false, ms: 0 };
+    const entry = { at: new Date().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability: clip(capability, 100), ok: false, ms: 0 };
     try {
       if (refusal) throw new Refusal(refusal);
       if (NAME.test(capability) && own(this.builtins, capability)) {
@@ -584,8 +594,12 @@ class Feature {
   stats = { installedAt: new Date().toISOString(), runs: 0, failures: 0, lastRunAt: null, byEntry: {} };
   #source;
 
-  constructor({ surface, sandbox, user, grant, shape, name, source, storageKey, id }) {
+  constructor({ surface, sandbox, user, grant, shape, name, source, storageKey, id, hash, origin }) {
     this.#source = source;
+    /** "sha256:<hex>" of the source: which code this is. */
+    this.hash = hash;
+    /** Where the code came from, as the host recorded it at install, or null. */
+    this.origin = origin;
     this.storageKey = storageKey;
     this.netSlots = limiter(NET_PER_FEATURE);
     this.id = id;
@@ -676,6 +690,7 @@ ${touches || "| — | — | — | — |"}
 
 ## Real use
 
+- Code \`${this.hash}\`${this.origin ? `, from ${this.origin}` : ""}
 - Installed ${this.stats.installedAt}, last run ${this.stats.lastRunAt ?? "never"}
 - ${this.stats.runs} run${this.stats.runs === 1 ? "" : "s"}, ${this.stats.failures} failed: ${entries}
 

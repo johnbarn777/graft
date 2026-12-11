@@ -65,7 +65,8 @@ graft.json match the Node host's.
 | Node | Python |
 | --- | --- |
 | `surface({ name, capabilities, canGrant, ... })` | `graft.surface(name=..., capabilities=..., can_grant=..., ...)` |
-| `await s.install(source, { user, grant, name, limits })` | `await s.install(source, user=..., grant=..., name=..., limits=...)` |
+| `await s.install(source, { user, grant, name, origin, limits })` | `await s.install(source, user=..., grant=..., name=..., origin=..., limits=...)` |
+| `feature.hash`, `feature.origin`; audit `featureHash` | `feature.hash`, `feature.origin`; audit `feature_hash` |
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
 | `timeZone: "Europe/Paris"` or `(user) => zone` | `time_zone="Europe/Paris"` or `lambda user: zone` (may be async) |
 | `before: {...}`, `await s.before(action, payload, { user })` | `before={...}`, `await s.before(action, payload, user=...)` |

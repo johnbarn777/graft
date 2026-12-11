@@ -179,6 +179,12 @@ A Graft-compatible host MUST guarantee:
 The host MUST assign each installed feature an id. Feature-chosen names are for
 display only, and MUST NOT be used to key storage or permissions.
 
+The host MUST record which code is installed: the feature's `hash`, the string
+`sha256:` followed by the lowercase hex SHA-256 of the source's UTF-8 bytes,
+exactly as given. The host MAY pass an `origin`, a non-empty string saying
+where the code came from (a URL, a Git commit); anything else MUST be refused.
+Both are kept with the feature.
+
 ## 6. Capability calls
 
 For every call the host MUST check, in order, and audit the outcome:
@@ -214,7 +220,9 @@ JSON: Node writes them as `null`, as `JSON.stringify` does, and Python refuses
 them as an internal error. Capabilities SHOULD NOT return them.
 
 **Audit.** Every call, including refused ones, produces an entry:
-`{ at, user, feature, featureId, capability, ok, ms, error?, detail? }`. Field sizes
+`{ at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail? }`,
+where `featureHash` is the feature's `hash`, so every entry says which code
+ran. Field sizes
 MUST be bounded.
 
 ## 7. Events
@@ -441,6 +449,9 @@ starts from GRAFT.md alone has built an Actual feature on each.
   use it, falling back to the zone the app runs in (section 8, Time).
   Scheduled-event payloads gained `timeZone`, and `time.now` gained `hour`
   (a fresh agent found `at`, in UTC, was the only way to the local hour).
+- **Which code ran:** each install records `hash` (SHA-256 of the source) and
+  an optional `origin`, and every audit entry carries `featureHash`
+  (section 5).
 - **Limits in the contract:** `limits` gives the default time, memory and call
   limits, and GRAFT.md states them, so a feature can tell whether its work
   fits.
