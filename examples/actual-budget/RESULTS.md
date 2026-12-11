@@ -188,8 +188,47 @@ the user's yes. GRAFT.md says so, and `try.js --approve` plays the user. What
   that does it (SPEC 6, Approval).
 - **Both on one sync:** each asks for its own merge, apart.
 
-The features weren't rebuilt for this: the agents wrote them before approval
-existed. A fresh agent's rebuild, with GRAFT.md's approval text, is still to do.
+Those features were written before approval existed. To check that GRAFT.md's
+approval text is enough on its own, a fresh agent rebuilt #5651 with the same
+rules as before: GRAFT.md, the runner and the request text, nothing else.
+
+| Request | Feature | Dev-mode runs | Verified outcome | As the request asked? |
+| --- | --- | --- | --- | --- |
+| [#5651](https://github.com/actualbudget/actual/issues/5651) Merge pre-tip and tipped charges, v2 | [5651-tip-merge-v2.js](features/5651-tip-merge-v2.js) | 10 (7 of the feature itself; its first real run worked) | The sync asks for the yes at once and changes nothing. After 2 yeses, "Merge tipped charges" merges Blue Door ($42.00 + tip = $50.40) and PHO HOA, keeping the pending charge's category and notes. A rerun merges nothing. After two noes nothing changes and neither pair is offered again | Matched and categorized, yes. Automatically, no: each merge needs the user's yes, so the user approves and runs one command. |
+
+Two new independent checks pass (14 of 14 in all).
+
+**What the agent did with approval that v1 couldn't.** Its event handler
+attempts the merge during the sync. That files the approval request right
+away, while the user is looking. The yes is then used by the command, which
+makes exactly the same call. v1's handler-only merge never used its yes. The
+agent found this by trial, not from GRAFT.md.
+
+**What it found (friction):**
+
+- **The waiting error names the user by id.** "it needs me's yes each time"
+  (Actual's sample user is `me`). With real ids it would read "u_123's yes".
+  The error also doesn't say which input is waiting, so a command that
+  merges several pairs can't tell the user which one.
+- **A two-step write is left half done.** `transactions.merge` needs equal
+  amounts, so GRAFT.md says to set the pending one's amount first. A merge
+  that waits leaves the changed amount behind. The agent caught the error,
+  put the amount back and rethrew it. GRAFT.md says "Don't catch that
+  error", and doesn't say that rethrowing keeps the request. It does.
+- **A no is only known by its wording.** GRAFT.md says the call "throws an
+  error saying so", with no wording to match. `try.js` can say yes but not no.
+  The agent's check for a no matched the real text without having seen it.
+- **Approval from an event handler isn't in GRAFT.md.** Only the `try.js`
+  header says a handler isn't run again. GRAFT.md doesn't say a handler may
+  ask, that a command can use that yes, or whether a user ever sees a
+  handler's return value. After a `--sync` with no command, `try.js` still
+  says to add `--approve` to run "the command" again.
+- **What a merge keeps is unstated.** "Actual keeps the better-sourced one"
+  doesn't say which one, which date survives, or that category and notes
+  carry over (they do).
+- **Smaller points.** GRAFT.md doesn't say that pending charges are
+  `cleared: false`. `--after` output says "(after time passed)" without
+  `--tick`.
 
 ## Caveats
 

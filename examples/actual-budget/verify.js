@@ -201,6 +201,39 @@ const checks = {
     return "each merge waited for the user's yes (none on sync); after 2 yeses the command, run again, merged Blue Door and PHO HOA; tipped amounts kept";
   },
 
+  async "5651 v2, built with approval in GRAFT.md"(graft, app) {
+    const f = await graft.install(await read("5651-tip-merge-v2.js"), { user: USER, grant: ["*"] });
+    const blueDoor = async () => (await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01").map((t) => t.amount).sort((a, b) => a - b);
+    const { deliveries } = await app.bankSync();
+    assert.ok(deliveries.length === 1 && deliveries[0].ok, JSON.stringify(deliveries));
+    assert.deepEqual(graft.approvals(USER).map((a) => [a.capability, a.status]), [["transactions.merge", "waiting"]], "the sync itself asks for the yes");
+    assert.deepEqual(await blueDoor(), [-5040, -4200], "nothing merged and the pending amount put back while waiting");
+    const yeses = await approveAndRerun(graft, f, "Merge tipped charges");
+    assert.deepEqual(await blueDoor(), [-5040], "pending $42.00 + posted $50.40 became one $50.40");
+    assert.deepEqual((await all()).filter((t) => t.payeeName === "PHO HOA").map((t) => t.amount), [-3600]);
+    assert.equal(yeses, 2, "one yes per merge: the sync's yes is used by the command");
+    assert.equal(graft.auditLog.filter((e) => e.capability === "transactions.merge" && e.ok).length, 2);
+    const again = await f.run("Merge tipped charges", {});
+    assert.deepEqual(again.merged, [], "a rerun merges nothing");
+    return "the sync asked for its yes and changed nothing; after 2 yeses the command merged Blue Door and PHO HOA; a rerun does nothing";
+  },
+
+  async "5651 v2: the user says no"(graft, app) {
+    const f = await graft.install(await read("5651-tip-merge-v2.js"), { user: USER, grant: ["*"] });
+    await app.bankSync();
+    for (const a of graft.approvals(USER)) graft.deny(a.id);
+    const pho = () => graft.approvals(USER).filter((a) => a.status === "waiting");
+    await assert.rejects(f.run("Merge tipped charges", {}), WAITING);
+    for (const a of pho()) graft.deny(a.id);
+    const result = await f.run("Merge tipped charges", {});
+    assert.equal(result.skipped.length, 2, JSON.stringify(result));
+    assert.deepEqual((await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01").map((t) => t.amount).sort((a, b) => a - b), [-5040, -4200]);
+    assert.deepEqual((await all()).filter((t) => t.payeeName === "PHO HOA").map((t) => t.amount).sort((a, b) => a - b), [-3600, -3000]);
+    assert.equal(graft.auditLog.filter((e) => e.capability === "transactions.merge" && e.ok).length, 0);
+    assert.deepEqual((await f.run("Find tipped charges", {})).found, [], "a pair the user refused isn't offered again");
+    return "after two noes nothing merged, both amounts are as they were, and neither pair is offered again";
+  },
+
   async "8768 + 5651 together on one sync"(graft, app) {
     await graft.install(await read("8768-payee-learning.js"), { user: USER, grant: ["*"] });
     await graft.install(await read("5651-tip-merge.js"), { user: USER, grant: ["*"] });
