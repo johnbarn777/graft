@@ -33,7 +33,8 @@ def render_guide(contract: dict) -> str:
         f"These run before {name} does something, and can stop it or change it. Add a handler to `on` under the "
         "name below; the user must grant its scope (no `needs` entry). Return nothing to let it go ahead, `{ veto: \"why\" }` to stop "
         "it (features after yours don't run), or `{ change: { ... } }` with new values for the fields under "
-        f'"Can change". {name} checks a change like any input: other fields, unknown fields or wrong types make it '
+        '"Can change". A value you give replaces the old one whole: to change one item in a list, return the full '
+        f'list. {name} checks a change like any input: other fields, unknown fields or wrong types make it '
         "ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and "
         f"each sees the changes made before it. Keep them quick: {name} is waiting.\n\n"
         "| Handler | What is about to happen | Can change | Scope |\n| --- | --- | --- | --- |\n"
@@ -41,6 +42,34 @@ def render_guide(contract: dict) -> str:
                     f"{render_shape(h['changes']) if h['changes'] else 'nothing (veto only)'} | `{h['scope']}` |"
                     for h in hooks) + "\n"
         if hooks else ""
+    )
+    host_try = [e for e in events if not e["name"].startswith("every.")]
+    time_try = [e for e in events if e["name"].startswith("every.")]
+    try_note = (
+        "\n## Trying a feature\n\n"
+        f"{name} has a developer mode: `graft try` installs your feature on a fresh copy of {name} with sample data, "
+        "runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every "
+        "change before you hand the feature over.\n\n"
+        f"- `graft try` lists {name}'s own steps (such as a sync) and its sample data.\n"
+        "- `graft try my-feature.js` installs it and lists its commands and events.\n"
+        "- `graft try my-feature.js \"Do the thing\" '{\"note\":\"hi\"}'` runs a command with JSON input.\n"
+        "- `--run \"Command\" ['{...}']` runs another command. Steps run in the order given, all on the same sample "
+        "data, so one run can set up, act and check.\n"
+        + (f"- `--emit <event> ['{{...}}']` sends one of {name}'s events.\n" if host_try else "")
+        + (f"- `--before <hook> ['{{...}}']` asks your before hook, as in `--before {hooks[0]['name']}`.\n" if hooks else "")
+        + ("- `--tick 2027-01-01,2027-01-02T21` moves the clock to 09:00 (or the hour given) of each day, in the "
+           "sample user's time zone, and fires the scheduled events that are due.\n" if time_try else "")
+        + ("- `--approve` says yes, as the user would, to calls waiting for approval, then runs the command again "
+           "with the same input; `--deny` says no.\n" if any(c.get("approval") for c in capabilities) else "")
+        + "\nThe output shows each step's result, the sample data after the run, your feature's log and every call it "
+        "made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed. Every run starts fresh, so ids "
+        "differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope "
+        "(`\"*\"`), which never includes network domains or secrets: add them, as in "
+        "`--grant \"*,net:<domain>,secret:<name>\"`. `--json` prints the same report as JSON, and "
+        f"`--give-back \"why\"` prints your feature as a proposal for {name}'s maintainers. Run `graft` as `npx graft` "
+        "in a Node app and `python -m graft` in a Python one, in the folder with "
+        f"{name}'s `graft.dev.js` or `graft.dev.py`.\n"
+        if contract.get("devMode") else ""
     )
     example = capabilities[0] if capabilities else None
     if example:
@@ -184,7 +213,7 @@ Available to every feature, with no `needs` entry.
 ## Events
 
 {event_table}
-{schedule_note}{hooks_note}
+{schedule_note}{hooks_note}{try_note}
 ## Installing
 
 The person installing your feature grants the scopes it needs{scopes_hint}{net_hint}.

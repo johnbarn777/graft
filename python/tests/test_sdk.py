@@ -71,6 +71,78 @@ class NodeParity(unittest.TestCase):
         self.assertEqual(ours.describe(), theirs["md"])
         self.assertEqual(ours.contract, theirs["contract"])
 
+    def test_a_surface_with_before_hooks_approvals_and_developer_mode_renders_like_node(self):
+        import json
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node or not (ROOT / "node_modules").exists():
+            self.skipTest("needs node and npm install")
+        spec = {
+            "name": "Desk", "schedule": True, "events": {"ticket.opened": "A ticket was opened. Payload: { id }."},
+            "before": {"ticket.close": {"means": "A ticket is about to close.", "scope": "t:write",
+                                        "changes": {"reason": "string"}}},
+            "capabilities": {"t.delete": {"does": "Delete a ticket.", "scope": "t:write", "effect": "destructive",
+                                          "input": {"id": "string"}}},
+        }
+        script = ("import { surface } from './src/index.js';\n"
+                  "const spec = JSON.parse(process.argv[1]);\n"
+                  "for (const c of Object.values(spec.capabilities)) c.run = () => null;\n"
+                  "const out = {};\n"
+                  "for (const dev of [false, true]) {\n"
+                  "  const s = surface({ ...spec, ...(dev && { devMode: () => null }) }); s.close();\n"
+                  "  out[dev] = { md: s.describe(), contract: s.contract };\n"
+                  "}\n"
+                  "process.stdout.write(JSON.stringify(out));")
+        theirs = json.loads(subprocess.run([node, "--input-type=module", "-e", script, json.dumps(spec)], cwd=ROOT,
+                                           capture_output=True, text=True, check=True).stdout)
+        for c in spec["capabilities"].values():
+            c["run"] = lambda v, who: None
+        for dev in (False, True):
+            ours = graft.surface(**spec, **({"dev_mode": lambda: None} if dev else {}))
+            ours.close()
+            self.assertEqual(ours.describe(), theirs[str(dev).lower()]["md"])
+            self.assertEqual(ours.contract, theirs[str(dev).lower()]["contract"])
+
+    def test_graft_try_prints_what_the_node_cli_prints(self):
+        import os
+        import re
+        import shutil
+        import subprocess
+        import sys
+
+        node = shutil.which("node")
+        if not node or not (ROOT / "node_modules").exists():
+            self.skipTest("needs node and npm install")
+        notes_dir = ROOT / "examples" / "notes"
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+
+        def same(text):
+            text = re.sub(r"\(\d+ms\)", "(Nms)", text)
+            return re.sub(r'"ms": \d+', '"ms": N', text)
+
+        runs = [
+            ["try"],
+            ["try", "features/todo-tagger.js", "Show my TODOs", "--emit", "note.saved",
+             '{"id":"n1","title":"Launch plan","body":"TODO a. TODO b."}', "--run", "Show my TODOs"],
+            ["try", "features/todo-tagger.js", "--emit", "note.saved", "{}", "--json"],
+            ["try", "features/nosy.js", "--grant", "notes:read", "--run", "Read Bo's notes"],
+            ["try", "features/todo-tagger.js", "--grant", "notes:read"],
+            ["try", "features/todo-tagger.js", "--tick", "2027-01-01T21", "--run", "Nope"],
+            ["try", "features/todo-tagger.js", "--frob"],
+            ["guide"],
+        ]
+        for args in runs:
+            with self.subTest(args=args):
+                js = subprocess.run([node, str(ROOT / "bin" / "graft.js"), *args], cwd=notes_dir,
+                                    capture_output=True, text=True)
+                py = subprocess.run([sys.executable, "-m", "graft", *args], cwd=notes_dir, env=env,
+                                    capture_output=True, text=True)
+                self.assertEqual(py.returncode, js.returncode, py.stderr)
+                self.assertEqual(same(py.stdout), same(js.stdout))
+                self.assertEqual(py.stderr, js.stderr)
+
     def test_the_wasm_is_the_one_node_runs(self):
         import hashlib
 

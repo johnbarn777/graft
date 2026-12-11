@@ -119,6 +119,21 @@ These run before Actual Budget does something, and can stop it or change it. Add
 | --- | --- | --- | --- |
 | `before.transactions.import` | Transactions from the bank are about to be imported, before any payee is created. Payload: `{ accountId, accountName, transactions: [{ date, amount, payee_name, imported_payee, imported_id, cleared }] }`. To change any of them, return the full list: transactions you leave out are skipped. Each keeps its imported_id; you may change payee_name, date, amount, cleared and notes, and add no transactions. payee_name is matched to an existing payee's exact name; any other name creates a new payee. If Actual can't accept the list, it imports the original. | `{ transactions: array }` | `transactions:write` |
 
+## Trying a feature
+
+Actual Budget has a developer mode: `graft try` installs your feature on a fresh copy of Actual Budget with sample data, runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand the feature over.
+
+- `graft try` lists Actual Budget's own steps (such as a sync) and its sample data.
+- `graft try my-feature.js` installs it and lists its commands and events.
+- `graft try my-feature.js "Do the thing" '{"note":"hi"}'` runs a command with JSON input.
+- `--run "Command" ['{...}']` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
+- `--emit <event> ['{...}']` sends one of Actual Budget's events.
+- `--before <hook> ['{...}']` asks your before hook, as in `--before transactions.import`.
+- `--tick 2027-01-01,2027-01-02T21` moves the clock to 09:00 (or the hour given) of each day, in the sample user's time zone, and fires the scheduled events that are due.
+- `--approve` says yes, as the user would, to calls waiting for approval, then runs the command again with the same input; `--deny` says no.
+
+The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Actual Budget's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Actual Budget's `graft.dev.js` or `graft.dev.py`.
+
 ## Installing
 
 The person installing your feature grants the scopes it needs, for example: `["budget:read"]`, plus `"net:<domain>"` for each network domain and `"secret:<name>"` for each secret.

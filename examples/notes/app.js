@@ -2,7 +2,7 @@
 // "proprietary" summarizer. Everything above the surface stays private.
 import { surface } from "../../src/index.js";
 
-const db = new Map([
+const sampleNotes = () => new Map([
   ["ana", [
     { id: "n1", title: "Launch plan", body: "TODO book venue. Ship the beta on Friday. TODO email press." },
     { id: "n2", title: "Groceries", body: "Eggs, rice, coffee." },
@@ -17,7 +17,7 @@ function proprietarySummarize(text) {
   return first.length > 80 ? first.slice(0, 77) + "..." : first;
 }
 
-export const notes = surface({
+const notesSurface = (db) => surface({
   name: "Notes",
   about: "A simple notes app. Each user has their own notes, each with an id, a title and a body.",
   version: "1.0.0",
@@ -62,4 +62,11 @@ export const notes = surface({
   },
   // Company policy: the proprietary AI model is a Pro feature.
   canGrant: (user, scope) => scope !== "ai" || proUsers.has(user),
+  // Developer mode (graft try): a fresh copy of the app on its own sample notes, as Ana.
+  devMode: () => {
+    const sample = sampleNotes();
+    return { surface: notesSurface(sample), user: "ana", show: () => ({ "Ana's notes": sample.get("ana") }) };
+  },
 });
+
+export const notes = notesSurface(sampleNotes());

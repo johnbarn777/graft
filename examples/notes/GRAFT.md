@@ -78,6 +78,18 @@ Available to every feature, with no `needs` entry.
 | --- | --- |
 | `note.saved` | The user saved a note. Payload: `{ id, title, body }`. |
 
+## Trying a feature
+
+Notes has a developer mode: `graft try` installs your feature on a fresh copy of Notes with sample data, runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand the feature over.
+
+- `graft try` lists Notes's own steps (such as a sync) and its sample data.
+- `graft try my-feature.js` installs it and lists its commands and events.
+- `graft try my-feature.js "Do the thing" '{"note":"hi"}'` runs a command with JSON input.
+- `--run "Command" ['{...}']` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
+- `--emit <event> ['{...}']` sends one of Notes's events.
+
+The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Notes's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Notes's `graft.dev.js` or `graft.dev.py`.
+
 ## Installing
 
 The person installing your feature grants the scopes it needs, for example: `["notes:read"]`.

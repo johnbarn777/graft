@@ -49,8 +49,9 @@ export async function listTransactions({ accountId, from, to }) {
  * @param {(user: string) => string | undefined} [options.timeZone]  Each user's IANA time zone, from Actual's user settings.
  * @param {typeof fetch} [options.fetch]  How features reach ntfy.sh. Dev mode passes a fake.
  * @param {Map | object} [options.secretStore]  Where users' ntfy tokens are kept.
+ * @param {Function} [options.devMode]  Developer mode, for graft try (see graft.dev.js).
  */
-export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
+export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) => {
   const graft = surface({
     name: "Actual Budget",
     about:
@@ -74,6 +75,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore } = {}) => {
     },
     ...(fetch && { fetch }),
     ...(secretStore && { secretStore }),
+    ...(devMode && { devMode }),
     capabilities: {
       "app.today": {
         does: "Today's date: { day: \"YYYY-MM-DD\", month: \"YYYY-MM\" }. The same as graft.time.now; kept for older features.",

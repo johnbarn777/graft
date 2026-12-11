@@ -6,6 +6,7 @@
 //   node conformance/run.js network    run the cases in cases/network.json
 import { readdir, readFile } from "node:fs/promises";
 import { surface as referenceSurface } from "../src/index.js";
+import { tryFeature as referenceTry } from "../src/devmode.js";
 
 const CASES = new URL("./cases/", import.meta.url);
 
@@ -138,7 +139,7 @@ const attempt = async (fn) => {
 
 // ── running a case ───────────────────────────────────────────────────────
 
-export async function runCase(c, { surface = referenceSurface } = {}) {
+export async function runCase(c, { surface = referenceSurface, tryFeature = referenceTry } = {}) {
   const shared = { log: [] };
   const store = new Map();
   const secretStore = new Map();
@@ -156,7 +157,26 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
       }
     : def.timeZone;
 
-  const build = () =>
+  /** Developer mode as the case describes it: a new surface with its own empty stores, and the sample user. */
+  const devSession = (dm) => {
+    if ("throws" in dm) throw new Error(dm.throws);
+    return {
+      surface: build({ store: new Map(), secretStore: new Map(), dev: false }),
+      user: "user" in dm ? dm.user : "u",
+      ...(dm.actions && {
+        actions: Object.fromEntries(Object.entries(dm.actions).map(([name, a]) => [name, {
+          does: a.does ?? "A test step.",
+          run: async (input) => {
+            if ("throws" in a) throw new Error(a.throws);
+            return "returns" in a ? a.returns : { Input: input };
+          },
+        }])),
+      }),
+      ...("show" in dm && { show: async () => dm.show }),
+    };
+  };
+
+  const build = (own = { store, secretStore, dev: true }) =>
     surface({
       name: def.name ?? "Test",
       capabilities: Object.fromEntries(Object.entries(def.capabilities ?? {}).map(([k, v]) => [k, capability(v, shared)])),
@@ -165,14 +185,15 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
       network: def.network ?? [],
       schedule: def.schedule ?? false,
       limits: def.limits ?? {},
-      store,
+      store: own.store,
       secrets: def.secrets ?? {},
-      secretStore,
+      secretStore: own.secretStore,
       fetch: fakeFetch(def.fetch ?? [], fetchLog),
       canGrant: (user, scope) => policyCheck(policy, user, scope),
       now: () => clock,
       timeZone,
       ...(def.approve && { approve: def.approve }),
+      ...(def.devMode && own.dev && { devMode: async () => devSession(def.devMode) }),
     });
 
   if (c.surfaceError) {
@@ -309,8 +330,18 @@ export async function runCase(c, { surface = referenceSurface } = {}) {
           break;
         case "describe": {
           const md = s.describe();
-          const missing = step.describe.includes.find((w) => !md.includes(w));
+          const missing = (step.describe.includes ?? []).find((w) => !md.includes(w));
+          const extra = (step.describe.excludes ?? []).find((w) => md.includes(w));
           if (missing) problem = `GRAFT.md should contain "${missing}"`;
+          else if (extra) problem = `GRAFT.md shouldn't contain "${extra}"`;
+          break;
+        }
+        case "contract":
+          problem = checkOutcome(step.expect, { value: s.contract });
+          break;
+        case "try": {
+          const code = Array.isArray(step.try) ? step.try.join("\n") : step.try;
+          problem = checkOutcome(step.expect, await attempt(() => tryFeature(s, code, step.args ?? [])));
           break;
         }
         case "approvals":

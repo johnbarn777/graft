@@ -1,0 +1,381 @@
+"""Developer mode: try a feature on a fresh copy of the host's app with sample data, run the steps given in
+order, and report what happened. `python -m graft try` prints the report; conformance runners check it as JSON.
+The same rules, report and text as src/devmode.js."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from ._builtins import maybe_await
+from ._surface import GraftError
+
+FLAGS = ["run", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]
+_ACTION_NAME = re.compile(r"[a-z][a-z0-9-]*")
+_TICK = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:T(\d{1,2})(?::(\d{2}))?)?")
+MAX_ROUNDS = 5
+OWN_ZONE = "the app's own time zone"
+
+USAGE = """graft try <feature.js> [steps] [options]
+
+Steps run in the order given, all on the same sample data:
+  "Command" ['{json}']         run a command (right after the file)
+  --run "Command" ['{json}']   run a command; repeat it to run several
+  --emit <event> ['{json}']    send one of the app's events to the feature
+  --before <action> ['{json}'] ask the feature's before hook
+  --tick 2027-01-01[T21],...   move the clock to 09:00 (or the hour given) of each day, in the
+                               sample user's time zone, and fire the scheduled events that are due
+  --<step> ['{json}']          a step the app adds, such as --sync: run graft try with no file to list them
+
+Options:
+  --grant <scope,scope>        what the user grants. Default "*": every scope, never network
+                               domains or secrets; add them: --grant "*,net:<domain>,secret:<name>"
+  --approve                    say yes to calls waiting for the user's approval, as they would,
+                               then run the command again with the same input (up to 5 times)
+  --deny                       say no instead, then run the command again once
+  --give-back ["why"]          print the proposal for the app's maintainers
+  --request <url>              the request it answers, for the proposal
+  --json                       print the report as JSON
+  --host <file>                the app's graft.dev.js, if it isn't here or in a folder above
+
+Every run starts from a fresh copy of the sample data, so ids differ between runs.
+Exit code 1 if anything failed: install, a step, or the app's own check of its sample data.
+
+graft try                      list the app's own steps and its sample data
+graft guide                    print the app's GRAFT.md"""
+
+
+async def open_dev_mode(host) -> dict:
+    """Open the host's developer mode: a fresh surface over sample data. Raises an error naming the fix."""
+    name = getattr(host, "name", None) or "This surface"
+    if not callable(getattr(host, "dev_mode", None)):
+        raise GraftError(f"{name} has no developer mode. Add dev_mode to surface(...): a function that returns "
+                         '{"surface": ..., "user": ...}, a new surface over sample data and the sample user')
+    session = await maybe_await(host.dev_mode())
+    if (not isinstance(session, dict) or not callable(getattr(session.get("surface"), "install", None))
+            or not isinstance(session.get("user"), str) or not session["user"]):
+        raise GraftError(f'{name}\'s dev_mode should return {{"surface": ..., "user": ...}}: a new surface over '
+                         "sample data, and the sample user's id")
+    actions = session.get("actions") or {}
+    for key, action in actions.items():
+        if not isinstance(key, str) or not _ACTION_NAME.fullmatch(key) or key in FLAGS:
+            raise GraftError(f'{name}\'s dev_mode step "{key}" should be a lowercase word that graft try doesn\'t use '
+                             f"(not {', '.join(FLAGS)})")
+        if not isinstance(action, dict) or not callable(action.get("run")) or not isinstance(action.get("does"), str):
+            raise GraftError(f'{name}\'s dev_mode step "{key}" should be {{"does": ..., "run": fn(input)}}')
+    return {**session, "actions": actions}
+
+
+def parse_try_args(args, actions=None) -> dict:
+    """Read graft try's arguments (after the feature file). Raises an error naming the fix."""
+    actions = actions or {}
+    options = {"steps": [], "grant": ["*"], "approve": False, "deny": False, "json": False, "give_back": None,
+               "request": None}
+    rest = list(args)
+
+    def take_input(label):
+        if not rest or not rest[0].startswith("{"):
+            return {}
+        text = rest.pop(0)
+        try:
+            value = json.loads(text)
+            if isinstance(value, dict):
+                return value
+        except ValueError:
+            pass
+        raise GraftError(f"The input after {label} isn't a JSON object: {text[:80]}. Quote it whole, like "
+                         "'{\"note\":\"hi\"}'")
+
+    def value(flag, what):
+        if not rest or rest[0].startswith("--"):
+            raise GraftError(f"{flag} needs {what}")
+        return rest.pop(0)
+
+    steps = options["steps"]
+    if rest and not rest[0].startswith("--"):
+        command = rest.pop(0)
+        steps.append({"step": "run", "command": command, "input": take_input(f'"{command}"')})
+    while rest:
+        arg = rest.pop(0)
+        flag = arg[2:] if arg.startswith("--") else None
+        if flag == "run":
+            command = value("--run", 'a command name, like --run "Do the thing"')
+            steps.append({"step": "run", "command": command, "input": take_input(f'--run "{command}"')})
+        elif flag == "emit":
+            event = value("--emit", "an event name, like --emit note.saved")
+            steps.append({"step": "emit", "event": event, "payload": take_input(f"--emit {event}")})
+        elif flag == "before":
+            action = value("--before", "a before hook's name, like --before note.delete")
+            steps.append({"step": "before", "action": action, "payload": take_input(f"--before {action}")})
+        elif flag == "tick":
+            for when in value("--tick", "days, like --tick 2027-01-01 or --tick 2027-01-01T21,2027-01-02").split(","):
+                m = _TICK.fullmatch(when.strip())
+                if (not m or not 1 <= int(m[2]) <= 12 or not 1 <= int(m[3]) <= 31 or int(m[4] or 9) > 23
+                        or int(m[5] or 0) > 59):
+                    raise GraftError("--tick takes days like 2027-01-01, or with an hour like 2027-01-01T21, "
+                                     f'separated by commas; "{when}" isn\'t one')
+                steps.append({"step": "tick", "day": f"{m[1]}-{m[2]}-{m[3]}",
+                              "time": f"{int(m[4] or 9):02d}:{m[5] or '00'}"})
+        elif flag == "grant":
+            options["grant"] = [s.strip() for s in value("--grant", 'scopes, like --grant "*,net:example.com"')
+                                .split(",") if s.strip()]
+        elif flag in ("approve", "deny", "json"):
+            options[flag] = True
+        elif flag == "give-back":
+            options["give_back"] = rest.pop(0) if rest and not rest[0].startswith("--") else ""
+        elif flag == "request":
+            options["request"] = value("--request", "the request's URL")
+        elif flag is not None and flag in actions:
+            steps.append({"step": flag, "input": take_input(f"--{flag}")})
+        elif flag is not None:
+            own = "".join(f", --{a}" for a in actions)
+            raise GraftError(f"Unknown option {arg}. Steps: --run, --emit, --before, --tick{own}; options: --grant, "
+                             "--approve, --deny, --give-back, --request, --json")
+        else:
+            raise GraftError(f'Unexpected "{arg}". To run a command, put --run before it: --run "{arg}"')
+    if options["approve"] and options["deny"]:
+        raise GraftError("Pass --approve or --deny, not both")
+    return options
+
+
+def instant_in(day: str, time: str, zone: str | None) -> datetime:
+    """The instant it is `time` ("HH:MM") on `day` ("YYYY-MM-DD") in `zone`, or in the app's own zone."""
+    y, m, d = (int(x) for x in day.split("-"))
+    h, mi = (int(x) for x in time.split(":"))
+    if zone:
+        return datetime(y, m, d, h, mi, tzinfo=ZoneInfo(zone))
+    return datetime(y, m, d, h, mi).astimezone()
+
+
+def _delivered(d: dict) -> dict:
+    out = {"feature": d["feature"]}
+    if "event" in d:
+        out["event"] = d["event"]
+    out["ok"] = d["ok"]
+    if d["ok"]:
+        out["result"] = d.get("result")
+    else:
+        out["error"] = d.get("error")
+    return out
+
+
+def _asked(d: dict) -> dict:
+    out = {"feature": d["feature"], "ok": d["ok"]}
+    for key in ("error", "veto"):
+        if key in d:
+            out[key] = d[key]
+    if d.get("changed"):
+        out["changed"] = True
+    return out
+
+
+def _sections_of(value) -> tuple[bool, dict]:
+    """A host step's answer: titled sections to show, and ok False if the host found a problem."""
+    if isinstance(value, dict):
+        return value.get("ok") is not False, {k: v for k, v in value.items() if k != "ok"}
+    return True, {} if value is None else {"Result": value}
+
+
+async def try_feature(host, source: str | None, args=()) -> dict:
+    """Try a feature in the host's developer mode. Returns the report; raises (naming the fix) only when the
+    arguments are wrong or the host has no working developer mode. With no source, lists the host's steps and
+    sample data."""
+    session = await open_dev_mode(host)
+    try:
+        options = parse_try_args(args, session["actions"])
+        s, user = session["surface"], session["user"]
+
+        async def sample():
+            return _sections_of(await maybe_await(session["show"]())) if callable(session.get("show")) else None
+
+        if source is None:
+            if options["steps"]:
+                raise GraftError('Steps need a feature: put its file first, as in graft try my-feature.js '
+                                 '--run "Do the thing"')
+            shown = await sample()
+            report = {"ok": shown[0] if shown else True, "app": host.name, "user": user,
+                      "steps": [{"step": f"--{k}", "does": a["does"]} for k, a in session["actions"].items()]}
+            if shown:
+                report["sample"] = shown[1]
+            return report
+        report = {"ok": True, "user": user, "feature": None, "steps": []}
+        try:
+            feature = await s.install(source, user=user, grant=options["grant"])
+        except Exception as error:
+            return {**report, "ok": False, "install": {"error": str(error)}}
+        report["feature"] = {
+            "name": feature.name, "needs": list(feature.needs),
+            "commands": [{"command": c["command"], "does": c["does"], "input": c["input"]}
+                         for c in s.commands(user) if c["id"] == feature.id],
+            "events": list(feature.on),
+        }
+        first_call = len(s.audit_log)
+
+        def waiting():
+            return [a for a in s.approvals(user) if a["status"] == "waiting"]
+
+        steps = report["steps"]
+        for step in options["steps"]:
+            kind = step["step"]
+            if kind == "run":
+                for round in range(MAX_ROUNDS + 1):
+                    done = {"step": "run", "command": step["command"], "input": step["input"]}
+                    try:
+                        result = await feature.run(step["command"], step["input"])
+                        steps.append({**done, "ok": True, "result": result})
+                        break
+                    except Exception as error:
+                        steps.append({**done, "ok": False, "error": str(error)})
+                    answer = "approve" if options["approve"] else "deny" if options["deny"] and round == 0 else None
+                    if not answer or not waiting() or round == MAX_ROUNDS:
+                        report["ok"] = False
+                        break
+                    answered = [getattr(s, answer)(a["id"]) for a in waiting()]
+                    steps.append({"step": answer,
+                                  "answered": [{"capability": a["capability"], "input": a["input"]} for a in answered]})
+            elif kind == "emit":
+                done = {"step": "emit", "event": step["event"], "payload": step["payload"]}
+                try:
+                    if step["event"].startswith("every."):
+                        raise GraftError(f"{step['event']} is a scheduled event: use --tick with a day to fire it")
+                    if step["event"] not in s.events:
+                        raise GraftError(f'{s.name} has no event "{step["event"]}". Its events: '
+                                         f'{", ".join(s.events) or "none"}')
+                    deliveries = [_delivered(d) for d in await s.emit(step["event"], step["payload"], user=user)]
+                    steps.append({**done, "ok": all(d["ok"] for d in deliveries), "deliveries": deliveries})
+                except Exception as error:
+                    steps.append({**done, "ok": False, "error": str(error)})
+            elif kind == "before":
+                done = {"step": "before", "action": step["action"], "payload": step["payload"]}
+                try:
+                    r = await s.before(step["action"], step["payload"], user=user)
+                    deliveries = [_asked(d) for d in r["deliveries"]]
+                    vetoed = r["vetoed"] and {"feature": r["vetoed"]["feature"], "reason": r["vetoed"]["reason"]}
+                    steps.append({**done, "ok": all(d["ok"] for d in deliveries),
+                                  "result": {"payload": r["payload"], "vetoed": vetoed, "deliveries": deliveries}})
+                except Exception as error:
+                    steps.append({**done, "ok": False, "error": str(error)})
+            elif kind == "tick":
+                zone = await s._zone_of(user)
+                at = instant_in(step["day"], step["time"], zone)
+                s.now = lambda at=at: at
+                deliveries = [_delivered(d) for d in await s.tick()]
+                steps.append({"step": "tick", "day": step["day"], "time": step["time"], "zone": zone,
+                              "ok": all(d["ok"] for d in deliveries), "deliveries": deliveries})
+            else:
+                done = {"step": f"--{kind}", "input": step["input"]}
+                try:
+                    ok, sections = _sections_of(await maybe_await(session["actions"][kind]["run"](step["input"])))
+                    steps.append({**done, "ok": ok, "sections": sections})
+                except Exception as error:
+                    steps.append({**done, "ok": False, "error": str(error)})
+            if kind != "run" and not steps[-1]["ok"]:
+                report["ok"] = False
+
+        report["waiting"] = [{"capability": a["capability"], "input": a["input"]} for a in waiting()]
+        shown = await sample()
+        if shown:
+            report["sample"] = shown[1]
+            if not shown[0]:
+                report["ok"] = False
+        report["log"] = [f"{entry['level']}: {entry['text']}" for entry in feature.logs]
+        report["calls"] = [{"capability": e["capability"], "ok": e["ok"], "ms": e["ms"],
+                            **({"error": e["error"]} if e.get("error") else {})} for e in s.audit_log[first_call:]]
+        if options["give_back"] is not None:
+            report["giveBack"] = feature.give_back(why=options["give_back"] or None, request=options["request"])
+        return report
+    finally:
+        if callable(session.get("close")):
+            await maybe_await(session["close"]())
+        close = getattr(session["surface"], "close", None)
+        if callable(close):
+            close()
+
+
+def _json(value, indent=2) -> str:
+    return json.dumps(value, indent=indent, ensure_ascii=False)
+
+
+def _compact(value) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def render_report(report: dict) -> str:
+    """The report as text: one section per step, then what's waiting, the sample data, the log and the calls."""
+    out: list[str] = []
+
+    def section(title, body):
+        out.append(f"\n## {title}\n{body if isinstance(body, str) else _json(body)}")
+
+    def sections(all_):
+        return "\n".join(f"### {t}\n{v if isinstance(v, str) else _json(v)}" for t, v in all_.items())
+
+    if "feature" not in report and "install" not in report:
+        out.append(f"# {report['app']}: developer mode")
+        out.append(f'Sample user: "{report["user"]}". Every run starts from a fresh copy of the sample data.')
+        out.append(f"\nSteps {report['app']} adds:\n" + "\n".join(f"  {s['step'].ljust(14)} {s['does']}"
+                                                              for s in report["steps"])
+                   if report["steps"] else f"\n{report['app']} adds no steps of its own.")
+        out.append(f"\n{USAGE}")
+        if "sample" in report:
+            section("Sample data", sections(report["sample"]))
+        return "\n".join(out) + "\n"
+    if "install" in report:
+        section("Install failed", report["install"]["error"])
+        out.append("\nFAILED: the feature didn't install.")
+        return "\n".join(out).lstrip() + "\n"
+    f = report["feature"]
+    out.append(f'Installed "{f["name"]}" for the sample user "{report["user"]}" '
+               f'(needs: {", ".join(f["needs"]) or "nothing"})')
+    out.append("Commands: " + (", ".join(_compact(c["command"]) + (f" takes {_compact(c['input'])}" if c["input"] else "")
+                                         for c in f["commands"]) or "none"))
+    out.append(f"Events: {', '.join(f['events']) or 'none'}")
+    failed = []
+    steps = report["steps"]
+    for i, s in enumerate(steps):
+        n = f"{i + 1}."
+        kind = s["step"]
+        what = (f'Run "{s["command"]}"' if kind == "run" else f"Emit {s['event']}" if kind == "emit"
+                else f"Before {s['action']}" if kind == "before"
+                else f"Tick to {s['day']} {s['time']} ({s['zone'] or OWN_ZONE})"
+                if kind == "tick" else kind)
+        if kind in ("approve", "deny"):
+            section(f"{n} {'Approved' if kind == 'approve' else 'Refused'}, as the user would (--{kind}); running it "
+                    "again", s["answered"])
+            continue
+        if not s["ok"] and not (kind == "run" and i + 1 < len(steps) and "answered" in steps[i + 1]):
+            failed.append(f"step {i + 1} ({what})")
+        if "error" in s:
+            section(f"{n} {what}: failed", s["error"])
+        elif kind == "run":
+            section(f"{n} {what}", s["result"])
+        elif kind == "before":
+            section(f"{n} {what}{'' if s['ok'] else ': a handler failed'}", s["result"])
+        elif "deliveries" in s:
+            section(f"{n} {what}{'' if s['ok'] else ': a handler failed'}", s["deliveries"])
+        else:
+            section(f"{n} {what}{'' if s['ok'] else ': failed'}", sections(s["sections"]) or "(nothing to show)")
+    if report["waiting"]:
+        asked = any(s["step"] in ("approve", "deny") for s in steps)
+        ran_command = any(s["step"] == "run" for s in steps)
+        section("Waiting for the user's approval", report["waiting"])
+        out.append(("Only a command that makes the same call again uses an answer." if asked
+                    else "Add --approve (or --deny) to answer as the user and run the command again.") if ran_command
+                   else "An event handler isn't run again: run a command that makes the same call, with --approve "
+                        "or --deny, to see the answer used.")
+    if "sample" in report:
+        section("Sample data after the run", sections(report["sample"]))
+    if report["log"]:
+        section("Feature log", "\n".join(report["log"]))
+    if report["calls"]:
+        section("Capability calls", "\n".join(
+            f"{'ok  ' if e['ok'] else 'FAIL'} {e['capability']} ({e['ms']}ms)" + (f" — {e['error']}" if e.get("error") else "")
+            for e in report["calls"]))
+    if "giveBack" in report:
+        section("Give back", report["giveBack"])
+    if not report["ok"] and not failed:
+        failed.append("the app's check of its sample data")
+    out.append("\nOK: every step worked." if report["ok"] else f"\nFAILED: {', '.join(failed)}.")
+    return "\n".join(out) + "\n"

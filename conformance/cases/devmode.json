@@ -1,0 +1,1504 @@
+{
+  "about": "Section 10, Developer mode: graft try runs a feature, with the steps given, on the surface the host's devMode returns, and reports what happened.",
+  "surface": {
+    "capabilities": {
+      "app.who": {
+        "scope": "app:read",
+        "effect": "read",
+        "behavior": {
+          "who": true
+        }
+      },
+      "app.delete": {
+        "scope": "app:write",
+        "effect": "destructive",
+        "input": {
+          "id": "string"
+        },
+        "behavior": {
+          "echo": "id"
+        }
+      }
+    },
+    "events": {
+      "thing.happened": "Something happened. Payload: { n }."
+    },
+    "schedule": true,
+    "clock": "2026-12-09T00:00Z",
+    "timeZone": {
+      "sam": "Asia/Tokyo"
+    },
+    "devMode": {
+      "user": "sam"
+    }
+  },
+  "cases": [
+    {
+      "name": "GRAFT.md explains graft try, and the contract says so, when the host has a developer mode",
+      "spec": "10",
+      "steps": [
+        {
+          "describe": {
+            "includes": [
+              "## Trying a feature",
+              "graft try my-feature.js",
+              "--run",
+              "--emit",
+              "--tick",
+              "--approve"
+            ]
+          }
+        },
+        {
+          "contract": true,
+          "expect": {
+            "resultMatches": {
+              "devMode": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "without a developer mode, GRAFT.md says nothing of graft try and the contract says false",
+      "spec": "10",
+      "surface": {
+        "devMode": null
+      },
+      "steps": [
+        {
+          "describe": {
+            "excludes": [
+              "graft try",
+              "Trying a feature"
+            ]
+          }
+        },
+        {
+          "contract": true,
+          "expect": {
+            "resultMatches": {
+              "devMode": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "graft try installs the feature on the surface devMode returns, as its sample user, never on the host's own",
+      "spec": "10",
+      "steps": [
+        {
+          "mark": "m"
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Who"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "user": "sam",
+              "feature": {
+                "name": "Tester",
+                "needs": [
+                  "app.who",
+                  "app.delete"
+                ],
+                "events": [
+                  "thing.happened",
+                  "every.day"
+                ]
+              },
+              "steps": [
+                {
+                  "step": "run",
+                  "command": "Who",
+                  "input": {},
+                  "ok": true,
+                  "result": {
+                    "user": "sam",
+                    "feature": "Tester"
+                  }
+                }
+              ]
+            }
+          }
+        },
+        {
+          "audit": {
+            "since": "m",
+            "where": {},
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "a feature installed on the host takes no part in a try",
+      "spec": "10",
+      "steps": [
+        {
+          "install": "h",
+          "source": [
+            "export const name = \"Already here\";",
+            "export const on = { \"thing.happened\": async () => \"host\" };"
+          ],
+          "user": "sam"
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--emit",
+            "thing.happened",
+            "{\"n\":2}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "emit",
+                  "event": "thing.happened",
+                  "payload": {
+                    "n": 2
+                  },
+                  "ok": true,
+                  "deliveries": [
+                    {
+                      "feature": "Tester",
+                      "ok": true,
+                      "result": 4
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "each try starts from fresh sample data",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Set",
+            "{\"v\":7}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "result": 7
+                }
+              ]
+            }
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Get"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "result": null
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "steps run in the order given, all on the same sample data",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Set",
+            "{\"v\":7}",
+            "--run",
+            "Get",
+            "--run",
+            "Set",
+            "{\"v\":8}",
+            "--run",
+            "Get"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "command": "Set",
+                  "input": {
+                    "v": 7
+                  },
+                  "result": 7
+                },
+                {
+                  "command": "Get",
+                  "result": 7
+                },
+                {
+                  "command": "Set",
+                  "input": {
+                    "v": 8
+                  },
+                  "result": 8
+                },
+                {
+                  "command": "Get",
+                  "result": 8
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a command that fails fails the run, and later steps still run",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Get",
+            "--run",
+            "Fail",
+            "--run",
+            "Get"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "ok": true
+                },
+                {
+                  "command": "Fail",
+                  "ok": false
+                },
+                {
+                  "command": "Get",
+                  "ok": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Set",
+            "{\"v\":\"seven\"}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "command": "Set",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an event handler that fails fails the run",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--emit",
+            "thing.happened",
+            "{\"n\":-1}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "emit",
+                  "ok": false,
+                  "deliveries": [
+                    {
+                      "feature": "Tester",
+                      "ok": false
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--emit sends only the app's own events: a scheduled or unknown one fails the step",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--emit",
+            "every.day"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "emit",
+                  "event": "every.day",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--emit",
+            "nothing.here"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "emit",
+                  "event": "nothing.here",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--before asks the feature's before hook with the payload given",
+      "spec": "10",
+      "surface": {
+        "before": {
+          "thing.delete": {
+            "means": "A thing is about to be deleted. Payload: { id }.",
+            "scope": "app:write"
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Vetoer\";",
+            "export const on = { \"before.thing.delete\": async (p) => ({ veto: \"keep \" + p.id }) };"
+          ],
+          "args": [
+            "--before",
+            "thing.delete",
+            "{\"id\":\"t1\"}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "before",
+                  "action": "thing.delete",
+                  "payload": {
+                    "id": "t1"
+                  },
+                  "ok": true,
+                  "result": {
+                    "payload": {
+                      "id": "t1"
+                    },
+                    "vetoed": {
+                      "feature": "Vetoer",
+                      "reason": "keep t1"
+                    },
+                    "deliveries": [
+                      {
+                        "feature": "Vetoer",
+                        "ok": true,
+                        "veto": "keep t1"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--tick fires scheduled events at 09:00 of each day given, in the sample user's time zone",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--tick",
+            "2026-12-10,2026-12-11"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "tick",
+                  "day": "2026-12-10",
+                  "time": "09:00",
+                  "zone": "Asia/Tokyo",
+                  "ok": true,
+                  "deliveries": [
+                    {
+                      "feature": "Tester",
+                      "event": "every.day",
+                      "ok": true,
+                      "result": {
+                        "day": "2026-12-10",
+                        "hour": "09",
+                        "timeZone": "Asia/Tokyo"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "step": "tick",
+                  "day": "2026-12-11",
+                  "time": "09:00",
+                  "ok": true,
+                  "deliveries": [
+                    {
+                      "event": "every.day",
+                      "result": {
+                        "day": "2026-12-11",
+                        "hour": "09"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--tick takes an hour, and later steps see the clock it left",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--tick",
+            "2026-12-10T21",
+            "--run",
+            "Now"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "tick",
+                  "time": "21:00",
+                  "deliveries": [
+                    {
+                      "event": "every.day",
+                      "result": {
+                        "day": "2026-12-10",
+                        "hour": "21"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "command": "Now",
+                  "result": {
+                    "day": "2026-12-10",
+                    "hour": "21",
+                    "timeZone": "Asia/Tokyo"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--approve says yes as the user would, then runs the command again with the same input",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Delete",
+            "{\"id\":\"n1\"}",
+            "--approve"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "waiting": [],
+              "steps": [
+                {
+                  "step": "run",
+                  "command": "Delete",
+                  "ok": false
+                },
+                {
+                  "step": "approve",
+                  "answered": [
+                    {
+                      "capability": "app.delete",
+                      "input": {
+                        "id": "n1"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "step": "run",
+                  "command": "Delete",
+                  "input": {
+                    "id": "n1"
+                  },
+                  "ok": true,
+                  "result": "n1"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--deny says no as the user would, runs the command once more, and the run fails",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Delete",
+            "{\"id\":\"n1\"}",
+            "--deny"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "run",
+                  "ok": false
+                },
+                {
+                  "step": "deny",
+                  "answered": [
+                    {
+                      "capability": "app.delete",
+                      "input": {
+                        "id": "n1"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "step": "run",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "without an answer, a call waiting for approval is listed and fails the run",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Delete",
+            "{\"id\":\"n1\"}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "run",
+                  "ok": false
+                }
+              ],
+              "waiting": [
+                {
+                  "capability": "app.delete",
+                  "input": {
+                    "id": "n1"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the default grant is every scope, never network domains; --grant adds them",
+      "spec": "10",
+      "surface": {
+        "network": [
+          "api.example.com"
+        ]
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Caller\";",
+            "export const network = [\"api.example.com\"];",
+            "export const commands = { \"Ping\": async () => \"pong\" };"
+          ],
+          "args": [],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "feature": null,
+              "steps": []
+            }
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Caller\";",
+            "export const network = [\"api.example.com\"];",
+            "export const commands = { \"Ping\": async () => \"pong\" };"
+          ],
+          "args": [
+            "--grant",
+            "*,net:api.example.com",
+            "--run",
+            "Ping"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "result": "pong"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--grant grants exactly the scopes listed",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--grant",
+            "app:read"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "feature": null
+            }
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--grant",
+            "app:read,app:write",
+            "--run",
+            "Who"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a step the host adds runs in order with its input, and ok: false in its answer fails the run",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "actions": {
+            "sync": {
+              "does": "Sync the sample data.",
+              "returns": {
+                "Imported": [
+                  1,
+                  2
+                ],
+                "ok": false
+              }
+            },
+            "echo": {
+              "does": "Echo."
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--sync",
+            "--run",
+            "Get",
+            "--echo",
+            "{\"n\":1}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "--sync",
+                  "input": {},
+                  "ok": false,
+                  "sections": {
+                    "Imported": [
+                      1,
+                      2
+                    ]
+                  }
+                },
+                {
+                  "step": "run",
+                  "ok": true
+                },
+                {
+                  "step": "--echo",
+                  "ok": true,
+                  "sections": {
+                    "Input": {
+                      "n": 1
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a host step that throws fails the run",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "throws": "bank is down"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--sync"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "--sync",
+                  "ok": false,
+                  "error": "bank is down"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the host's sample data is shown after the steps, and ok: false in it fails the run",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "show": {
+            "Notes": [
+              "a"
+            ],
+            "ok": false
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Get"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "ok": true
+                }
+              ],
+              "sample": {
+                "Notes": [
+                  "a"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "with no feature, graft try lists the host's own steps and its sample data",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "actions": {
+            "sync": {
+              "does": "Sync the sample data.",
+              "returns": {
+                "Imported": [
+                  1,
+                  2
+                ]
+              }
+            }
+          },
+          "show": {
+            "Notes": [
+              "a"
+            ]
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": null,
+          "expect": {
+            "result": {
+              "ok": true,
+              "app": "Test",
+              "user": "sam",
+              "steps": [
+                {
+                  "step": "--sync",
+                  "does": "Sync the sample data."
+                }
+              ],
+              "sample": {
+                "Notes": [
+                  "a"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "try": null,
+          "args": [
+            "--run",
+            "Get"
+          ],
+          "expect": {
+            "error": [
+              "feature",
+              "file"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a host without a developer mode: graft try says so and names the fix",
+      "spec": "10",
+      "surface": {
+        "devMode": null
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Get"
+          ],
+          "expect": {
+            "error": [
+              "developer mode"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a devMode that returns no user, or fails, stops graft try with an error",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": null
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Get"
+          ],
+          "expect": {
+            "error": [
+              "surface",
+              "user"
+            ]
+          }
+        },
+        {
+          "restart": {
+            "devMode": {
+              "throws": "sample data missing"
+            }
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Get"
+          ],
+          "expect": {
+            "error": [
+              "sample data missing"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "wrong arguments fail before anything runs, and the error names the fix",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--frob"
+          ],
+          "expect": {
+            "error": [
+              "--frob",
+              "--run"
+            ]
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Get",
+            "{nope"
+          ],
+          "expect": {
+            "error": [
+              "JSON"
+            ]
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Get",
+            "stray"
+          ],
+          "expect": {
+            "error": [
+              "--run",
+              "stray"
+            ]
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--tick",
+            "2026-13-01"
+          ],
+          "expect": {
+            "error": [
+              "--tick",
+              "2026-13-01"
+            ]
+          }
+        },
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Delete",
+            "--approve",
+            "--deny"
+          ],
+          "expect": {
+            "error": [
+              "--approve",
+              "--deny"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -72,6 +72,17 @@ host, support, or answer for them. When a feature proves itself, its author
 gives it back: working code plus how much it was actually used. Maintainers
 integrate it, take inspiration from it, or throw it away.
 
+Give your surface a `devMode`, a fresh copy of your app on sample data, and
+every feature can be tried there before anyone installs it:
+
+```bash
+npx graft try todo-tagger.js "Show my TODOs" --emit note.saved '{"id":"n1"}'
+```
+
+Steps run in order on the same sample data. The output shows each result, the
+data after the run and every call the feature made, and the exit code says
+whether it all worked. Python hosts get the same with `python -m graft try`.
+
 ## Safe by default
 
 - **Sealed.** Each feature runs in its own WebAssembly sandbox. No network, no

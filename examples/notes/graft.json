@@ -92,5 +92,6 @@
     "ms": 5000,
     "memoryMB": 32,
     "calls": 1000
-  }
+  },
+  "devMode": true
 }

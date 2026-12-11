@@ -34,6 +34,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/secrets.json` | Section 8, Secrets: keys the host adds to requests, never shown to features |
 | `cases/schedule.json` | Section 8, Scheduled events (a fake clock) |
 | `cases/surface.json` | Reserved names and allowlist validation |
+| `cases/devmode.json` | Section 10, Developer mode: `graft try` on the surface `devMode` returns, steps in order, the report |
 
 ## A case file
 
@@ -73,6 +74,7 @@ warning, not a failure.
 | `policy` | The `canGrant` policy, below. |
 | `fetch` | The fake network, below. |
 | `secrets` | `{ "<name>": { domain, does, header?, prefix? } }`, as the SDK takes them. Stored values live apart from `store`, and survive `restart`. |
+| `devMode` | The host's developer mode: `{ user, actions?, show? }`. It returns a new surface built from the same definition with its own empty stores, as `user` (default `"u"`; `null` returns no user). `show` is returned as is. Each action is `{ does, returns }` (returned as is), `{ does, throws: "msg" }`, or `{ does }` (returns `{ "Input": input }`). `{ "throws": "msg" }` makes devMode itself throw. |
 
 When the case gives `surfaceError: [words]` instead of steps, building the
 surface must fail with a message that contains each word.
@@ -138,6 +140,9 @@ the alias given in `install`.
 | `audit: { since?, last?, where?, count? \| atLeast?, nowhere? }` | Partial matches on audit entries. `errorIncludes` matches a substring of `error`. `nowhere` is text no entry may contain. |
 | `fetched: { count } \| { last } \| { lastHeaders } \| { peakAtMost }` | Check requests on the fake network. `lastHeaders` must equal the last request's headers exactly. |
 | `store: { size }` | Check the number of entries in the host's store. SHOULD-level only. |
+| `describe: { includes?, excludes? }` | GRAFT.md must contain each text in `includes` and none in `excludes`. |
+| `contract: true` | The contract as JSON; check it with `expect.result` or `resultMatches`. |
+| `try: source \| null, args?` | Run `graft try` programmatically on the surface: the SDK's own runner with `args` (what follows the file on the command line). The result is the report (SPEC section 10); check it with `resultMatches`, or `error` when the arguments or `devMode` are wrong. `null` lists the host's steps and sample data. |
 
 **Expectations**
 

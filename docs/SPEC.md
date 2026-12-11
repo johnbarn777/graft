@@ -42,7 +42,8 @@ Every surface MUST be describable as a contract, published as JSON
     { "name": "anthropic", "does": "Your Anthropic API key.", "domain": "api.anthropic.com",
       "header": "x-api-key" }
   ],
-  "limits": { "ms": 5000, "memoryMB": 32, "calls": 1000 }
+  "limits": { "ms": 5000, "memoryMB": 32, "calls": 1000 },
+  "devMode": true
 }
 ```
 
@@ -72,6 +73,8 @@ command or event handler (section 4); a host may set others per feature.
 - **Input:** an object that maps each field to one of `string`, `number`,
   `boolean`, `object`, `array` or `any`. A `?` suffix marks a field optional.
   Feature commands declare their input with the same shapes (section 3).
+- **Dev mode:** `true` when the host has a developer mode (section 10).
+  `GRAFT.md` MUST then say how to try a feature there.
 - **Version:** follows semver. Removing or narrowing a capability is a major
   change.
 
@@ -480,10 +483,96 @@ these mistakes, introduced on purpose, fails at least one case:
 - a secret sent to another host, granted by `"*"`, used without being declared
   or granted, kept after revocation, overridden by the feature's own header,
   shared between users, or left in a response;
-- a memory limit that only the engine enforces (it never trips; see 4.4).
+- a memory limit that only the engine enforces (it never trips; see 4.4);
+- a developer mode that runs on the host's own surface, reuses one copy for
+  every try, ticks in the app's zone instead of the user's, ignores a failed
+  step or the host's own check, or lets network domains in by default.
 
-The Python SDK keeps 38 such broken copies as a standing test
+The Python SDK keeps 77 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
+
+## 10. Developer mode
+
+A host MAY offer a developer mode: a fresh copy of the app on sample data,
+where a person or their agent tries a feature before anyone installs it. It
+is how the loop "write, try, fix" runs without touching real data.
+
+**The host's side.** The surface takes `devMode` (Python `dev_mode`): a
+function, sync or async, that opens a fresh copy of the app and returns
+
+```js
+{
+  surface,   // a NEW surface over the sample data, never the host's own
+  user,      // the sample user's id
+  actions,   // optional: steps of the host's own, { sync: { does, run(input) } }
+  show,      // optional: () => the sample data to show after a run
+  close,     // optional: called when the try ends
+}
+```
+
+`run` and `show` return an object of titled sections to show; `ok: false`
+among them marks a problem the host found (a refused notification, a change
+it ignored), and fails the run. Steps are lowercase words that don't clash
+with the runner's own flags.
+
+**The runner.** Each SDK ships `graft try`, run as `npx graft try` or
+`python -m graft try` in the folder with the host's `graft.dev.js` or
+`graft.dev.py` (or one above it, or with `--host <file>`). That file exports
+the surface: as the default export in Node, as the only surface at module
+level in Python. `graft guide` prints the host's `GRAFT.md`.
+
+`graft try <feature.js> [steps] [options]` MUST:
+- call `devMode` once per try, and use only the surface it returns: nothing
+  touches the host's own surface, and each try starts from fresh data;
+- install the feature for the sample user, granting `--grant`'s scopes, by
+  default `["*"]`, which never includes network domains or secrets
+  (section 5);
+- run the steps in the order given, on the same data: a command (named right
+  after the file, or `--run "Command" ['{json}']`), `--emit <event>
+  ['{json}']` (one of the host's own events), `--before <hook> ['{json}']`,
+  `--tick <day>[T<hour>],...` (set the clock to that hour, 09:00 by default,
+  of each day in the sample user's time zone, then fire what is due; later
+  steps keep that clock), and the host's own `--<step> ['{json}']`;
+- with `--approve`, after a command fails while calls wait for approval, say
+  yes to them as the user would and run the same command again with the same
+  input, up to 5 times; with `--deny`, say no and run it once more;
+- report every step, the calls still waiting, the host's sample data after the
+  run, the feature's log and its capability calls, and with `--give-back` the
+  proposal (ARCHITECTURE.md, Give back);
+- fail the run (exit code 1) if the install, any step, any event handler, or
+  the host's own check fails. A call left waiting is listed, not a failure on
+  its own: a handler may ask for a yes on purpose;
+- refuse wrong arguments before anything runs, with an error naming the fix.
+
+With no feature, `graft try` lists the host's own steps and its sample data.
+`--json` prints the report as JSON; both SDKs build the same report and print
+the same text for it. The report:
+
+```json
+{
+  "ok": false,
+  "user": "me",
+  "feature": { "name": "...", "needs": [], "commands": [{ "command": "...", "does": null, "input": null }], "events": [] },
+  "steps": [
+    { "step": "run", "command": "Merge", "input": {}, "ok": false, "error": "..." },
+    { "step": "approve", "answered": [{ "capability": "transactions.merge", "input": {} }] },
+    { "step": "emit", "event": "note.saved", "payload": {}, "ok": true, "deliveries": [{ "feature": "...", "ok": true, "result": null }] },
+    { "step": "before", "action": "note.delete", "payload": {}, "ok": true, "result": { "payload": {}, "vetoed": null, "deliveries": [] } },
+    { "step": "tick", "day": "2027-01-01", "time": "09:00", "zone": "Europe/Paris", "ok": true, "deliveries": [] },
+    { "step": "--sync", "input": {}, "ok": true, "sections": { "Imported": [] } }
+  ],
+  "waiting": [{ "capability": "...", "input": {} }],
+  "sample": { "Accounts": [] },
+  "log": ["info: ..."],
+  "calls": [{ "capability": "...", "ok": true, "ms": 3 }],
+  "giveBack": "# Feature proposal: ..."
+}
+```
+
+A failed install gives `"feature": null` and `"install": { "error" }`, and no
+steps run. Developer mode is only as safe as the copy the host opens: the
+runner can't tell sample data from real data, so the host MUST build the
+returned surface over sample data, and SHOULD give it a fake network.
 
 ## Changes in 0.3
 
@@ -529,6 +618,11 @@ starts from GRAFT.md alone has built an Actual feature on each.
 - **Limits in the contract:** `limits` gives the default time, memory and call
   limits, and GRAFT.md states them, so a feature can tell whether its work
   fits.
+- **Developer mode:** a host may offer `devMode`, and `graft try` (both SDKs)
+  runs a feature there on fresh sample data, with steps in order, and reports
+  what happened (section 10). The contract gained `devMode`, and GRAFT.md a
+  "Trying a feature" section when it's true. This replaces Actual's own
+  `try.js`.
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.

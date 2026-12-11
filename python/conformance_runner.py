@@ -11,6 +11,7 @@ against a host SDK, the Python one by default. The case format is documented in
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import sys
 from datetime import datetime, timezone
@@ -243,7 +244,26 @@ async def run_case(c, make_surface=graft.surface):
             raise Exception(zone["throws"])
         return zone
 
-    def build():
+    def dev_session(dm):
+        """Developer mode as the case describes it: a new surface with its own empty stores, and the sample user."""
+        if "throws" in dm:
+            raise Exception(dm["throws"])
+
+        def step(a):
+            async def run(input):
+                if "throws" in a:
+                    raise Exception(a["throws"])
+                return a["returns"] if "returns" in a else {"Input": input}
+            return {"does": a.get("does", "A test step."), "run": run}
+
+        session = {"surface": build({}, {}, dev=False), "user": dm["user"] if "user" in dm else "u"}
+        if dm.get("actions"):
+            session["actions"] = {k: step(a) for k, a in dm["actions"].items()}
+        if "show" in dm:
+            session["show"] = lambda: dm["show"]
+        return session
+
+    def build(own_store=None, own_secret_store=None, dev=True):
         return make_surface(
             name=d.get("name", "Test"),
             capabilities={k: capability(v, shared) for k, v in d.get("capabilities", {}).items()},
@@ -252,14 +272,15 @@ async def run_case(c, make_surface=graft.surface):
             network=d.get("network", []),
             schedule=d.get("schedule", False),
             limits=_limits(d.get("limits")),
-            store=store,
+            store=store if own_store is None else own_store,
             secrets=d.get("secrets", {}),
-            secret_store=secret_store,
+            secret_store=secret_store if own_secret_store is None else own_secret_store,
             fetch=fake_fetch(d.get("fetch", []), fetch_log),
             can_grant=lambda user, scope: policy_check(state["policy"], user, scope),
             now=lambda: state["clock"],
             time_zone=time_zone if zones is not None else d.get("timeZone"),
             **({"approve": d["approve"]} if "approve" in d else {}),
+            **({"dev_mode": lambda: dev_session(d["devMode"])} if d.get("devMode") and dev else {}),
         )
 
     if "surfaceError" in c:
@@ -413,9 +434,21 @@ async def run_case(c, make_surface=graft.surface):
                     problem = f"expected {step['store']['size']} entries in the store, found {len(store)}"
             elif kind == "describe":
                 md = s.describe()
-                missing = next((w for w in step["describe"]["includes"] if w not in md), None)
+                missing = next((w for w in step["describe"].get("includes", []) if w not in md), None)
+                extra = next((w for w in step["describe"].get("excludes", []) if w in md), None)
                 if missing:
                     problem = f'GRAFT.md should contain "{missing}"'
+                elif extra:
+                    problem = f'GRAFT.md shouldn\'t contain "{extra}"'
+            elif kind == "contract":
+                async def contract():
+                    return s.contract
+                problem = check_outcome(step.get("expect"), await attempt(contract))
+            elif kind == "try":
+                code = "\n".join(step["try"]) if isinstance(step["try"], list) else step["try"]
+                devmode = importlib.import_module(make_surface.__module__.rsplit(".", 1)[0] + "._devmode")
+                problem = check_outcome(step.get("expect"),
+                                        await attempt(lambda: devmode.try_feature(s, code, step.get("args", []))))
             elif kind == "approvals":
                 who = None if step["approvals"] is True else step["approvals"]
 

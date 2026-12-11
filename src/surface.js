@@ -58,6 +58,10 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   Each user's IANA time zone, for time.now and scheduled events: one zone for everyone ("Europe/Paris"),
  *   or a function that looks up the user's. Default, and whenever the function fails, takes over 2 s or
  *   returns nothing or an unknown zone: the zone the app runs in.
+ * @param {() => Promise<{ surface: object, user: string, actions?: Record<string, { does: string, run: (input: object) => any }>, show?: () => any, close?: () => any }>} [spec.devMode]
+ *   Developer mode, for `graft try`: open a fresh copy of your app on sample data and return a new surface over it,
+ *   the sample user, and optionally steps of your own (`--sync`), `show()` for the sample data after a run, and
+ *   `close()`. Steps and `show` return titled sections; `ok: false` among them marks a problem. Default: none.
  *
  * @typedef {object} Capability
  * @property {string} does                   What it does, in a sentence.
@@ -94,8 +98,12 @@ class Surface {
   constructor({
     name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
     network = [], schedule = false, store = new Map(), fetch = globalThis.fetch, now = () => new Date(),
-    secrets = {}, secretStore = new Map(), before = {}, timeZone, approve = ["destructive"],
+    secrets = {}, secretStore = new Map(), before = {}, timeZone, approve = ["destructive"], devMode,
   }) {
+    if (devMode !== undefined && typeof devMode !== "function") {
+      throw new Error("devMode should be a function that returns { surface, user }: a new surface over sample data, and the sample user");
+    }
+    this.devMode = devMode;
     if (typeof timeZone === "string") {
       const problem = zoneProblem(timeZone);
       if (problem) throw new Error(`timeZone: ${problem}`);
@@ -188,6 +196,7 @@ class Surface {
       network: this.network,
       secrets: Object.entries(this.secretSpecs).map(([name, s]) => ({ name, does: s.does, domain: s.domain, header: s.header })),
       limits: { ...this.limits },
+      devMode: typeof this.devMode === "function",
     };
   }
 
@@ -614,6 +623,11 @@ class Surface {
     if (JSON.parse(feature.storageKey)[1] === "source" && typeof this.#store.delete === "function") {
       Promise.resolve(this.#store.delete(feature.storageKey)).catch(() => {});
     }
+  }
+
+  /** The user's checked time zone, or null for the host's own. For developer mode. */
+  _zoneOf(user) {
+    return this.#zoneOf(user);
   }
 
   /** The user's checked time zone, or null for the host's own. Never throws. */

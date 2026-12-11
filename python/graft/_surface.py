@@ -85,6 +85,12 @@ def surface(**spec) -> "Surface":
                                              # keys users store with you, added to features' requests for one
                                              # domain; Authorization: Bearer unless you set header (and prefix)
         secret_store=None,                   # where users' secret values live, apart from storage; default in memory
+        dev_mode=None,                       # developer mode, for graft try: a function (sync or async) that opens a
+                                             # fresh copy of your app on sample data and returns {"surface": a new
+                                             # surface over it, "user": the sample user}, optionally with "actions"
+                                             # ({"sync": {"does": ..., "run": fn(input)}}), "show" (the sample data
+                                             # after a run) and "close". Steps and show return titled sections;
+                                             # "ok": False among them marks a problem
     )
 
     A capability's `run(input, who)` may be sync or async and must return JSON-safe data.
@@ -95,7 +101,11 @@ def surface(**spec) -> "Surface":
 class Surface:
     def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
                  audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None,
-                 secrets=None, secret_store=None, before=None, time_zone=None, approve=("destructive",)):
+                 secrets=None, secret_store=None, before=None, time_zone=None, approve=("destructive",), dev_mode=None):
+        if dev_mode is not None and not callable(dev_mode):
+            raise GraftError('dev_mode should be a function that returns {"surface": ..., "user": ...}: a new surface '
+                             "over sample data, and the sample user")
+        self.dev_mode = dev_mode
         if isinstance(time_zone, str):
             problem = zone_problem(time_zone)
             if problem:
@@ -220,6 +230,7 @@ class Surface:
             "secrets": [{"name": k, "does": s["does"], "domain": s["domain"], "header": s["header"]}
                         for k, s in self.secret_specs.items()],
             "limits": {"ms": self.limits["ms"], "memoryMB": self.limits["memory_mb"], "calls": self.limits["calls"]},
+            "devMode": callable(self.dev_mode),
         }
 
     @property

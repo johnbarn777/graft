@@ -2,6 +2,9 @@
   "name": "graft-sdk",
   "version": "0.1.0",
   "main": "src/index.js",
+  "bin": {
+    "graft": "bin/graft.js"
+  },
   "scripts": {
     "test": "node --test",
     "demo": "node examples/notes/demo.js",
