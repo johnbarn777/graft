@@ -69,6 +69,33 @@ const checks = {
     return "declared input checked before running; 12 × $100 of Insurance; rerun adds nothing (by payee alone it asks which payment); undo restores every month";
   },
 
+  async "9362 v3: preview, defer, rerun, undo, redo (built with graft try from GRAFT.md alone)"(graft) {
+    const months = ["2026-10", "2026-11", "2026-12", "2027-01", "2027-06", "2027-09", "2027-10"];
+    const spentBefore = await Promise.all(months.map((m) => spent(m, "Insurance")));
+    const checkingBefore = await balance("Checking");
+    const f = await graft.install(await read("9362-defer-prepaid-v3.js"), { user: USER, grant: ["*"] });
+    const input = { payee: "State Farm", date: "2026-10-03", months: 12 };
+    await assert.rejects(f.run("Defer a payment", input), /Prepaid Expenses/, "without the account it names the fix");
+    await actual.createAccount({ name: "Prepaid Expenses" }, 0);
+    const count = (await all()).length;
+    await f.run("Preview a deferral", input);
+    assert.equal((await all()).length, count, "preview changes nothing");
+    await f.run("Defer a payment", input);
+    assert.deepEqual(await Promise.all(months.map((m) => spent(m, "Insurance"))), [-10000, -10000, -10000, -10000, -10000, -10000, 0], "Oct 2026 – Sep 2027 show $100.00 each");
+    assert.equal(await balance("Checking"), checkingBefore, "the real payment's account is untouched");
+    assert.equal(await balance("Prepaid Expenses"), 0, "holding account nets to zero after 12 months");
+    const deferred = (await all()).length;
+    await f.run("Defer a payment", input);
+    assert.equal((await all()).length, deferred, "rerun adds nothing");
+    await f.run("Undo a deferral", { payee: "State Farm", date: "2026-10-03" });
+    assert.deepEqual(await Promise.all(months.map((m) => spent(m, "Insurance"))), spentBefore, "undo puts the budget back");
+    assert.equal(await balance("Checking"), checkingBefore);
+    await f.run("Defer a payment", input);
+    assert.equal((await all()).length, deferred, "deferring again reuses the undone rows");
+    assert.equal(await spent("2027-06", "Insurance"), -10000);
+    return "names the missing account; preview changes nothing; 12 × $100 of Insurance; rerun adds nothing; undo restores every month; redo adds no rows";
+  },
+
   async "8567 loan interest from the lender's balance"(graft) {
     const f = await graft.install(await read("8567-loan-reconcile.js"), { user: USER, grant: ["*"] });
     await f.run("Reconcile loan", { account: "Car Loan", balance: -1695570 });

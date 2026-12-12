@@ -18,7 +18,7 @@ changes to the app?
   their bot into a vote-ranked backlog. None had a merged implementation at the
   time of this test (#8768 partly overlaps the merged #8710).
 - **Builder:** a fresh agent, given only [GRAFT.md](GRAFT.md), the dev-mode
-  runner [`try.js`](try.js), and the issue texts. It was not allowed to read the
+  runner `try.js` (since replaced by `graft try`), and the issue texts. It was not allowed to read the
   surface, the sample data, or Graft's source.
 - **Verification:** [`verify.js`](verify.js) reruns every feature on fresh data
   and checks the outcome by reading the budget directly, not through the
@@ -255,6 +255,61 @@ agent found this by trial, not from GRAFT.md.
   - Approval is checked before the capability runs, so a merge of two
     different amounts asks for a yes and fails only afterwards. This is now
     a SPEC open question.
+
+## Follow-up: developer mode for every host
+
+`try.js` is gone. Actual now gives Graft a `devMode` (in
+[`graft.dev.js`](graft.dev.js)), and every host gets the same `graft try`.
+To check that GRAFT.md's "Trying a feature" section is enough on its own, a
+fresh agent rebuilt #9362 with only GRAFT.md and the request text. It had no
+runner header and no hint about which command to run. It was not allowed to
+read `graft.dev.js` or the tool's source.
+
+| Request | Feature | Dev-mode runs | Verified outcome | As the request asked? |
+| --- | --- | --- | --- | --- |
+| [#9362](https://github.com/actualbudget/actual/issues/9362) Defer a prepaid expense, v3 | [9362-defer-prepaid-v3.js](features/9362-defer-prepaid-v3.js) | 12 (9 ran the feature, 5 of those were copies with a "Check" command added; its first run worked) | Without a Prepaid Expenses account it names the fix. Preview changes nothing. 12 × $100 of Insurance, Oct 2026 – Sep 2027, Oct 2027 untouched; Checking untouched; Prepaid Expenses nets to zero. A rerun adds nothing. Undo restores every month. Deferring again reuses the undone rows | Partly, as v2: the surface can't create accounts, transfers or deletions, so undo leaves $0.00 rows. Adds preview, undo, redo, leftover cents on the first months, and errors that name the fix for every wrong input it could find |
+
+One new independent check passes (16 of 16 in all). It also checks the
+default path, which the agent never saw work: the sample data has no Prepaid
+Expenses account and dev mode can't add one, so the agent tested against
+"Car Loan" instead.
+
+**What helped,** in the agent's words: one run can set up, act and check on the
+same data; each step has its own result in `--json`; there's the call log; and
+input errors name the field and print the whole shape. Ordered steps fixed
+the "scratch harness" friction from the 0.3 builds: defer, rerun and undo
+ran in one command. The wrong-argument error ("put --run before it") named
+the fix.
+
+**What it found (friction):**
+
+- **"Sample data" is only balances.** GRAFT.md says `graft try` lists
+  Actual's "sample data", but Actual's `show()` gives accounts and
+  notifications only, with no transactions, categories or payees. The agent
+  wrote a probe feature to find a payment to defer.
+- **No way to set up data.** The setup this request needs (a Prepaid
+  Expenses account) can't be made through the surface or in dev mode, so
+  the main path was only tested as an error.
+- **The outcome this request is about isn't shown.** The budget effect needs
+  `budget.month`, so the agent copied the feature and added a read-only
+  "Check" command with an extra `needs` entry, five times. It asked for
+  something like `--show budget:2026-10`.
+- **Argument order is unstated.** GRAFT.md doesn't say a bare command must
+  come right after the file.
+- **Ids change between runs,** so a `transactionId` input can't be tested
+  from the command line at all.
+- **A correct refusal counts as FAILED.** "Nothing to undo" thrown as an
+  error fails the run, which nudged the agent to return no-op messages.
+  GRAFT.md doesn't say which a feature should do.
+- **Actual's surface is silent on details it relied on:**
+  - `transactions.add` returns no id, so the feature tags its rows in notes;
+  - whether added rows are cleared (they are, even future-dated ones);
+  - whether `notes: ""` and no notes are the same;
+  - how uncategorized on-budget rows affect To Budget;
+  - that overspending carries forward into later months' `toBudget`.
+
+These are open and listed in [DESIGN.md](../../docs/DESIGN.md), phase 7.
+The feature is left as the agent wrote it.
 
 ## Caveats
 
