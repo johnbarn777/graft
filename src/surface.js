@@ -630,6 +630,24 @@ class Surface {
     return this.#zoneOf(user);
   }
 
+  /**
+   * For developer mode: call one of the host's capabilities as the user would in the app itself, with no
+   * feature, grant or approval. Its input is checked, and errors read as a feature would see them.
+   */
+  async _callAs(user, capability, input) {
+    const cap = NAME.test(capability) ? own(this.capabilities, capability) : undefined;
+    if (!cap) throw new Error(`${this.name} has no capability "${clip(capability, 100)}". Its capabilities: ${Object.keys(this.capabilities).join(", ") || "none"}`);
+    const value = parseInput(capability, JSON.stringify(input ?? {}));
+    const problem = checkShape(value, cap.input ?? {});
+    if (problem) throw new Error(`${capability}: ${problem}`);
+    try {
+      return JSON.parse(toJson(await cap.run(value, { user, feature: null, featureId: null })));
+    } catch (error) {
+      if (error instanceof Refusal || error?.constructor === Error) throw new Error(clip(error.message, 500));
+      throw new Error(`${this.name} had an internal error in "${capability}"`);
+    }
+  }
+
   /** The user's checked time zone, or null for the host's own. Never throws. */
   async #zoneOf(user) {
     if (typeof this.timeZone !== "function") return this.timeZone ?? null;

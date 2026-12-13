@@ -51,11 +51,16 @@ def render_guide(contract: dict) -> str:
         "runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every "
         "change before you hand the feature over.\n\n"
         "- `graft new my-feature.js` writes the template above to a new file, ready to try.\n"
-        f"- `graft try` lists {name}'s own steps (such as a sync) and its sample data.\n"
+        f"- `graft try` lists {name}'s own steps (such as a sync) and an overview of its sample data.\n"
         "- `graft try my-feature.js` installs it and lists its commands and events.\n"
-        "- `graft try my-feature.js \"Do the thing\" '{\"note\":\"hi\"}'` runs a command with JSON input.\n"
+        "- `graft try my-feature.js \"Do the thing\" '{\"note\":\"hi\"}'` runs a command with JSON input. A command named "
+        "this way must come right after the file; anywhere else, use `--run`.\n"
         "- `--run \"Command\" ['{...}']` runs another command. Steps run in the order given, all on the same sample "
         "data, so one run can set up, act and check.\n"
+        + (f"- `--call {capabilities[0]['name']} ['{{...}}']` calls one of {name}'s capabilities as the sample user "
+           f"would in {name} itself, with no grant or approval. "
+           "Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature "
+           "still lists every capability it calls in `needs`.\n" if capabilities else "")
         + (f"- `--emit <event> ['{{...}}']` sends one of {name}'s events.\n" if host_try else "")
         + (f"- `--before <hook> ['{{...}}']` asks your before hook, as in `--before {hooks[0]['name']}`.\n" if hooks else "")
         + ("- `--tick 2027-01-01,2027-01-02T21` moves the clock to 09:00 (or the hour given) of each day, in the "
@@ -63,7 +68,8 @@ def render_guide(contract: dict) -> str:
         + ("- `--approve` says yes, as the user would, to calls waiting for approval, then runs the command again "
            "with the same input; `--deny` says no.\n" if any(c.get("approval") for c in capabilities) else "")
         + "\nThe output shows each step's result, the sample data after the run, your feature's log and every call it "
-        "made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed. Every run starts fresh, so ids "
+        "made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant "
+        "to test: read the error to check it. Every run starts fresh, so ids "
         "differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope "
         "(`\"*\"`), which never includes network domains or secrets: add them, as in "
         "`--grant \"*,net:<domain>,secret:<name>\"`. `--json` prints the same report as JSON, and "
@@ -186,6 +192,7 @@ export const on = {{{first_event}}};
 - Every {name} capability you call must be in `needs`, and its scope must be granted at install.
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
 - A command is `{{ does, input, run }}`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
+- When a command has nothing to do (it already ran, or there's nothing to undo), return a message saying so. Throw only when the user has to change something, and say what.
 - There is no `fetch`, `require`, `import`, file system, or timers. {network_rule}
 - For the current date and hour, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
 - The sandbox is standard JavaScript without `Intl`: `toLocaleString` doesn't localize, so format numbers and dates yourself.

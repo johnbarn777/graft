@@ -1,6 +1,7 @@
 // Actual's developer mode, for graft try. Each run gets a fresh copy of the sample budget in a throwaway
 // folder, the sample user "me" (time zone Pacific/Pago_Pago), a stored sample ntfy token, and a simulated
 // ntfy.sh: notifications are recorded with ntfy's answer, never sent.
+import * as actual from "@actual-app/api";
 import { actualSurface } from "./surface.js";
 import { openActual, USER } from "./host.js";
 
@@ -11,6 +12,18 @@ async function devMode() {
     surface: graft,
     user: USER,
     actions: {
+      "add-account": {
+        does: 'Add an account, as the user would in Actual: --add-account \'{"name":"Prepaid Expenses","offBudget":false,"balance":0}\' (balance in cents)',
+        run: async ({ name, offBudget = false, balance = 0, ...rest } = {}) => {
+          const extra = Object.keys(rest);
+          if (extra.length) throw new Error(`--add-account takes name, offBudget and balance, not ${extra.join(", ")}`);
+          if (typeof name !== "string" || !name.trim()) throw new Error('--add-account needs a name, as in --add-account \'{"name":"Prepaid Expenses"}\'');
+          if (typeof offBudget !== "boolean" || !Number.isInteger(balance)) throw new Error("offBudget is true or false, and balance a whole number of cents");
+          if ((await actual.getAccounts()).some((a) => a.name === name)) throw new Error(`There's already an account named "${name}"`);
+          await actual.createAccount({ name, offbudget: offBudget }, balance);
+          return { "Account added": { name, offBudget, balance } };
+        },
+      },
       sync: {
         does: "Run a bank sync of new card transactions: before.transactions.import, then transactions.imported",
         run: async () => {

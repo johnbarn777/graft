@@ -2,7 +2,7 @@
 
 Actual is an envelope budgeting app: every dollar of income is assigned to a category each month. All money amounts are integers in cents: -1250 means $12.50 spent, 300000 means $3,000.00 received. Dates are strings: days are "YYYY-MM-DD", months are "YYYY-MM". Actual stores no currency: show amounts with the symbol the user uses ($ in the sample budget). On-budget accounts feed the budget; off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.
 
-This file is the complete contract for writing features on Actual Budget (surface version 0.3.0, graft/0.3).
+This file is the complete contract for writing features on Actual Budget (surface version 0.3.1, graft/0.3).
 If you are a coding agent: everything you need is here. Do not guess at APIs not listed below.
 
 ## A feature is one JavaScript file
@@ -47,6 +47,7 @@ export const on = {
 - Every Actual Budget capability you call must be in `needs`, and its scope must be granted at install.
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
 - A command is `{ does, input, run }`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
+- When a command has nothing to do (it already ran, or there's nothing to undo), return a message saying so. Throw only when the user has to change something, and say what.
 - There is no `fetch`, `require`, `import`, file system, or timers. For the network, use `graft.net.fetch` with domains you declare in `network`.
 - For the current date and hour, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
 - The sandbox is standard JavaScript without `Intl`: `toLocaleString` doesn't localize, so format numbers and dates yourself.
@@ -65,11 +66,11 @@ export const on = {
 | `graft.categories.list` | List categories: [{ id, name, group, isIncome }]. | — | `budget:read` |
 | `graft.payees.list` | List payees: [{ id, name }]. | — | `budget:read` |
 | `graft.payees.merge` | Merge payees into one: every transaction of the mergeIds payees moves to targetId, and those payees are deleted. **Needs the user's approval each time.** | `{ targetId: string, mergeIds: array }` | `payees:write` |
-| `graft.transactions.list` | List transactions between two days (inclusive), oldest first, from one account or all of them. For everything, use from: "1900-01-01". Returns [{ id, accountId, date, amount, payeeId, payeeName, importedPayee, categoryId, notes, cleared, transferAccountId }]. importedPayee is the raw text the bank sent; payeeName is what the user calls the payee. transferAccountId is set when the transaction is a transfer to or from another account, otherwise null. A pending charge the bank hasn't settled yet has cleared: false. | `{ from: string, to: string, accountId?: string }` | `budget:read` |
-| `graft.transactions.add` | Add a transaction to an account. Returns { ok: true }. payeeName reuses the payee with that name if one exists, otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). Leave categoryId out for off-budget accounts. | `{ accountId: string, date: string, amount: number, payeeName?: string, categoryId?: string, notes?: string, cleared?: boolean }` | `transactions:write` |
+| `graft.transactions.list` | List transactions between two days (inclusive), oldest first, from one account or all of them. For everything, use from: "1900-01-01". Returns [{ id, accountId, date, amount, payeeId, payeeName, importedPayee, categoryId, notes, cleared, transferAccountId }]. importedPayee is the raw text the bank sent; payeeName is what the user calls the payee. transferAccountId is set when the transaction is a transfer to or from another account, otherwise null. notes is null when there are none (an empty note too). A pending charge the bank hasn't settled yet has cleared: false. | `{ from: string, to: string, accountId?: string }` | `budget:read` |
+| `graft.transactions.add` | Add a transaction to an account. Returns { ok: true, id }, the new transaction's id. cleared defaults to true. payeeName reuses the payee with that name if one exists, otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). Leave categoryId out for off-budget accounts. On an on-budget account, a transaction without a category counts toward no category and doesn't change toBudget. | `{ accountId: string, date: string, amount: number, payeeName?: string, categoryId?: string, notes?: string, cleared?: boolean }` | `transactions:write` |
 | `graft.transactions.update` | Change fields of a transaction. Returns { ok: true }. To remove its category, pass clearCategory: true. payeeId must be a payee from payees.list: this surface can't create or change transfers. | `{ id: string, date?: string, amount?: number, payeeId?: string, categoryId?: string, clearCategory?: boolean, notes?: string, cleared?: boolean }` | `transactions:write` |
 | `graft.transactions.merge` | Merge two transactions that are the same real purchase (for example a pending one and its cleared version). If their amounts differ (a pending charge and its tipped version), pass amount: the amount to keep. Both take it only as part of the merge, so nothing changes until the merge happens. Actual keeps the one the bank imported (else the one with an importedPayee, else the earlier one), with its own date and amount, fills its empty payee, category and notes from the other, marks it cleared if either was, and deletes the other. Returns { keptId }. **Needs the user's approval each time.** | `{ firstId: string, secondId: string, amount?: number }` | `transactions:write` |
-| `graft.budget.month` | Get one month of the budget: { month, toBudget, categories: [{ id, name, group, budgeted, spent, balance }] }. spent is negative when money went out. | `{ month: string }` | `budget:read` |
+| `graft.budget.month` | Get one month of the budget: { month, toBudget, categories: [{ id, name, group, budgeted, spent, balance }] }. spent is negative when money went out. Overspending carries forward: money a category overspent in one month comes out of the next month's toBudget. | `{ month: string }` | `budget:read` |
 | `graft.budget.set` | Set how much is budgeted (in cents) for a category in a month. Returns { ok: true }. | `{ month: string, categoryId: string, amount: number }` | `budget:write` |
 
 Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.
@@ -124,16 +125,17 @@ These run before Actual Budget does something, and can stop it or change it. Add
 Actual Budget has a developer mode: `graft try` installs your feature on a fresh copy of Actual Budget with sample data, runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand the feature over.
 
 - `graft new my-feature.js` writes the template above to a new file, ready to try.
-- `graft try` lists Actual Budget's own steps (such as a sync) and its sample data.
+- `graft try` lists Actual Budget's own steps (such as a sync) and an overview of its sample data.
 - `graft try my-feature.js` installs it and lists its commands and events.
-- `graft try my-feature.js "Do the thing" '{"note":"hi"}'` runs a command with JSON input.
+- `graft try my-feature.js "Do the thing" '{"note":"hi"}'` runs a command with JSON input. A command named this way must come right after the file; anywhere else, use `--run`.
 - `--run "Command" ['{...}']` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
+- `--call app.today ['{...}']` calls one of Actual Budget's capabilities as the sample user would in Actual Budget itself, with no grant or approval. Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature still lists every capability it calls in `needs`.
 - `--emit <event> ['{...}']` sends one of Actual Budget's events.
 - `--before <hook> ['{...}']` asks your before hook, as in `--before transactions.import`.
 - `--tick 2027-01-01,2027-01-02T21` moves the clock to 09:00 (or the hour given) of each day, in the sample user's time zone, and fires the scheduled events that are due.
 - `--approve` says yes, as the user would, to calls waiting for approval, then runs the command again with the same input; `--deny` says no.
 
-The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Actual Budget's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Actual Budget's `graft.dev.js` or `graft.dev.py`.
+The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant to test: read the error to check it. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Actual Budget's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Actual Budget's `graft.dev.js` or `graft.dev.py`.
 
 ## Installing
 

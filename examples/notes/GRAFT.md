@@ -40,6 +40,7 @@ export const on = {
 - Every Notes capability you call must be in `needs`, and its scope must be granted at install.
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
 - A command is `{ does, input, run }`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
+- When a command has nothing to do (it already ran, or there's nothing to undo), return a message saying so. Throw only when the user has to change something, and say what.
 - There is no `fetch`, `require`, `import`, file system, or timers. There is no network access on this surface.
 - For the current date and hour, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
 - The sandbox is standard JavaScript without `Intl`: `toLocaleString` doesn't localize, so format numbers and dates yourself.
@@ -83,13 +84,14 @@ Available to every feature, with no `needs` entry.
 Notes has a developer mode: `graft try` installs your feature on a fresh copy of Notes with sample data, runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand the feature over.
 
 - `graft new my-feature.js` writes the template above to a new file, ready to try.
-- `graft try` lists Notes's own steps (such as a sync) and its sample data.
+- `graft try` lists Notes's own steps (such as a sync) and an overview of its sample data.
 - `graft try my-feature.js` installs it and lists its commands and events.
-- `graft try my-feature.js "Do the thing" '{"note":"hi"}'` runs a command with JSON input.
+- `graft try my-feature.js "Do the thing" '{"note":"hi"}'` runs a command with JSON input. A command named this way must come right after the file; anywhere else, use `--run`.
 - `--run "Command" ['{...}']` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
+- `--call notes.list ['{...}']` calls one of Notes's capabilities as the sample user would in Notes itself, with no grant or approval. Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature still lists every capability it calls in `needs`.
 - `--emit <event> ['{...}']` sends one of Notes's events.
 
-The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Notes's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Notes's `graft.dev.js` or `graft.dev.py`.
+The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant to test: read the error to check it. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Notes's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Notes's `graft.dev.js` or `graft.dev.py`.
 
 ## Installing
 

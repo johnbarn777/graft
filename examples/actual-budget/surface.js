@@ -1,5 +1,6 @@
 // A Graft surface over Actual Budget, built only on Actual's official API
 // package (@actual-app/api). No fork, no changes to Actual itself.
+import { randomUUID } from "node:crypto";
 import * as actual from "@actual-app/api";
 import { surface } from "../../src/index.js";
 
@@ -26,7 +27,7 @@ function simplify(t, payees) {
     payeeName: payees.get(t.payee)?.name ?? null,
     importedPayee: t.imported_payee ?? null,
     categoryId: t.category ?? null,
-    notes: t.notes ?? null,
+    notes: t.notes || null,
     cleared: Boolean(t.cleared),
     transferAccountId: payees.get(t.payee)?.transfer_acct ?? null,
   };
@@ -60,7 +61,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
       "Dates are strings: days are \"YYYY-MM-DD\", months are \"YYYY-MM\". Actual stores no currency: show amounts with " +
       "the symbol the user uses ($ in the sample budget). On-budget accounts feed the budget; " +
       "off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.",
-    version: "0.3.0",
+    version: "0.3.1",
     schedule: true,
     timeZone,
     network: ["ntfy.sh"],
@@ -138,6 +139,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
           "[{ id, accountId, date, amount, payeeId, payeeName, importedPayee, categoryId, notes, cleared, transferAccountId }]. " +
           "importedPayee is the raw text the bank sent; payeeName is what the user calls the payee. " +
           "transferAccountId is set when the transaction is a transfer to or from another account, otherwise null. " +
+          "notes is null when there are none (an empty note too). " +
           "A pending charge the bank hasn't settled yet has cleared: false.",
         scope: READ,
         effect: "read",
@@ -146,15 +148,17 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
       },
       "transactions.add": {
         does:
-          "Add a transaction to an account. Returns { ok: true }. payeeName reuses the payee with that name if one exists, " +
+          "Add a transaction to an account. Returns { ok: true, id }, the new transaction's id. cleared defaults to true. payeeName reuses the payee with that name if one exists, " +
           "otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). " +
-          "Leave categoryId out for off-budget accounts.",
+          "Leave categoryId out for off-budget accounts. On an on-budget account, a transaction without a category " +
+          "counts toward no category and doesn't change toBudget.",
         scope: "transactions:write",
         input: { accountId: "string", date: "string", amount: "number", payeeName: "string?", categoryId: "string?", notes: "string?", cleared: "boolean?" },
         run: async ({ accountId, date, amount, payeeName, categoryId, notes, cleared = true }) => {
           if (!Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
-          await actual.addTransactions(accountId, [{ date, amount, payee_name: payeeName, category: categoryId, notes, cleared }]);
-          return { ok: true };
+          const id = randomUUID();
+          await actual.addTransactions(accountId, [{ id, date, amount, payee_name: payeeName, category: categoryId, notes, cleared }]);
+          return { ok: true, id };
         },
       },
       "transactions.update": {
@@ -206,7 +210,8 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
       "budget.month": {
         does:
           "Get one month of the budget: { month, toBudget, categories: [{ id, name, group, budgeted, spent, balance }] }. " +
-          "spent is negative when money went out.",
+          "spent is negative when money went out. Overspending carries forward: money a category overspent in one " +
+          "month comes out of the next month's toBudget.",
         scope: READ,
         effect: "read",
         input: { month: "string" },

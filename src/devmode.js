@@ -2,7 +2,7 @@
 // data, run the steps given in order, and report what happened. `graft try`
 // (bin/graft.js) prints the report; conformance runners check it as JSON.
 
-const FLAGS = new Set(["run", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]);
+const FLAGS = new Set(["run", "call", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]);
 const ACTION_NAME = /^[a-z][a-z0-9-]*$/;
 const MAX_ROUNDS = 5;
 
@@ -11,6 +11,9 @@ export const USAGE = `graft try <feature.js> [steps] [options]
 Steps run in the order given, all on the same sample data:
   "Command" ['{json}']         run a command (right after the file)
   --run "Command" ['{json}']   run a command; repeat it to run several
+  --call <capability> ['{json}']
+                               call one of the app's capabilities as the sample user, to look at
+                               or set up the sample data (no grant or approval needed)
   --emit <event> ['{json}']    send one of the app's events to the feature
   --before <action> ['{json}'] ask the feature's before hook
   --tick 2027-01-01[T21],...   move the clock to 09:00 (or the hour given) of each day, in the
@@ -95,6 +98,9 @@ export function parseTryArgs(args, actions = {}) {
     if (flag === "run") {
       const command = value("--run", "a command name, like --run \"Do the thing\"");
       options.steps.push({ step: "run", command, input: input(`--run "${command}"`) });
+    } else if (flag === "call") {
+      const capability = value("--call", "a capability's name, like --call notes.list");
+      options.steps.push({ step: "call", capability, input: input(`--call ${capability}`) });
     } else if (flag === "emit") {
       const event = value("--emit", "an event name, like --emit note.saved");
       options.steps.push({ step: "emit", event, payload: input(`--emit ${event}`) });
@@ -121,7 +127,7 @@ export function parseTryArgs(args, actions = {}) {
       options.steps.push({ step: flag, input: input(`--${flag}`) });
     } else if (flag !== null) {
       const own = Object.keys(actions).map((a) => `--${a}`);
-      throw new Error(`Unknown option ${arg}. Steps: --run, --emit, --before, --tick${own.length ? ", " + own.join(", ") : ""}; options: --grant, --approve, --deny, --give-back, --request, --json`);
+      throw new Error(`Unknown option ${arg}. Steps: --run, --call, --emit, --before, --tick${own.length ? ", " + own.join(", ") : ""}; options: --grant, --approve, --deny, --give-back, --request, --json`);
     } else {
       throw new Error(`Unexpected "${arg}". To run a command, put --run before it: --run "${arg}"`);
     }
@@ -219,6 +225,14 @@ export async function tryFeature(host, source, args = []) {
           }
           report.steps.push({ step: answer, answered: waiting().map((a) => s[answer](a.id)).map(({ capability, input }) => ({ capability, input })) });
         }
+      } else if (step.step === "call") {
+        const done = { step: "call", capability: step.capability, input: step.input };
+        try {
+          report.steps.push({ ...done, ok: true, result: await s._callAs(user, step.capability, step.input) });
+        } catch (error) {
+          report.steps.push({ ...done, ok: false, error: error.message });
+          fail();
+        }
       } else if (step.step === "emit") {
         const done = { step: "emit", event: step.event, payload: step.payload };
         try {
@@ -301,13 +315,13 @@ export function renderReport(report) {
   const failed = [];
   report.steps.forEach((s, i) => {
     const n = `${i + 1}.`;
-    const what = s.step === "run" ? `Run "${s.command}"` : s.step === "emit" ? `Emit ${s.event}` : s.step === "before" ? `Before ${s.action}` : s.step === "tick" ? `Tick to ${s.day} ${s.time} (${s.zone ?? "the app's own time zone"})` : s.step;
+    const what = s.step === "run" ? `Run "${s.command}"` : s.step === "call" ? `Call ${s.capability}` : s.step === "emit" ? `Emit ${s.event}` : s.step === "before" ? `Before ${s.action}` : s.step === "tick" ? `Tick to ${s.day} ${s.time} (${s.zone ?? "the app's own time zone"})` : s.step;
     if (s.step === "approve" || s.step === "deny") {
       return section(`${n} ${s.step === "approve" ? "Approved" : "Refused"}, as the user would (--${s.step}); running it again`, s.answered);
     }
     if (!s.ok && !(s.step === "run" && report.steps[i + 1]?.answered)) failed.push(`step ${i + 1} (${what})`);
     if (s.error !== undefined) return section(`${n} ${what}: failed`, s.error);
-    if (s.step === "run") return section(`${n} ${what}`, s.result);
+    if (s.step === "run" || s.step === "call") return section(`${n} ${what}`, s.result);
     if (s.step === "before") return section(`${n} ${what}${s.ok ? "" : ": a handler failed"}`, s.result);
     if (s.deliveries) return section(`${n} ${what}${s.ok ? "" : ": a handler failed"}`, s.deliveries);
     section(`${n} ${what}${s.ok ? "" : ": failed"}`, sections(s.sections) || "(nothing to show)");

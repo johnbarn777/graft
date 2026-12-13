@@ -46,7 +46,9 @@
               "--emit",
               "--tick",
               "--approve",
-              "graft new my-feature.js"
+              "graft new my-feature.js",
+              "--call app.who",
+              "When a command has nothing to do"
             ]
           }
         },
@@ -1075,6 +1077,183 @@
             "resultMatches": {
               "ok": true
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--call calls one of the host's capabilities as the sample user, with no feature, grant or approval, and isn't one of the feature's calls",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\"];",
+            "export const commands = { \"Who\": async () => graft.app.who() };"
+          ],
+          "args": [
+            "--grant",
+            "app:read",
+            "--call",
+            "app.who",
+            "--call",
+            "app.delete",
+            "{\"id\":\"n1\"}",
+            "--run",
+            "Who"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "call",
+                  "capability": "app.who",
+                  "input": {},
+                  "ok": true,
+                  "result": {
+                    "user": "sam",
+                    "feature": null
+                  }
+                },
+                {
+                  "step": "call",
+                  "capability": "app.delete",
+                  "input": {
+                    "id": "n1"
+                  },
+                  "ok": true,
+                  "result": "n1"
+                },
+                {
+                  "step": "run",
+                  "command": "Who",
+                  "ok": true,
+                  "result": {
+                    "user": "sam",
+                    "feature": "Tester"
+                  }
+                }
+              ],
+              "waiting": [],
+              "calls": [
+                {
+                  "capability": "app.who",
+                  "ok": true
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "--call checks the capability's name and input, and a failed call fails the run while later steps still run",
+      "spec": "10",
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "--call",
+            "app.delete",
+            "{\"id\":1}",
+            "--call",
+            "app.nope",
+            "--call",
+            "storage.get",
+            "{\"key\":\"v\"}",
+            "--run",
+            "Who"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "call",
+                  "capability": "app.delete",
+                  "ok": false
+                },
+                {
+                  "step": "call",
+                  "capability": "app.nope",
+                  "ok": false
+                },
+                {
+                  "step": "call",
+                  "capability": "storage.get",
+                  "ok": false
+                },
+                {
+                  "step": "run",
+                  "command": "Who",
+                  "ok": true
+                }
+              ],
+              "calls": [
+                {
+                  "capability": "app.who",
+                  "ok": true
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a host step can't be named after one of graft try's own flags",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "actions": {
+            "call": {
+              "does": "Clashes with --call."
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Who"
+          ],
+          "expect": {
+            "error": [
+              "call"
+            ]
           }
         }
       ]

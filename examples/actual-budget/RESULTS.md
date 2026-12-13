@@ -308,8 +308,38 @@ the fix.
   - how uncategorized on-budget rows affect To Budget;
   - that overspending carries forward into later months' `toBudget`.
 
-These are open and listed in [DESIGN.md](../../docs/DESIGN.md), phase 7.
-The feature is left as the agent wrote it.
+**What was done:**
+
+- **Graft, both SDKs.** `graft try` gained `--call <capability> ['{...}']`,
+  a step that calls one of the host's capabilities as the sample user would
+  in the app itself, with no feature, grant or approval, and its input
+  checked. One run can now look at the sample data, set it up, run the
+  feature and check the outcome, as in `--call budget.month
+  '{"month":"2026-10"}'` before and after "Defer a payment", with no probe
+  feature or "Check" command. GRAFT.md says:
+  - a command named without `--run` must come right after the file;
+  - a step whose error you meant to test still fails the run;
+  - a command with nothing to do returns a message saying so, and throws
+    only when the user has to change something.
+
+  SPEC sections 3 and 10 say the same. Three new conformance cases each fail
+  against at least one of 7 more broken Node SDKs, and 7 more Python
+  mutations guard them.
+- **Actual's developer mode.** A new `--add-account '{"name":"Prepaid
+  Expenses"}'` step adds an account, as the user would in Actual, so the
+  main path of a request like this one can be tried.
+- **Actual's surface (0.3.1).**
+  - `transactions.add` returns the new transaction's `id`;
+  - it says `cleared` defaults to true, and that an uncategorized
+    on-budget transaction changes no category and not `toBudget`;
+  - `notes` is null when empty;
+  - `budget.month` says overspending comes out of the next month's
+    `toBudget`.
+- **Still open.**
+  - Ids still change between runs, so an id input can't be given on the
+    command line. `--call` shows them within one run.
+  - The feature was left as the agent wrote it: it still tags its rows in
+    notes rather than keeping the ids `transactions.add` now returns.
 
 ## Caveats
 

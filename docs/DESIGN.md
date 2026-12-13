@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`) | `npm test`: 253 tests, 202 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints | `python python/conformance_runner.py`: 202 of 202; `python -m unittest discover -s python/tests`: 28 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`) | `npm test`: 256 tests, 205 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints | `python python/conformance_runner.py`: 205 of 205; `python -m unittest discover -s python/tests`: 28 tests |
 | Spec | `graft/0.3` draft, sections 1–10; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10 | [SPEC.md](SPEC.md) |
-| Conformance suite | 202 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 202, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 144 of 144 for Node (ad hoc), 78 of 78 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 205 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 205, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 151 of 151 for Node (ad hoc), 85 of 85 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), and one with `graft try` from GRAFT.md alone (#9362 v3) | `node examples/actual-budget/verify.js`: 16 of 16 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -46,7 +46,8 @@ Commits so far, oldest first:
 - a fresh-agent build of #5651 with approval, and the fixes it led to;
 - developer mode for every host: `graft try` in both SDKs (phase 7);
 - `graft new`, the feature template as a file;
-- a fresh-agent build of #9362 with `graft try` from GRAFT.md alone.
+- a fresh-agent build of #9362 with `graft try` from GRAFT.md alone;
+- `graft try --call`, and the fixes for what that build found.
 
 ## 2. Code map
 
@@ -291,7 +292,7 @@ conformance cases checked against broken SDKs, and is used by at least one
 Actual feature rebuilt by a fresh agent from GRAFT.md alone, with its friction
 recorded in RESULTS.md.
 
-#### Phase 7: Developer mode for every host (done; its friction is listed under item 3)
+#### Phase 7: Developer mode for every host (done, with the fixes for what its fresh-agent build found)
 
 **Goal:** what Actual's own `try.js` did for Actual, every host gets for free.
 
@@ -328,22 +329,24 @@ recorded in RESULTS.md.
    rebuilt #9362 (v3) with `npx graft try` in 12 runs; its first run of the
    feature worked, and a new `verify.js` check passes (16 of 16), including
    the default path the agent couldn't reach. Ordered steps let it defer,
-   rerun and undo in one command. Open friction (RESULTS.md):
-   - `graft try`'s "sample data" is whatever the host's `show()` gives;
-     Actual's has balances only, so the agent wrote a probe feature to find
-     transactions and categories;
-   - there is no way to set up data a request needs (an account), so the
-     main path was tested only as an error;
-   - the outcome a feature is about (Actual's budget months) isn't shown:
-     the agent added a read-only "Check" command to scratch copies, five
-     times, and asked for something like `--show budget:2026-10`;
-   - GRAFT.md doesn't say a bare command must come right after the file;
-   - a correct refusal ("nothing to undo") thrown as an error fails the run,
-     and GRAFT.md doesn't say whether "nothing to do" should be returned or
-     thrown;
-   - Actual's surface: `transactions.add` returns no id; whether added rows
-     are cleared, whether empty notes equal none, and how uncategorized rows
-     and overspending carry-over affect `toBudget` are unstated.
+   rerun and undo in one command. What it found, and what was done
+   (RESULTS.md has the detail):
+   - It couldn't see the sample data beyond balances, set any up, or check
+     the outcome (Actual's budget months) without a scratch "Check" command.
+     `graft try --call <capability> ['{...}']` now calls a host capability
+     as the sample user (no feature, grant or approval; input checked), in
+     order with the other steps. Actual's dev mode gained `--add-account`.
+   - GRAFT.md now says a bare command must come right after the file, that
+     an expected error still fails the run, and that a command with nothing
+     to do returns a message (SPEC 3, Commands).
+   - Actual's surface (0.3.1): `transactions.add` returns the id; `cleared`
+     defaults, empty notes, uncategorized rows and overspending carry-over
+     are stated.
+   - Cases: 3 more in `cases/devmode.json` (29), each failing against at
+     least one of 7 more broken Node SDKs (43 for dev mode); 7 more Python
+     mutations (85); the CLI parity test covers `--call`.
+   - Still open: ids change between runs, so an id input can't be given on
+     the command line.
 
 **Done when:** the Actual and notes examples use the shared runner, `try.js`
 is deleted, and a fresh agent has used it from GRAFT.md alone. All three are

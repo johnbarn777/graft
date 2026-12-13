@@ -131,6 +131,9 @@ class NodeParity(unittest.TestCase):
             ["try", "features/todo-tagger.js", "--grant", "notes:read"],
             ["try", "features/todo-tagger.js", "--tick", "2027-01-01T21", "--run", "Nope"],
             ["try", "features/todo-tagger.js", "--frob"],
+            ["try", "features/todo-tagger.js", "--call", "notes.list", "--call", "notes.get", '{"id":7}', "--call",
+             "notes.nope", "--call", "notes.update", '{"id":"n1","title":"Renamed"}', "--run", "Show my TODOs",
+             "--call", "notes.get", '{"id":"n1"}'],
             ["guide"],
         ]
         for args in runs:

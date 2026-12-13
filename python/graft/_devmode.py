@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from ._builtins import maybe_await
 from ._surface import GraftError
 
-FLAGS = ["run", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]
+FLAGS = ["run", "call", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]
 _ACTION_NAME = re.compile(r"[a-z][a-z0-9-]*")
 _TICK = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:T(\d{1,2})(?::(\d{2}))?)?")
 MAX_ROUNDS = 5
@@ -23,6 +23,9 @@ USAGE = """graft try <feature.js> [steps] [options]
 Steps run in the order given, all on the same sample data:
   "Command" ['{json}']         run a command (right after the file)
   --run "Command" ['{json}']   run a command; repeat it to run several
+  --call <capability> ['{json}']
+                               call one of the app's capabilities as the sample user, to look at
+                               or set up the sample data (no grant or approval needed)
   --emit <event> ['{json}']    send one of the app's events to the feature
   --before <action> ['{json}'] ask the feature's before hook
   --tick 2027-01-01[T21],...   move the clock to 09:00 (or the hour given) of each day, in the
@@ -123,6 +126,9 @@ def parse_try_args(args, actions=None) -> dict:
         if flag == "run":
             command = value("--run", 'a command name, like --run "Do the thing"')
             steps.append({"step": "run", "command": command, "input": take_input(f'--run "{command}"')})
+        elif flag == "call":
+            capability = value("--call", "a capability's name, like --call notes.list")
+            steps.append({"step": "call", "capability": capability, "input": take_input(f"--call {capability}")})
         elif flag == "emit":
             event = value("--emit", "an event name, like --emit note.saved")
             steps.append({"step": "emit", "event": event, "payload": take_input(f"--emit {event}")})
@@ -151,7 +157,7 @@ def parse_try_args(args, actions=None) -> dict:
             steps.append({"step": flag, "input": take_input(f"--{flag}")})
         elif flag is not None:
             own = "".join(f", --{a}" for a in actions)
-            raise GraftError(f"Unknown option {arg}. Steps: --run, --emit, --before, --tick{own}; options: --grant, "
+            raise GraftError(f"Unknown option {arg}. Steps: --run, --call, --emit, --before, --tick{own}; options: --grant, "
                              "--approve, --deny, --give-back, --request, --json")
         else:
             raise GraftError(f'Unexpected "{arg}". To run a command, put --run before it: --run "{arg}"')
@@ -255,6 +261,13 @@ async def try_feature(host, source: str | None, args=()) -> dict:
                     answered = [getattr(s, answer)(a["id"]) for a in waiting()]
                     steps.append({"step": answer,
                                   "answered": [{"capability": a["capability"], "input": a["input"]} for a in answered]})
+            elif kind == "call":
+                done = {"step": "call", "capability": step["capability"], "input": step["input"]}
+                try:
+                    result = await s._call_as(user, step["capability"], step["input"])
+                    steps.append({**done, "ok": True, "result": result})
+                except Exception as error:
+                    steps.append({**done, "ok": False, "error": f"{error}"})
             elif kind == "emit":
                 done = {"step": "emit", "event": step["event"], "payload": step["payload"]}
                 try:
@@ -357,7 +370,7 @@ def render_report(report: dict) -> str:
     for i, s in enumerate(steps):
         n = f"{i + 1}."
         kind = s["step"]
-        what = (f'Run "{s["command"]}"' if kind == "run" else f"Emit {s['event']}" if kind == "emit"
+        what = (f'Run "{s["command"]}"' if kind == "run" else f"Call {s['capability']}" if kind == "call" else f"Emit {s['event']}" if kind == "emit"
                 else f"Before {s['action']}" if kind == "before"
                 else f"Tick to {s['day']} {s['time']} ({s['zone'] or OWN_ZONE})"
                 if kind == "tick" else kind)
@@ -369,7 +382,7 @@ def render_report(report: dict) -> str:
             failed.append(f"step {i + 1} ({what})")
         if "error" in s:
             section(f"{n} {what}: failed", s["error"])
-        elif kind == "run":
+        elif kind in ("run", "call"):
             section(f"{n} {what}", s["result"])
         elif kind == "before":
             section(f"{n} {what}{'' if s['ok'] else ': a handler failed'}", s["result"])

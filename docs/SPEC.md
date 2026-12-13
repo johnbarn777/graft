@@ -130,6 +130,9 @@ it exactly what to pass.
 5. The host MUST give host code each command's `does` and `input` (null when
    absent) with its name, so it can render a form. The reference does this in
    `commands(user)`, and bounds `does` at 500 characters.
+6. A command with nothing to do (it already ran, or there's nothing to undo)
+   SHOULD return a message saying so. A thrown error tells the user they have
+   to change something, and says what. GRAFT.md says so.
 
 Inside the sandbox, the host provides:
 
@@ -486,9 +489,11 @@ these mistakes, introduced on purpose, fails at least one case:
 - a memory limit that only the engine enforces (it never trips; see 4.4);
 - a developer mode that runs on the host's own surface, reuses one copy for
   every try, ticks in the app's zone instead of the user's, ignores a failed
-  step or the host's own check, or lets network domains in by default.
+  step or the host's own check, or lets network domains in by default;
+- a `--call` that skips the capability's input shape, reaches the built-ins,
+  acts as a feature, or doesn't fail the run when it fails.
 
-The Python SDK keeps 78 such broken copies as a standing test
+The Python SDK keeps 85 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -532,7 +537,14 @@ level in Python. `graft guide` prints the host's `GRAFT.md`.
   ['{json}']` (one of the host's own events), `--before <hook> ['{json}']`,
   `--tick <day>[T<hour>],...` (set the clock to that hour, 09:00 by default,
   of each day in the sample user's time zone, then fire what is due; later
-  steps keep that clock), and the host's own `--<step> ['{json}']`;
+  steps keep that clock), `--call <capability> ['{json}']`, and the host's own
+  `--<step> ['{json}']`;
+- run `--call` as the sample user would act in the app itself: one of the
+  host's capabilities (not a built-in), its input checked against the
+  capability's shape, with no feature, `needs`, grant or approval, and errors
+  as a feature would see them. It isn't one of the feature's calls. It is how
+  an agent looks at the sample data, or sets it up, around its feature's
+  steps;
 - with `--approve`, after a command fails while calls wait for approval, say
   yes to them as the user would and run the same command again with the same
   input, up to 5 times; with `--deny`, say no and run it once more;
@@ -559,6 +571,7 @@ the same text for it. The report:
   "feature": { "name": "...", "needs": [], "commands": [{ "command": "...", "does": null, "input": null }], "events": [] },
   "steps": [
     { "step": "run", "command": "Merge", "input": {}, "ok": false, "error": "..." },
+    { "step": "call", "capability": "budget.month", "input": { "month": "2026-10" }, "ok": true, "result": {} },
     { "step": "approve", "answered": [{ "capability": "transactions.merge", "input": {} }] },
     { "step": "emit", "event": "note.saved", "payload": {}, "ok": true, "deliveries": [{ "feature": "...", "ok": true, "result": null }] },
     { "step": "before", "action": "note.delete", "payload": {}, "ok": true, "result": { "payload": {}, "vetoed": null, "deliveries": [] } },
@@ -624,9 +637,11 @@ starts from GRAFT.md alone has built an Actual feature on each.
   fits.
 - **Developer mode:** a host may offer `devMode`, and `graft try` (both SDKs)
   runs a feature there on fresh sample data, with steps in order, and reports
-  what happened (section 10). The contract gained `devMode`, and GRAFT.md a
-  "Trying a feature" section when it's true. This replaces Actual's own
-  `try.js`.
+  what happened (section 10). `--call` calls the host's capabilities directly,
+  to look at the sample data or set it up. The contract gained `devMode`, and
+  GRAFT.md a "Trying a feature" section when it's true. This replaces Actual's
+  own `try.js`. GRAFT.md also says a command with nothing to do returns a
+  message rather than throwing (section 3, Commands).
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.

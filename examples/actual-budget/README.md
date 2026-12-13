@@ -31,6 +31,10 @@ npx graft try features/9362-defer-prepaid.js "Defer transaction" '{"payee":"Stat
 ```
 
 ```bash
+npx graft try features/9362-defer-prepaid-v3.js --add-account '{"name":"Prepaid Expenses"}' --call budget.month '{"month":"2027-06"}' --run "Defer a payment" '{"payee":"State Farm","date":"2026-10-03","months":12}' --call budget.month '{"month":"2027-06"}'
+```
+
+```bash
 npx graft guide > GRAFT.md
 ```
 

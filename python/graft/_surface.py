@@ -713,6 +713,25 @@ class Surface:
 
     # ── the call path ───────────────────────────────────────────────────────
 
+    async def _call_as(self, user: str, capability: str, value):
+        """For developer mode: call one of the host's capabilities as the user would in the app itself, with no
+        feature, grant or approval. Its input is checked, and errors read as a feature would see them."""
+        cap = self.capabilities.get(capability) if _NAME.fullmatch(capability) else None
+        if cap is None:
+            names = ", ".join(self.capabilities) or "none"
+            raise GraftError(f'{self.name} has no capability "{_clip(capability, 100)}". Its capabilities: {names}')
+        value = _parse(capability, to_json({} if value is None else value))
+        mistake = check_shape(value, cap.get("input") or {})
+        if mistake:
+            raise GraftError(f"{capability}: {mistake}")
+        try:
+            who = Who(user=user, feature=None, feature_id=None)
+            return json.loads(_result_json(await maybe_await(cap["run"](value, who))))
+        except Exception as error:
+            if isinstance(error, (Refusal, CapabilityError)) or type(error) is Exception:
+                raise GraftError(_clip(str(error), 500)) from None
+            raise GraftError(f'{self.name} had an internal error in "{capability}"') from None
+
     async def _zone_of(self, user: str) -> str | None:
         """The user's checked time zone, or None for the host's own. Never raises."""
         if not callable(self.time_zone):
