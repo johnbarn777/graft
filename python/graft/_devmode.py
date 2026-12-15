@@ -48,7 +48,8 @@ Exit code 1 if anything failed: install, a step, or the app's own check of its s
 
 graft try                      list the app's own steps and its sample data
 graft new <feature.js>         write GRAFT.md's feature template to a new file, ready to try
-graft guide                    print the app's GRAFT.md"""
+graft guide                    print the app's GRAFT.md
+graft mcp                      serve guide, try and request_install to an agent over MCP (stdio)"""
 
 
 async def open_dev_mode(host) -> dict:

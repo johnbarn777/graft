@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`) | `npm test`: 256 tests, 205 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints | `python python/conformance_runner.py`: 205 of 205; `python -m unittest discover -s python/tests`: 28 tests |
-| Spec | `graft/0.3` draft, sections 1–10; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10 | [SPEC.md](SPEC.md) |
-| Conformance suite | 205 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 205, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 151 of 151 for Node (ad hoc), 85 of 85 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents) | `npm test`: 271 tests, 218 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 218 of 218; `python -m unittest discover -s python/tests`: 29 tests |
+| Spec | `graft/0.3` draft, sections 1–10; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP | [SPEC.md](SPEC.md) |
+| Conformance suite | 218 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 218, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 167 of 167 for Node (ad hoc), 101 of 101 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), and one with `graft try` from GRAFT.md alone (#9362 v3) | `node examples/actual-budget/verify.js`: 16 of 16 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -47,7 +47,8 @@ Commits so far, oldest first:
 - developer mode for every host: `graft try` in both SDKs (phase 7);
 - `graft new`, the feature template as a file;
 - a fresh-agent build of #9362 with `graft try` from GRAFT.md alone;
-- `graft try --call`, and the fixes for what that build found.
+- `graft try --call`, and the fixes for what that build found;
+- developer mode over MCP: `graft mcp`, with `request_install` for a person to approve.
 
 ## 2. Code map
 
@@ -60,17 +61,18 @@ src/
   shape.js       input shape checks; forbidden prototype keys; command declarations
   describe.js    renders GRAFT.md, the agent contract
   devmode.js     graft try: opens the host's devMode, parses steps, runs them, builds and prints the report
-bin/graft.js     the graft command: try and guide; finds the host through graft.dev.js
+  mcp.js         graft mcp: guide, try and request_install as an MCP server over stdio; the install request
+bin/graft.js     the graft command: try, new, guide and mcp; finds the host through graft.dev.js
 test/            node:test suites; conformance.test.js runs conformance/cases
 conformance/     language-neutral cases (JSON), Node runner, format docs
 python/
   graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
   graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
   graft/_surface.py      Surface and Feature, line for line with surface.js
-  graft/_builtins.py, _shape.py, _describe.py, _devmode.py   as in src/
+  graft/_builtins.py, _shape.py, _describe.py, _devmode.py, _mcp.py   as in src/
   graft/__main__.py      python -m graft: as bin/graft.js, finding graft.dev.py
   conformance_runner.py  the Python runner over conformance/cases
-  tests/                 the suite, Node parity (GRAFT.md, graft.json, wasm hash), broken-SDK harness
+  tests/                 the suite, Node parity (GRAFT.md, graft.json, wasm hash, graft try and graft mcp), broken-SDK harness
 examples/notes/  smallest end-to-end demo: one helpful feature, one malicious one (demo.js, and demo.py with a Python host);
                  graft.dev.js and graft.dev.py open its developer mode
 examples/actual-budget/
@@ -352,6 +354,39 @@ recorded in RESULTS.md.
 is deleted, and a fresh agent has used it from GRAFT.md alone. All three are
 done.
 
+#### Developer mode over MCP (done; moved ahead of phase 8 by the 2026-12-09 table)
+
+`graft mcp` (`src/mcp.js`, `python/graft/_mcp.py`) serves the host's
+developer mode as an MCP server over stdio, with no SDK dependency: JSON-RPC
+2.0, one message per line (SPEC 10, Over MCP).
+- **Three tools.**
+  - `guide` returns GRAFT.md.
+  - `try { code, args }` is `graft try`, with `args` exactly the command line
+    after the file, so GRAFT.md's instructions apply unchanged. It returns the
+    report as text and as `structuredContent`, with `isError` when the run
+    failed.
+  - `request_install { code, grant, why }` checks that the feature installs on
+    the sample data. It then saves the code and a request for exactly the
+    scopes the feature uses, whatever it was tried with, in `graft-requests/`
+    next to `graft.dev.js`, as Markdown for the person.
+- **Why a request and not an install.** The server runs apart from the app and
+  only has sample data. Only a person approves scopes, the host's usual way,
+  so nothing an agent sends can widen a grant. No new noun and no new surface
+  option was needed: `save` is the command line's, and the conformance
+  runners pass their own.
+- **Evidence.**
+  - `cases/mcp.json` has 13 cases, each failing against at least one of 16
+    broken Node copies.
+  - There are 16 more Python mutations, 101 in all.
+  - `test/mcp.test.js` drives the real command over stdio.
+  - A parity test checks that both CLIs answer a 15-message session the same
+    way, byte for byte, and write the same files.
+- **Still open.**
+  - No fresh agent has yet used it through a real MCP client.
+  - The request is a file. A host with its own inbox would watch the folder,
+    or call `requestOf` itself.
+  - Serving the real app over MCP, with a person's sign-in, stays in phase 9.
+
 #### Phase 8: Graft on Graft (dogfooding)
 
 **Goal:** Graft opens a surface on its own tooling. Extensions are ordinary
@@ -371,8 +406,9 @@ case.
 
 #### Phase 9: Remote surfaces and versioning
 
-- **Remote surfaces:** the same contract over HTTP and as an MCP server, so
-  agents explore surfaces live and features can run outside the host process.
+- **Remote surfaces:** the same contract over HTTP, and features that run
+  outside the host process. Developer mode is already an MCP server
+  (`graft mcp`); the real app over MCP, with a person's sign-in, is the rest.
 - **Versioning:** surfaces declare versions and deprecations. `graft migrate`
   asks an agent to update a feature to a new surface version, then re-runs its
   checks.
@@ -404,7 +440,7 @@ order above, this is newer.
 | Record a hash and origin per install, also in audit entries | Done: `cases/provenance.json` (6) | An audit entry says which code ran |
 | Human approval for single writes (capabilities marked read, write, destructive) | Done: `effect`, `approve`, `approvals()`, `cases/approvals.json` (16); Actual's merges need a yes | The call fails with "waiting for approval" and succeeds on retry. It never waits inside a run |
 | `graft try` never touches real data | Done in phase 7: it runs only on the surface `devMode` returns; `cases/devmode.json` | The shared runner only uses sample data |
-| MCP server for a surface | Phase 9, moved ahead of phase 8 | An agent can read the guide, try and request install; a person approves grants |
+| MCP server for a surface | Done (developer mode): `graft mcp`, `cases/mcp.json` (13). Serving the real app over MCP stays in phase 9 | An agent can read the guide, try and request install; a person approves grants |
 | Surface generator from code, OpenAPI or MCP | New, before phase 11 | A generated Actual surface is compared with the hand-written one |
 | Sharing: `inspect`, install from Git at a commit, update, roll back | Phase 11, before the registry | A second user installs a shared feature with their own grants |
 | Second host | Phase 11: try the ADOPTION.md shortlist (Ghostfolio next) before Excalidraw | One feature built from GRAFT.md alone |

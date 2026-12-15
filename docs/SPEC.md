@@ -491,9 +491,14 @@ these mistakes, introduced on purpose, fails at least one case:
   every try, ticks in the app's zone instead of the user's, ignores a failed
   step or the host's own check, or lets network domains in by default;
 - a `--call` that skips the capability's input shape, reaches the built-ins,
-  acts as a feature, or doesn't fail the run when it fails.
+  acts as a feature, or doesn't fail the run when it fails;
+- an MCP server whose `request_install` installs on the host's own surface,
+  asks for the scopes it was tried with instead of the ones it uses, or
+  leaves out a before hook's, a domain's or a secret's; that acts on a
+  notification, ignores `args`, hides a failed try, or accepts unknown
+  arguments.
 
-The Python SDK keeps 85 such broken copies as a standing test
+The Python SDK keeps 101 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -591,6 +596,62 @@ steps run. Developer mode is only as safe as the copy the host opens: the
 runner can't tell sample data from real data, so the host MUST build the
 returned surface over sample data, and SHOULD give it a fake network.
 
+### Over MCP
+
+`graft mcp` (`python -m graft mcp`) serves the same developer mode to an agent
+as an [MCP](https://modelcontextprotocol.io) server: JSON-RPC 2.0, one message
+per line, over stdio. An agent reaches the surface without being handed a
+file, and a person still decides what gets installed. The host is found as for
+`graft try`; without `devMode` the command refuses to start, naming the fix.
+
+The server MUST:
+- answer `initialize` with the protocol version the client asked for when it
+  supports it (otherwise the latest it supports; at least `2025-06-18`),
+  `capabilities: { tools: {} }` and `serverInfo.name` `"graft"`; answer `ping`
+  with `{}`; never answer a notification, nor act on one;
+- list exactly three tools in `tools/list`, each with an input schema:
+  - `guide` `{}`: the host's `GRAFT.md`, as text;
+  - `try` `{ code?, args? }`: `graft try` with `code` as the feature's source
+    and `args` as what follows the file on the command line. The result is the
+    report as text and as `structuredContent`, and `isError` is `true` when the
+    run failed. With no `code`, the host's steps and sample data;
+  - `request_install` `{ code, grant?, why? }`: install the feature on a
+    developer-mode surface for the sample user with `grant` (default `["*"]`)
+    to check it, then hand the host's `save` the request below. It MUST NOT
+    install the feature anywhere else, and saves nothing when the check fails;
+- give a tool's failures (wrong arguments, a feature that doesn't install, no
+  developer mode) as a result with `isError: true` and text naming the fix,
+  and protocol mistakes as JSON-RPC errors: `-32700` for a line that isn't
+  JSON (with `id: null`), `-32600` for one that isn't a request, `-32601` for
+  an unknown method, `-32602` for an unknown or missing tool name.
+
+The request asks for exactly the scopes the feature uses: the scope of each
+capability in its `needs`, of each before hook it listens for, `net:<domain>`
+for each network entry and `secret:<name>` for each secret, whatever it was
+tried with:
+
+```json
+{
+  "name": "TODO tagger",
+  "file": "todo-tagger.js",
+  "hash": "sha256:…",
+  "grant": ["notes:read", "notes:write", "ai"],
+  "needs": ["notes.list", "notes.update", "ai.summarize"],
+  "commands": ["Show my TODOs"],
+  "events": ["note.saved"],
+  "network": [],
+  "secrets": [],
+  "why": "Lists my TODOs."
+}
+```
+
+`file` is the feature's name in lowercase words joined by dashes. The request
+also comes as Markdown for the person: each scope with the calls it allows,
+their effect and whether each asks first, what the feature adds, and the
+code's hash. The command line saves both, with the code, in `graft-requests/`
+next to the host's `graft.dev.js`, replacing an earlier request for the same
+feature, and the person installs it the host's usual way, or deletes it.
+
 ## Changes in 0.3
 
 0.3 adds the four items the Actual Budget proof of concept found friction on,
@@ -642,6 +703,10 @@ starts from GRAFT.md alone has built an Actual feature on each.
   GRAFT.md a "Trying a feature" section when it's true. This replaces Actual's
   own `try.js`. GRAFT.md also says a command with nothing to do returns a
   message rather than throwing (section 3, Commands).
+- **Developer mode over MCP:** `graft mcp` (both SDKs) serves `guide`, `try`
+  and `request_install` to an agent over stdio. `request_install` never
+  installs: it saves the code and a request for exactly the scopes the feature
+  uses, for a person to approve (section 10, Over MCP).
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -671,6 +736,8 @@ run one at a time in install order.
   renders.
 - Surface versioning and deprecation in the contract, plus automated feature
   migration.
-- Remote surfaces: the same contract served over HTTP and MCP.
+- Remote surfaces: the contract served over HTTP, and features that run
+  outside the host's process. Developer mode is already served over MCP
+  (section 10).
 - Standard surfaces: shared contracts for a category (a "CRM" surface), so
   features port between hosts. See VISION.md.

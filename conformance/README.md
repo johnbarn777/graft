@@ -35,6 +35,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/schedule.json` | Section 8, Scheduled events (a fake clock) |
 | `cases/surface.json` | Reserved names and allowlist validation |
 | `cases/devmode.json` | Section 10, Developer mode: `graft try` on the surface `devMode` returns, steps in order, the report |
+| `cases/mcp.json` | Section 10, Over MCP: `graft mcp`'s tools, the request `request_install` saves without installing, JSON-RPC errors |
 
 ## A case file
 
@@ -144,6 +145,8 @@ the alias given in `install`.
 | `contract: true` | The contract as JSON; check it with `expect.result` or `resultMatches`. |
 | `try: source \| null, args?` | Run `graft try` programmatically on the surface: the SDK's own runner with `args` (what follows the file on the command line). The result is the report (SPEC section 10); check it with `resultMatches`, or `error` when the arguments or `devMode` are wrong. `null` lists the host's steps and sample data. |
 | `new: "file.js"` | Make the feature `graft new file.js` would write, then try it with the arguments graft new suggests. The result is `{ name, args, report }`. |
+| `mcp: message, includes?` | Send one line to the SDK's MCP server for the surface (`graft mcp` without stdio): the message as JSON, or a string sent as it is. In `params.arguments.code`, a list of lines is joined with newlines first. The result is the response, or `null` when there's none. `includes` lists words the text must contain, case-insensitive: the tool result's text, or the error's message. |
+| `requests: true, includes?` | What `request_install` handed the host's `save` so far, in the case: a list of `{ slug, source, request, markdown }`. `includes` lists words the Markdown must contain. |
 
 **Expectations**
 

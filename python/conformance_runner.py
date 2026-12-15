@@ -229,6 +229,7 @@ def _limits(raw):
 
 
 async def run_case(c, make_surface=graft.surface):
+    package = make_surface.__module__.rsplit(".", 1)[0]
     shared = {"log": []}
     store = {}
     fetch_log = {"calls": [], "in_flight": 0, "peak": 0}
@@ -317,6 +318,33 @@ async def run_case(c, make_surface=graft.surface):
 
     def source(step):
         return "\n".join(step["source"]) if isinstance(step["source"], list) else step["source"]
+
+    requests = []
+
+    def save(made):
+        requests.append({"slug": made["slug"], "source": made["source"], "request": made["request"],
+                         "markdown": made["markdown"]})
+        return f"graft-requests/{made['slug']}.md"
+
+    def mcp_line(message):
+        if isinstance(message, str):
+            return message
+        code = ((message.get("params") or {}).get("arguments") or {}).get("code")
+        if not isinstance(code, list):
+            return json.dumps(message)
+        params = {**message["params"], "arguments": {**message["params"]["arguments"], "code": "\n".join(code)}}
+        return json.dumps({**message, "params": params})
+
+    def text_of(response):
+        if not isinstance(response, dict):
+            return ""
+        if "error" in response:
+            return response["error"]["message"]
+        return "\n".join(c["text"] for c in (response.get("result") or {}).get("content") or [])
+
+    def missing_text(words, text):
+        missing = next((w for w in words or [] if w.lower() not in str(text or "").lower()), None)
+        return None if missing is None else f'the text should mention "{missing}": {str(text)[:300]}'
 
     try:
         for i, step in enumerate(c["steps"]):
@@ -456,6 +484,13 @@ async def run_case(c, make_surface=graft.surface):
                     m = devmode.new_feature(s, step["new"])
                     return {"name": m["name"], "args": m["args"], "report": await devmode.try_feature(s, m["source"], m["args"])}
                 problem = check_outcome(step.get("expect"), await attempt(made))
+            elif kind == "mcp":
+                mcp = importlib.import_module(package + "._mcp")
+                outcome = await attempt(lambda: mcp.mcp_server(s, save).handle(mcp_line(step["mcp"])))
+                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text_of(outcome.get("value")))
+            elif kind == "requests":
+                problem = check_outcome(expect, {"value": requests}) or missing_text(
+                    step.get("includes"), "\n".join(r["markdown"] for r in requests))
             elif kind == "approvals":
                 who = None if step["approvals"] is True else step["approvals"]
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -169,6 +170,69 @@ class NodeParity(unittest.TestCase):
                 outputs.append((r.stdout, (folder / "my-tagger.js").read_text("utf-8")))
             self.assertEqual(outputs[0], outputs[1])
             self.assertIn('export const name = "My tagger";', outputs[0][1])
+
+    def test_graft_mcp_answers_what_the_node_server_answers(self):
+        import os
+        import re
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        node = shutil.which("node")
+        if not node or not (ROOT / "node_modules").exists():
+            self.skipTest("needs node and npm install")
+        notes_dir = ROOT / "examples" / "notes"
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+        tagger = (notes_dir / "features" / "todo-tagger.js").read_text("utf-8")
+        nosy = (notes_dir / "features" / "nosy.js").read_text("utf-8")
+
+        def call(id, name, arguments=None):
+            return {"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                    "params": {"name": name, **({"arguments": arguments} if arguments is not None else {})}}
+
+        lines = [json.dumps(m) for m in [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            call("g", "guide"),
+            call(3, "try", {"code": tagger, "args": ["Show my TODOs", "--emit", "note.saved",
+                                                    '{"id":"n1","title":"Plan","body":"TODO a. TODO b."}']}),
+            call(4, "try", {}),
+            call(5, "try", {"code": tagger, "args": ["--frob"]}),
+            call(6, "try", {"code": nosy, "args": ["Read Bo's notes"], "extra": 1}),
+            call(7, "request_install", {"code": tagger, "why": "Lists my TODOs."}),
+            call(8, "request_install", {"code": nosy, "grant": ["notes:write"]}),
+            call(9, "nope"),
+            {"jsonrpc": "2.0", "id": 10, "method": "tools/call"},
+            {"jsonrpc": "2.0", "id": 11, "method": "resources/list"},
+            {"jsonrpc": "2.0", "id": 12, "method": "ping"},
+        ]] + ["{oops", "[1]"]
+
+        def same(text, folder):
+            text = text.replace(str(folder), "FOLDER")
+            text = re.sub(r"\(\d+ms\)", "(Nms)", text)
+            return re.sub(r'"ms":\d+', '"ms":N', text)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            outputs = []
+            for name, runner in (("js", [node, str(ROOT / "bin" / "graft.js")]), ("py", [sys.executable, "-m", "graft"])):
+                folder = Path(tmp).resolve() / name
+                folder.mkdir()
+                host = folder / f"graft.dev.{name}"
+                host.write_text(
+                    f"export {{ default }} from {json.dumps((notes_dir / 'graft.dev.js').as_uri())};\n" if name == "js"
+                    else f"import sys\nsys.path.insert(0, {str(notes_dir)!r})\nfrom app import notes  # noqa: F401\n",
+                    "utf-8")
+                r = subprocess.run([*runner, "mcp", "--host", str(host)], cwd=folder, env=env, input="\n".join(lines) + "\n",
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                files = {f.name: f.read_text("utf-8") for f in sorted((folder / "graft-requests").iterdir())}
+                outputs.append((same(r.stdout, folder), r.stderr, files))
+            self.assertEqual(outputs[0], outputs[1])
+            self.assertEqual(len(outputs[0][0].splitlines()), 15)
+            self.assertEqual(sorted(outputs[0][2]), ["todo-tagger.js", "todo-tagger.md"])
+            self.assertEqual(outputs[0][2]["todo-tagger.js"], tagger)
 
     def test_the_wasm_is_the_one_node_runs(self):
         import hashlib

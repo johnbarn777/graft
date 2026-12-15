@@ -83,6 +83,17 @@ Steps run in order on the same sample data. The output shows each result, the
 data after the run and every call the feature made, and the exit code says
 whether it all worked. Python hosts get the same with `python -m graft try`.
 
+Agents can also reach it over MCP, with no file handed to them:
+
+```bash
+claude mcp add notes -- npx graft mcp --host /path/to/notes/graft.dev.js
+```
+
+The agent reads the guide, tries its feature on the sample data, and then
+calls `request_install`. That never installs anything: it saves the code and
+a request for exactly the scopes the feature uses in `graft-requests/`, and a
+person approves it or deletes it.
+
 ## Safe by default
 
 - **Sealed.** Each feature runs in its own WebAssembly sandbox. No network, no

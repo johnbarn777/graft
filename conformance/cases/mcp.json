@@ -1,0 +1,1042 @@
+{
+  "about": "Section 10, Over MCP: graft mcp serves the host's developer mode to an agent: guide, try, and request_install, which saves a request for a person and never installs anything.",
+  "surface": {
+    "capabilities": {
+      "app.who": {
+        "scope": "app:read",
+        "effect": "read",
+        "behavior": {
+          "who": true
+        }
+      },
+      "app.delete": {
+        "scope": "app:write",
+        "effect": "destructive",
+        "input": {
+          "id": "string"
+        },
+        "behavior": {
+          "echo": "id"
+        }
+      }
+    },
+    "events": {
+      "thing.happened": "Something happened. Payload: { n }."
+    },
+    "before": {
+      "thing.delete": {
+        "means": "A thing is about to be deleted.",
+        "scope": "app:hooks"
+      }
+    },
+    "network": [
+      "api.example.com"
+    ],
+    "secrets": {
+      "key": {
+        "domain": "api.example.com",
+        "does": "Your Example API key."
+      }
+    },
+    "devMode": {
+      "user": "sam"
+    }
+  },
+  "cases": [
+    {
+      "name": "initialize answers with the protocol version the client asked for when it supports it, and offers tools",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+              "protocolVersion": "2025-06-18",
+              "capabilities": {},
+              "clientInfo": {
+                "name": "t",
+                "version": "1"
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "result": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "graft"
+                }
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+          },
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": "p",
+            "method": "ping"
+          },
+          "expect": {
+            "result": {
+              "jsonrpc": "2.0",
+              "id": "p",
+              "result": {}
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "tools/list offers exactly guide, try and request_install, each with an input schema",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list"
+          },
+          "expect": {
+            "resultMatches": {
+              "id": 2,
+              "result": {
+                "tools": [
+                  {
+                    "name": "guide",
+                    "inputSchema": {
+                      "type": "object"
+                    }
+                  },
+                  {
+                    "name": "try",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "args": {
+                          "type": "array"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "name": "request_install",
+                    "inputSchema": {
+                      "type": "object",
+                      "required": [
+                        "code"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "guide returns the host's GRAFT.md",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {}
+            }
+          },
+          "includes": [
+            "## Trying a feature",
+            "app.who",
+            "--call"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 3,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "try runs graft try on the sample data and returns its report, as text and as structured content",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ],
+                "args": [
+                  "Who",
+                  "--call",
+                  "app.delete",
+                  "{\"id\":\"n1\"}"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "Who",
+            "app.delete"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 4,
+              "result": {
+                "isError": false,
+                "structuredContent": {
+                  "ok": true,
+                  "user": "sam",
+                  "feature": {
+                    "name": "Who am I"
+                  },
+                  "steps": [
+                    {
+                      "step": "run",
+                      "command": "Who",
+                      "ok": true,
+                      "result": {
+                        "user": "sam",
+                        "feature": "Who am I"
+                      }
+                    },
+                    {
+                      "step": "call",
+                      "capability": "app.delete",
+                      "ok": true,
+                      "result": "n1"
+                    }
+                  ],
+                  "calls": [
+                    {
+                      "capability": "app.who",
+                      "ok": true
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "commands": "sam",
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "a try that fails is a tool error, with the report",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": [
+                  "export const name = \"Fails\";",
+                  "export const commands = { \"Fail\": async () => { throw new Error(\"it broke\"); } };"
+                ],
+                "args": [
+                  "Fail"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "it broke"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true,
+                "structuredContent": {
+                  "ok": false,
+                  "steps": [
+                    {
+                      "step": "run",
+                      "ok": false
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "try with no code lists the host's own steps and sample data",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "actions": {
+            "sync": {
+              "does": "Import new things."
+            }
+          },
+          "show": {
+            "Things": [
+              1,
+              2
+            ]
+          }
+        }
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {}
+            }
+          },
+          "includes": [
+            "--sync"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false,
+                "structuredContent": {
+                  "ok": true,
+                  "user": "sam",
+                  "steps": [
+                    {
+                      "step": "--sync",
+                      "does": "Import new things."
+                    }
+                  ],
+                  "sample": {
+                    "Things": [
+                      1,
+                      2
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "a tool's wrong arguments are a tool error that names the fix",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ],
+                "args": [
+                  "--frob"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "--frob"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ],
+                "file": "who.js"
+              }
+            }
+          },
+          "includes": [
+            "file"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "args": "Who"
+              }
+            }
+          },
+          "includes": [
+            "args"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {}
+            }
+          },
+          "includes": [
+            "code"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ],
+                "grant": "*"
+              }
+            }
+          },
+          "includes": [
+            "grant"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "requests": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "request_install saves a request for a person and installs nothing, anywhere",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ],
+                "why": "Says who I am."
+              }
+            }
+          },
+          "includes": [
+            "Who am I",
+            "app:read"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 12,
+              "result": {
+                "structuredContent": {
+                  "request": {
+                    "name": "Who am I",
+                    "file": "who-am-i.js",
+                    "grant": [
+                      "app:read"
+                    ],
+                    "needs": [
+                      "app.who"
+                    ],
+                    "commands": [
+                      "Who"
+                    ],
+                    "events": [],
+                    "network": [],
+                    "secrets": [],
+                    "why": "Says who I am."
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "requests": true,
+          "includes": [
+            "Who am I",
+            "`app:read`",
+            "app.who",
+            "Says who I am.",
+            "who-am-i.js"
+          ],
+          "expect": {
+            "resultMatches": [
+              {
+                "slug": "who-am-i",
+                "source": "export const name = \"Who am I\";\nexport const needs = [\"app.who\"];\nexport const commands = { \"Who\": async () => graft.app.who() };",
+                "request": {
+                  "name": "Who am I",
+                  "hash": "sha256:cd2ea1337fd687cc4f8eb38cf42631259f518de0d8e13c57d8e2b4f228fa7dce"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "commands": "sam",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "a request asks for exactly the scopes the feature uses, not the ones it was tried with",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Wide feature!\";",
+                  "export const needs = [\"app.who\", \"app.delete\"];",
+                  "export const network = [\"api.example.com\"];",
+                  "export const secrets = [\"key\"];",
+                  "export const commands = { \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) } };",
+                  "export const on = { \"before.thing.delete\": async () => {}, \"thing.happened\": async () => {} };"
+                ],
+                "grant": [
+                  "*",
+                  "net:api.example.com",
+                  "secret:key"
+                ]
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "structuredContent": {
+                  "request": {
+                    "name": "Wide feature!",
+                    "file": "wide-feature.js",
+                    "grant": [
+                      "app:read",
+                      "app:write",
+                      "app:hooks",
+                      "net:api.example.com",
+                      "secret:key"
+                    ],
+                    "needs": [
+                      "app.who",
+                      "app.delete"
+                    ],
+                    "commands": [
+                      "Delete"
+                    ],
+                    "events": [
+                      "before.thing.delete",
+                      "thing.happened"
+                    ],
+                    "network": [
+                      "api.example.com"
+                    ],
+                    "secrets": [
+                      "key"
+                    ],
+                    "why": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "requests": true,
+          "includes": [
+            "`app:write`",
+            "destructive",
+            "`app:hooks`",
+            "thing.delete",
+            "`net:api.example.com`",
+            "`secret:key`"
+          ],
+          "expect": {
+            "resultMatches": [
+              {
+                "slug": "wide-feature"
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "request_install refuses a feature that doesn't install on the sample data, and saves nothing",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 14,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Bad\";",
+                  "export const needs = [\"app.nope\"];",
+                  "export const commands = {};"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "app.nope"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 15,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Wide feature!\";",
+                  "export const needs = [\"app.who\", \"app.delete\"];",
+                  "export const network = [\"api.example.com\"];",
+                  "export const secrets = [\"key\"];",
+                  "export const commands = { \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) } };",
+                  "export const on = { \"before.thing.delete\": async () => {}, \"thing.happened\": async () => {} };"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "net:api.example.com"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 16,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ],
+                "grant": [
+                  "app:write"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "app:read"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "requests": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "request_install checks the grant against the policy, as an install would",
+      "surface": {
+        "policy": {
+          "deny": [
+            {
+              "user": "sam",
+              "scope": "app:read"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 17,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ],
+                "grant": [
+                  "app:read"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "app:read"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "requests": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "without a developer mode, the tools say so and name the fix",
+      "surface": {
+        "devMode": null
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 18,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ],
+                "args": [
+                  "Who"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "developer mode"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 19,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "developer mode"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "requests": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "protocol mistakes get JSON-RPC errors: unparsable, not a request, unknown method, unknown tool",
+      "steps": [
+        {
+          "mcp": "{not json",
+          "expect": {
+            "resultMatches": {
+              "jsonrpc": "2.0",
+              "id": null,
+              "error": {
+                "code": -32700
+              }
+            }
+          }
+        },
+        {
+          "mcp": "[1, 2]",
+          "expect": {
+            "resultMatches": {
+              "id": null,
+              "error": {
+                "code": -32600
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "id": 20,
+            "method": "ping"
+          },
+          "expect": {
+            "resultMatches": {
+              "id": 20,
+              "error": {
+                "code": -32600
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 21,
+            "method": "resources/list"
+          },
+          "includes": [
+            "resources/list"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 21,
+              "error": {
+                "code": -32601
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": {
+              "name": "install"
+            }
+          },
+          "includes": [
+            "install"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 22,
+              "error": {
+                "code": -32602
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 23,
+            "method": "tools/call"
+          },
+          "expect": {
+            "resultMatches": {
+              "id": 23,
+              "error": {
+                "code": -32602
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const name = \"Who am I\";",
+                  "export const needs = [\"app.who\"];",
+                  "export const commands = { \"Who\": async () => graft.app.who() };"
+                ]
+              }
+            }
+          },
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 24,
+            "result": {}
+          },
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "requests": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    }
+  ]
+}

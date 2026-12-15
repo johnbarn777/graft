@@ -7,6 +7,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { surface as referenceSurface } from "../src/index.js";
 import * as referenceDevmode from "../src/devmode.js";
+import * as referenceMcp from "../src/mcp.js";
 
 const CASES = new URL("./cases/", import.meta.url);
 
@@ -139,7 +140,7 @@ const attempt = async (fn) => {
 
 // ── running a case ───────────────────────────────────────────────────────
 
-export async function runCase(c, { surface = referenceSurface, devmode = referenceDevmode } = {}) {
+export async function runCase(c, { surface = referenceSurface, devmode = referenceDevmode, mcp = referenceMcp } = {}) {
   const shared = { log: [] };
   const store = new Map();
   const secretStore = new Map();
@@ -215,6 +216,22 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
   };
   const shownApproval = (a) => ({ ...a, id: approvalName(a.id), featureId: alias(a.featureId) });
   const source = (step) => (Array.isArray(step.source) ? step.source.join("\n") : step.source);
+  const requests = [];
+  const save = (made) => {
+    requests.push({ slug: made.slug, source: made.source, request: made.request, markdown: made.markdown });
+    return `graft-requests/${made.slug}.md`;
+  };
+  const mcpLine = (message) => {
+    if (typeof message === "string") return message;
+    const code = message.params?.arguments?.code;
+    if (!Array.isArray(code)) return JSON.stringify(message);
+    return JSON.stringify({ ...message, params: { ...message.params, arguments: { ...message.params.arguments, code: code.join("\n") } } });
+  };
+  const textOf = (response) => response?.error?.message ?? (response?.result?.content ?? []).map((c) => c.text).join("\n");
+  const missingText = (words = [], text) => {
+    const missing = words.find((w) => !String(text ?? "").toLowerCase().includes(w.toLowerCase()));
+    return missing === undefined ? null : `the text should mention "${missing}": ${String(text).slice(0, 300)}`;
+  };
 
   try {
     for (const [i, step] of c.steps.entries()) {
@@ -349,6 +366,14 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
             const { name, source, args } = devmode.newFeature(s, step.new);
             return { name, args, report: await devmode.tryFeature(s, source, args) };
           }));
+          break;
+        case "mcp": {
+          const outcome = await attempt(() => mcp.mcpServer(s, { save }).handle(mcpLine(step.mcp)));
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, textOf(outcome.value));
+          break;
+        }
+        case "requests":
+          problem = checkOutcome(step.expect, { value: requests }) ?? missingText(step.includes, requests.map((r) => r.markdown).join("\n"));
           break;
         case "approvals":
           problem = checkOutcome(step.expect, await attempt(async () => s.approvals(step.approvals === true ? undefined : step.approvals).map(shownApproval)));

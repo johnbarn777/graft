@@ -1,0 +1,308 @@
+"""graft mcp: the host's developer mode as an MCP server, so an agent reaches a surface without being handed a
+file. Three tools: guide (GRAFT.md), try (graft try on sample data) and request_install, which saves a request for
+a person to approve and never installs anything. JSON-RPC 2.0, one message per line, over stdio
+(`python -m graft mcp`); conformance runners call handle() directly. The same rules and answers as src/mcp.js."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sys
+
+from ._builtins import maybe_await
+from ._devmode import open_dev_mode, render_report, try_feature
+from ._surface import SPEC
+
+PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+TOOLS = ["guide", "try", "request_install"]
+
+
+def _clip(text: str, limit: int) -> str:
+    return text[:limit] + "…" if len(text) > limit else text
+
+
+def _object(properties: dict, required=()) -> dict:
+    return {"type": "object", "properties": properties, **({"required": list(required)} if required else {}),
+            "additionalProperties": False}
+
+
+def _strings(description: str) -> dict:
+    return {"type": "array", "items": {"type": "string"}, "description": description}
+
+
+def slug_of(name: str) -> str:
+    """The file name a request is saved under: the feature's name in lowercase words joined by dashes."""
+    slug = re.sub(r"^-+|-+$", "", re.sub(r"[^a-z0-9]+", "-", str(name).lower()))
+    return re.sub(r"-+$", "", slug[:60]) or "feature"
+
+
+_TYPES = {"string": str, "strings": list}
+
+
+def _arguments_of(tool: str, args, types: dict) -> dict:
+    """Check a tool's arguments: an object with only these keys, each of the right type. Raises naming the fix."""
+    if args is None:
+        return {}
+    if not isinstance(args, dict):
+        raise ValueError(f"{tool}'s arguments should be an object, like {{}}")
+    for key, value in args.items():
+        kind = types.get(key)
+        if kind is None:
+            raise ValueError(f'{tool} has no argument "{_clip(str(key), 100)}". It takes: '
+                             f'{", ".join(types) or "nothing"}')
+        ok = (isinstance(value, list) and all(isinstance(v, str) for v in value)) if kind == "strings" \
+            else isinstance(value, str)
+        if not ok:
+            raise ValueError(f"{tool}'s {key} should be {'a list of strings' if kind == 'strings' else f'a {kind}'}")
+    return args
+
+
+def _scopes_used(contract: dict, feature) -> list[str]:
+    """The scopes a feature uses: its needs', its before hooks', and net: and secret: for what it declares."""
+    caps = {c["name"]: c for c in contract["capabilities"]}
+    hooks = {h["name"]: h for h in contract["before"]}
+    return list(dict.fromkeys([
+        *(caps[n]["scope"] for n in feature.needs),
+        *(hooks[e[7:]]["scope"] for e in feature.on if e.startswith("before.")),
+        *(f"net:{d}" for d in feature.network),
+        *(f"secret:{s}" for s in feature.secrets),
+    ]))
+
+
+def render_request(contract: dict, request: dict, slug: str) -> str:
+    """The request as Markdown, for the person who decides."""
+    caps = {c["name"]: c for c in contract["capabilities"]}
+    hooks = {h["name"]: h for h in contract["before"]}
+    secrets = {s["name"]: s for s in contract["secrets"]}
+
+    def what(scope: str) -> str:
+        if scope.startswith("net:"):
+            return f"sends requests to {scope[4:]}"
+        if scope.startswith("secret:"):
+            return (f"has {contract['name']} add your {scope[7:]} key to its requests to "
+                    f"{secrets[scope[7:]]['domain']}; it never sees the key")
+        calls = [f"{n} ({caps[n]['effect']}{', asks you first each time' if caps[n]['approval'] else ''}): "
+                 f"{caps[n]['does']}" for n in request["needs"] if caps[n]["scope"] == scope]
+        asks = [f"asked before {e[7:]}: {hooks[e[7:]]['means']}" for e in request["events"]
+                if e.startswith("before.") and hooks[e[7:]]["scope"] == scope]
+        return "; ".join([*([f"calls {'; '.join(calls)}"] if calls else []), *asks])
+
+    out = [
+        f"# Install request: {request['name']}",
+        "",
+        f"An agent asks you to install this feature in {contract['name']}. Nothing is installed until you do it.",
+        "",
+        f"Why: {request['why'] if request['why'] is not None else '(the agent gave no reason)'}",
+        "",
+        "## Scopes to grant",
+        "",
+        *([f"- `{s}`: {what(s)}" for s in request["grant"]] if request["grant"] else ["It asks for no scopes."]),
+        "",
+        "## What it adds",
+        "",
+        f"- Commands: {', '.join(json.dumps(c, ensure_ascii=False) for c in request['commands']) or 'none'}",
+        f"- Listens for: {', '.join(request['events']) or 'nothing'}",
+        f"- Code: {request['file']} ({request['hash']})",
+        "",
+        f"To approve, install {request['file']} in {contract['name']} for yourself, granting exactly these scopes. "
+        f"To refuse, delete {request['file']} and {slug}.md.",
+    ]
+    return "\n".join(out) + "\n"
+
+
+async def request_of(host, source: str, grant=None, why=None) -> dict:
+    """Check a feature on the host's sample data and build the request to install it. Never installs it anywhere
+    else. Raises an error naming the fix."""
+    if not source.strip():
+        raise ValueError("request_install needs the feature's code in code")
+    session = await open_dev_mode(host)
+    try:
+        s, user = session["surface"], session["user"]
+        try:
+            feature = await s.install(source, user=user, grant=["*"] if grant is None else grant)
+        except Exception as error:
+            raise ValueError(f"The feature didn't install on {host.name}'s sample data, so nothing was requested. "
+                             f"{re.sub(r'[.]$', '', str(error))}. Fix it, and try it first.") from None
+        contract = s.contract
+        slug = slug_of(feature.name)
+        request = {
+            "name": feature.name,
+            "file": f"{slug}.js",
+            "hash": feature.hash,
+            "grant": _scopes_used(contract, feature),
+            "needs": list(feature.needs),
+            "commands": list(feature.commands),
+            "events": list(feature.on),
+            "network": list(feature.network),
+            "secrets": list(feature.secrets),
+            "why": None if not why else _clip(why, 2000),
+        }
+        return {"slug": slug, "source": source, "request": request,
+                "markdown": render_request(contract, request, slug)}
+    finally:
+        if callable(session.get("close")):
+            await maybe_await(session["close"]())
+        close = getattr(session["surface"], "close", None)
+        if callable(close):
+            close()
+
+
+def _tool_list(host) -> list[dict]:
+    app = host.name
+    caps = host.contract["capabilities"]
+    first = caps[0]["name"] if caps else None
+    example = f', "--call", "{first}"' if first else ""
+    return [
+        {
+            "name": "guide",
+            "title": f"{app}'s GRAFT.md",
+            "description": f"{app}'s GRAFT.md: the whole API for writing a feature for {app}, with its capabilities, "
+                           "events, rules and a template. Read it first.",
+            "inputSchema": _object({}),
+            "annotations": {"readOnlyHint": True},
+        },
+        {
+            "name": "try",
+            "title": f"Try a feature on {app}'s sample data",
+            "description": f"Try a feature on a fresh copy of {app} with sample data, never the real app, and report "
+                           "what happened: graft try, as GRAFT.md describes it. code is the feature's source, what "
+                           "you would save in my-feature.js. args is what follows the file on graft try's command "
+                           f'line, one item per word, like ["Do the thing"{example}]. Leave code out to list '
+                           f"{app}'s own steps and sample data.",
+            "inputSchema": _object({
+                "code": {"type": "string", "description": "The feature's source code."},
+                "args": _strings("What follows the file on graft try's command line: steps and options, one per "
+                                 "item."),
+            }),
+            "annotations": {"readOnlyHint": True},
+        },
+        {
+            "name": "request_install",
+            "title": f"Ask a person to install a feature in {app}",
+            "description": f"Ask a person to install a feature in {app}. This never installs it: it checks the "
+                           'feature installs on the sample data with grant (default ["*"], as in try), then saves '
+                           "the code and a request listing exactly the scopes the feature uses, for a person to "
+                           "approve or refuse. Try it first.",
+            "inputSchema": _object({
+                "code": {"type": "string", "description": "The feature's source code."},
+                "grant": _strings('The scopes it was tried with, as in try\'s --grant: default ["*"]. Add '
+                                  "net:<domain> and secret:<name> if it uses them."),
+                "why": {"type": "string", "description": "What it does for the person, in a sentence or two."},
+            }, ["code"]),
+            "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True},
+        },
+    ]
+
+
+def _no_constants(name):
+    raise ValueError(name)
+
+
+class McpServer:
+    """An MCP server over the host's developer mode. `handle(line)` takes one JSON-RPC message, as text, and
+    returns the response, or None when there's nothing to answer (a notification). `save(made)` keeps a request
+    for a person, made of slug, source, request and markdown, and returns where it went."""
+
+    def __init__(self, host, save):
+        self.host = host
+        self.save = save
+
+    async def _guide(self, args):
+        _arguments_of("guide", args, {})
+        return {"content": [{"type": "text", "text": self.host.describe()}]}
+
+    async def _try(self, args):
+        args = _arguments_of("try", args, {"code": "string", "args": "strings"})
+        report = await try_feature(self.host, args.get("code"), args.get("args") or [])
+        return {"content": [{"type": "text", "text": render_report(report)}], "structuredContent": report,
+                "isError": not report["ok"]}
+
+    async def _request_install(self, args):
+        args = _arguments_of("request_install", args, {"code": "string", "grant": "strings", "why": "string"})
+        if "code" not in args:
+            raise ValueError("request_install needs the feature's code in code")
+        made = await request_of(self.host, args["code"], args.get("grant"), args.get("why"))
+        where = await maybe_await(self.save(made))
+        name, scopes = made["request"]["name"], made["request"]["grant"]
+        return {
+            "content": [{"type": "text", "text": f'Saved the request to install "{name}" in {self.host.name}: '
+                                                 f"{where}. Nothing is installed: a person reviews the scopes it "
+                                                 f"asks for ({', '.join(scopes) or 'none'}) and installs it "
+                                                 "themselves, or refuses. You can't install it."}],
+            "structuredContent": {"request": made["request"], "saved": where},
+        }
+
+    async def handle(self, line: str):
+        def reply(id, result):
+            return {"jsonrpc": "2.0", "id": id, "result": result}
+
+        def fail(id, code, message):
+            return {"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}
+
+        try:
+            message = json.loads(line, parse_constant=_no_constants)
+        except ValueError:
+            return fail(None, -32700, "Parse error: send one JSON-RPC message per line")
+        is_object = isinstance(message, dict)
+        if is_object and "method" not in message and ("result" in message or "error" in message):
+            return None
+        raw_id = message.get("id") if is_object else None
+        id = raw_id if isinstance(raw_id, (str, int, float)) and not isinstance(raw_id, bool) else None
+        if not is_object or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
+            return fail(id, -32600, 'Invalid request: send {"jsonrpc":"2.0","id":1,"method":"...","params":{...}}')
+        if "id" not in message:
+            return None
+        params = message.get("params") if isinstance(message.get("params"), (dict, list)) else {}
+        if isinstance(params, list):
+            params = {}
+        method = message["method"]
+        if method == "initialize":
+            asked = params.get("protocolVersion")
+            app = self.host.name
+            return reply(id, {
+                "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "graft", "title": f"{app} (Graft developer mode)", "version": SPEC.split("/")[1]},
+                "instructions": f"{app}'s Graft surface, in developer mode. Read guide first: it is the whole API. "
+                                "Write a feature, run it with try on sample data (never the real app), fix what "
+                                "fails, then call request_install so a person can approve the scopes it uses.",
+            })
+        if method == "ping":
+            return reply(id, {})
+        if method == "tools/list":
+            return reply(id, {"tools": _tool_list(self.host)})
+        if method == "tools/call":
+            name = params.get("name")
+            if not isinstance(name, str):
+                return fail(id, -32602, f"tools/call needs the tool's name in params.name: {', '.join(TOOLS)}")
+            if name not in TOOLS:
+                return fail(id, -32602, f'Unknown tool "{_clip(name, 100)}". Tools: {", ".join(TOOLS)}')
+            try:
+                return reply(id, await getattr(self, f"_{name}")(params.get("arguments")))
+            except Exception as error:
+                return reply(id, {"content": [{"type": "text", "text": str(error)}], "isError": True})
+        return fail(id, -32601, f"Method not found: {_clip(method, 100)}. This server answers initialize, ping, "
+                                "tools/list and tools/call")
+
+
+def mcp_server(host, save) -> McpServer:
+    return McpServer(host, save)
+
+
+async def serve_stdio(host, save, input=None, output=None) -> None:
+    """Serve over stdio: one JSON-RPC message per line in, one per line out, answered in order."""
+    server = McpServer(host, save)
+    input = input or sys.stdin
+    output = output or sys.stdout
+    loop = asyncio.get_running_loop()
+    while True:
+        line = await loop.run_in_executor(None, input.readline)
+        if not line:
+            return
+        if not line.strip():
+            continue
+        response = await server.handle(line)
+        if response is not None:
+            output.write(json.dumps(response, ensure_ascii=False, separators=(",", ":")) + "\n")
+            output.flush()
