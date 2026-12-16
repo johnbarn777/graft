@@ -17,11 +17,11 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 298 tests, 244 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 244 of 244; `python -m unittest discover -s python/tests`: 30 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 300 tests, 246 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 246 of 246; `python -m unittest discover -s python/tests`: 30 tests |
 | Spec | `graft/0.3` draft, sections 1–11; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11 | [SPEC.md](SPEC.md) |
-| Conformance suite | 244 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 244, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 199 of 199 for Node (ad hoc), 123 of 123 for Python (a standing test, `python/tests/test_mutations.py`) |
-| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2) | `node examples/actual-budget/verify.js`: 19 of 19 checks pass, 2 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
+| Conformance suite | 246 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 246, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 203 of 203 for Node (ad hoc), 127 of 127 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); a fresh agent's extension over `graft mcp --extensions` | `node examples/actual-budget/verify.js`: 20 of 20 checks pass, 3 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
 
@@ -439,22 +439,30 @@ Graft's definition (network, secrets, policy, stores, limits…); `fetch` and
   `Refused` and each check's answer) and `--app-run` (one of its commands).
   After those and the app's own steps, what reached `audit.written` is shown,
   and a failed delivery fails the step. Actual's developer mode shows the
-  simulated Datadog batches and gained `--datadog '{"down":true}'`; the
-  notes example has an extension too (`extensions/reviewed-writes.js`).
+  simulated Datadog batches and gained `--down '{"service":"ntfy"}'` (or
+  `datadog`). The notes example has an extension too
+  (`extensions/reviewed-writes.js`).
+- **One clock, and the app's capabilities in the guide.** The sample copy's
+  `now` follows its Graft surface's, so `--tick` moves both, and audit
+  entries are stamped with the surface's clock (both SDKs used the machine's
+  before). Graft's GRAFT.md lists the app's capabilities, since checks read
+  them and `--install` features call them.
 
 **No special case.** The app's surface calls `this.extensions.before(...)` and
 `this.extensions.emit(...)`, the same public calls any host makes; extensions
 are installed, sandboxed, granted, limited and audited as any feature.
 
 **Evidence.**
-- `cases/extensions.json`: 25 cases (9 for trying extensions). Each fails
-  against at least one of 29 broken Node copies (one fed its own exporter's calls back to it and never
-  stopped; it was run with a bound). 19 Python mutations, 123 in all.
+- `cases/extensions.json`: 26 cases (10 for trying extensions), plus one in
+  `calls.json` for the audit clock. Each fails against at least one of 33
+  broken Node copies (one fed its own exporter's calls back to it and never
+  stopped; it was run with a bound). 22 Python mutations for extensions,
+  127 in all.
 - A Python test renders Graft's surface's GRAFT.md and contract in both SDKs
   and runs `graft guide --extensions` in both CLIs; the CLI parity test runs
   `graft try --extensions` on the notes example in both.
-- Actual ships two extensions (`examples/actual-budget/extensions/`), and
-  `verify.js` checks each against the real budget (19 of 19):
+- Actual ships three extensions (`examples/actual-budget/extensions/`), and
+  `verify.js` checks each against the real budget (20 of 20):
   - **Install guard** (`features:read`, `features:check`, ntfy): refuses
     code the owner blocked by hash and a second copy of code a user has, and
     sends the owner an ntfy notice, with the owner's token, when a feature
@@ -462,10 +470,15 @@ are installed, sandboxed, granted, limited and audited as any feature.
   - **Audit export** (Datadog's log intake, with the owner's `DD-API-KEY`
     added by Actual): every entry arrives in order; while Datadog is down
     the newest 200 are kept in storage and go with the next batch.
+  - **Failing feature alerts**, written by a fresh agent (Opus 5.5) over
+    `graft mcp --extensions` alone, from the owner's request: 8 turns, 5
+    `try` calls, $0.44, kept unedited. An ntfy notice once a feature fails 3
+    times, at most once a day; the check confirms both, and the command.
+    What it found is fixed (RESULTS.md, "A fresh agent writes an extension").
 
 **Still open.**
-- These two extensions are mine, not a fresh agent's. The proof is an
-  agent writing one over `graft mcp --extensions` alone.
+- Install guard and Audit export are mine; only the third is an agent's.
+  No fresh agent has written an install check yet.
 - Installs and uninstalls aren't audit entries, so an exporter doesn't see
   them.
 - Give-back formatters and developer-mode sample data aren't seams yet.

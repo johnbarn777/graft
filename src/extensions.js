@@ -27,7 +27,7 @@ export function graftDefinition(app) {
       },
     },
     events: {
-      "audit.written": `Features called capabilities on ${app.name}. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. Up to ${AUDIT_BATCH} entries at a time, one delivery at a time.`,
+      "audit.written": `Features called capabilities on ${app.name}. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. Up to ${AUDIT_BATCH} entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries.`,
     },
     before: {
       "feature.install": {
@@ -57,6 +57,8 @@ async function extensionsDevMode(app) {
   const user = session.user;
   const sent = [];
   let check = null;
+  // One clock: --tick moves Graft's, and the app's audit entries follow it.
+  dev.now = () => dev.extensions.now();
   dev._onExtensions = (kind, value) => (kind === "audit.written" ? sent.push(...value) : (check = value));
   const deliveries = () =>
     sent.splice(0).map(({ feature, ok, result, error, entries }) => ({ feature, entries, ok, ...(ok ? { result: result ?? null } : { error }) }));

@@ -16,7 +16,9 @@ def _num(n) -> str:
     return str(int(n)) if float(n).is_integer() else repr(float(n))
 
 
-def render_guide(contract: dict, extending: str | None = None) -> str:
+def render_guide(contract: dict, extend: dict | None = None) -> str:
+    extending = extend["name"] if extend else None
+    app_capabilities = extend["capabilities"] if extend else []
     name, about, version, spec = contract["name"], contract["about"], contract["version"], contract["spec"]
     capabilities, events, builtins, network = (
         contract["capabilities"], contract["events"], contract["builtins"], contract["network"])
@@ -69,7 +71,8 @@ def render_guide(contract: dict, extending: str | None = None) -> str:
         "named this way must come right after the file; anywhere else, use `--run`.\n"
         "- `--run \"Command\" ['{...}']` runs another command. Steps run in the order given, all on the same sample "
         "data, so one run can set up, act and check.\n"
-        + (f"- `--install '{{\"file\":\"other.js\"}}'` installs a feature in {extending} for its sample user, so your "
+        + (f"- `--install '{{\"file\":\"other.js\"}}'` installs a feature in {extending} for its sample user (the user its audit entries "
+           "name), so your "
            "`before.feature.install` handler runs: the step shows whether it was installed or refused, and each "
            "check's answer. Pass the code as `\"source\"` instead of a file, and `\"grant\"` (default `[\"*\"]`) or "
            "`\"origin\"` as the person installing it would.\n"
@@ -82,7 +85,10 @@ def render_guide(contract: dict, extending: str | None = None) -> str:
            "still lists every capability it calls in `needs`.\n" if capabilities else "")
         + (f"- `--emit <event> ['{{...}}']` sends one of {name}'s events.\n" if host_try else "")
         + (f"- `--before <hook> ['{{...}}']` asks your before hook, as in `--before {hooks[0]['name']}`.\n" if hooks else "")
-        + ("- `--tick 2027-01-01,2027-01-02T21` moves the clock to 09:00 (or the hour given) of each day, in the "
+        + (f"- `--tick 2027-01-02T21` moves the clock, {extending}'s and Graft's, to 09:00 (or the hour given) of "
+           "that day, and the steps after it run then: use it to check what your extension does a day later. "
+           "`time.now` gives it in UTC and in the sample user's time zone.\n" if extending else
+           "- `--tick 2027-01-01,2027-01-02T21` moves the clock to 09:00 (or the hour given) of each day, in the "
            "sample user's time zone, and fires the scheduled events that are due.\n" if time_try else "")
         + ("- `--approve` says yes, as the user would, to calls waiting for approval, then runs the command again "
            "with the same input; `--deny` says no.\n" if any(c.get("approval") for c in capabilities) else "")
@@ -96,6 +102,16 @@ def render_guide(contract: dict, extending: str | None = None) -> str:
         "in a Node app and `python -m graft` in a Python one, in the folder with "
         f"{home}'s `graft.dev.js` or `graft.dev.py`.\n"
         if contract.get("devMode") else ""
+    )
+    app_note = (
+        f"\n## Capabilities in {extending}\n\n"
+        + f"Features installed in {extending} call these. `before.feature.install` names the ones a feature needs, "
+        "each with its scope and effect, and each audit entry names the one called. A feature you install with "
+        f"`--install` lists the ones it calls in `needs`, like any {extending} feature."
+        + "\n\n| Capability | Does | Scope | Effect | Input |\n| --- | --- | --- | --- | --- |\n"
+        + "\n".join(f"| `{c['name']}` | {c['does']} | `{c['scope']}` | {c['effect']} | {render_shape(c['input'])} |"
+                    for c in app_capabilities) + "\n"
+        if app_capabilities else ""
     )
     example = capabilities[0] if capabilities else None
     if example:
@@ -240,7 +256,7 @@ Available to every feature, with no `needs` entry.
 ## Events
 
 {event_table}
-{schedule_note}{hooks_note}{try_note}
+{schedule_note}{hooks_note}{app_note}{try_note}
 ## Installing
 
 The person installing your feature grants the scopes it needs{scopes_hint}{net_hint}.

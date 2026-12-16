@@ -117,7 +117,8 @@ def _scopes_used(contract: dict, feature) -> list[str]:
     ]))
 
 
-def render_request(contract: dict, request: dict, slug: str) -> str:
+def render_request(contract: dict, request: dict, slug: str, where: str | None = None) -> str:
+    where = where or contract["name"]
     """The request as Markdown, for the person who decides."""
     caps = {c["name"]: c for c in contract["capabilities"]}
     hooks = {h["name"]: h for h in contract["before"]}
@@ -138,7 +139,7 @@ def render_request(contract: dict, request: dict, slug: str) -> str:
     out = [
         f"# Install request: {request['name']}",
         "",
-        f"An agent asks you to install this feature in {contract['name']}. Nothing is installed until you do it.",
+        f"An agent asks you to install this feature in {where}. Nothing is installed until you do it.",
         "",
         f"Why: {request['why'] if request['why'] is not None else '(the agent gave no reason)'}",
         "",
@@ -152,7 +153,7 @@ def render_request(contract: dict, request: dict, slug: str) -> str:
         f"- Listens for: {', '.join(request['events']) or 'nothing'}",
         f"- Code: {request['file']} ({request['hash']})",
         "",
-        f"To approve, install {request['file']} in {contract['name']} for yourself, granting exactly these scopes. "
+        f"To approve, install {request['file']} in {where} for yourself, granting exactly these scopes. "
         f"To refuse, delete {request['file']} and {slug}.md.",
     ]
     return "\n".join(out) + "\n"
@@ -186,7 +187,8 @@ async def request_of(host, source: str, grant=None, why=None) -> dict:
             "why": None if not why else _clip(why, 2000),
         }
         return {"slug": slug, "source": source, "request": request,
-                "markdown": render_request(contract, request, slug)}
+                "markdown": render_request(contract, request, slug, f"Graft's own surface on {host._extending.name}, as an extension"
+                                            if getattr(host, "_extending", None) else None)}
     finally:
         if callable(session.get("close")):
             await maybe_await(session["close"]())
@@ -200,12 +202,15 @@ def _tool_list(host) -> list[dict]:
     caps = host.contract["capabilities"]
     first = caps[0]["name"] if caps else None
     example = f', "--call", "{first}"' if first else ""
+    extending = getattr(host, "_extending", None)
+    for_extensions = (f" This server is Graft's own surface on {extending.name}, for extensions: it already does what "
+                      "--extensions does, so leave that out of args." if extending else "")
     return [
         {
             "name": "guide",
             "title": f"{app}'s GRAFT.md",
             "description": f"{app}'s GRAFT.md: the whole API for writing a feature for {app}, with its capabilities, "
-                           "events, rules and a template. Read it first.",
+                           "events, rules and a template. Read it first." + for_extensions,
             "inputSchema": _object({}),
             "annotations": {"readOnlyHint": True},
         },
@@ -216,7 +221,7 @@ def _tool_list(host) -> list[dict]:
                            "what happened: graft try, as GRAFT.md describes it. code is the feature's source, what "
                            "you would save in my-feature.js. args is what follows the file on graft try's command "
                            f'line, one item per word, like ["Do the thing"{example}]. Leave code out to list '
-                           f"{app}'s own steps and sample data.",
+                           f"{app}'s own steps and sample data." + for_extensions,
             "inputSchema": _object({
                 "code": {"type": "string", "description": "The feature's source code."},
                 "args": _strings("What follows the file on graft try's command line: steps and options, one per "

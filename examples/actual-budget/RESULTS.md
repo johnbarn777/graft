@@ -405,6 +405,59 @@ Both were written by hand to prove the seams, not by a fresh agent, and
 Datadog and ntfy are simulated (`host.js`). Their guide is
 `extensions/GRAFT.md` (`npx graft guide --extensions`).
 
+### A fresh agent writes an extension
+
+Next came `graft try --extensions`. When Actual has a developer mode, Graft's
+own surface has one too, with two more steps:
+
+- `--install`, which installs a feature in the sample copy so that checks run;
+- `--app-run`, which runs that feature's commands so that audit entries flow.
+
+Each step shows what reached the extensions.
+
+A fresh agent (Opus 5.5) then got only the three tools of
+`graft mcp --extensions`, with no files, shell or web, and the owner's request:
+
+> a push notification through ntfy when a household member's feature keeps
+> failing (3 or more failed calls since the last notice), at most once a day
+> per feature, and a command that shows what has been failing.
+
+**The run:** 8 turns, 5 `try` calls (2 of them ran its extension), 93 seconds
+and $0.44. `request_install` succeeded first time.
+
+**The result,** `extensions/failing-feature-alerts.js`, is kept unedited; its
+hash matches the request. It counts failures per feature from
+`audit.written`, notifies through the owner's stored ntfy token, waits 24
+hours between notices, and has a "Show failing features" command.
+
+**The independent check** in `verify.js` installs a feature that makes bad
+`transactions.add` calls and confirms:
+
+- two failures send nothing;
+- the third sends one notice naming the feature, the user, the capability
+  and the error;
+- three more that day send none;
+- one failure a day later sends the next notice;
+- the command lists all 7 failures.
+
+**What the agent found, and what changed:**
+
+| Friction it reported | Fix |
+| --- | --- |
+| The guide says it is "the complete contract", but it never lists Actual's capabilities. The agent found them by installing a feature with a made-up name and reading the error. | Graft's GRAFT.md now has "Capabilities in Actual Budget": name, does, scope, effect and input. Checks read them in `needs`, and `--install` features call them. |
+| It couldn't move the clock, so it never tested the 24-hour limit. | `--tick` was there but only listed for surfaces with scheduled events. It is now always listed for extensions. The two surfaces also share one clock, and audit entries are stamped with the surface's clock, not the machine's. That was a bug in both SDKs; a conformance case now covers it. |
+| Datadog could be taken down, but not ntfy. | Actual's `--down '{"service":"ntfy"}'` (or `datadog`). A refusal it causes doesn't fail Actual's own check. |
+| The try tool never mentions `--extensions`. | Over MCP, the tool descriptions say the server is already on Graft's surface. |
+| Two user names (the owner, and "me"). | `--install` now says its sample user is the one audit entries name. |
+| One command's calls arrived in three deliveries. | `audit.written` now says so. |
+| (Ours) The install request said "install this feature in Graft". | It now says "in Graft's own surface on Actual Budget, as an extension". |
+
+Left as they are:
+
+- Pasting the code into every `try` call. That is how MCP works here, and the
+  agent's one wasted call came from it.
+- UTC against the local time zone in `time.now`. It is documented.
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

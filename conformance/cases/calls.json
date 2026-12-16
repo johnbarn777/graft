@@ -147,6 +147,16 @@
         { "audit": { "since": "start", "where": { "user": "ana", "capability": "notes.add", "ok": false }, "count": 1 } },
         { "audit": { "since": "start", "where": { "user": "ana", "capability": "notes.delete", "ok": false }, "count": 1 } }
       ]
+    },
+    {
+      "name": "an audit entry's at is the surface's clock, not the machine's",
+      "spec": "6",
+      "steps": [
+        { "tick": "2031-05-06T07:08Z" },
+        { "install": "f", "grant": ["notes:read"], "source": "export const needs = [\"notes.list\"];\nexport const commands = { list: () => graft.notes.list({}) };" },
+        { "run": "f", "command": "list", "expect": { "result": [] } },
+        { "audit": { "where": { "capability": "notes.list", "at": "2031-05-06T07:08:00.000Z" }, "count": 1 } }
+      ]
     }
   ]
 }

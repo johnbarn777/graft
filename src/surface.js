@@ -183,7 +183,7 @@ class Surface {
       }
       this.extensionsUser = user;
       this.extensions = new Surface({ ...graftDefinition(this), fetch: this.fetchImpl, now: this.now, ...options });
-      this.extensions._extending = this.name;
+      this.extensions._extending = this;
     }
     if (schedule) {
       this.#clock = setInterval(() => this.tick().catch(() => {}), 60_000);
@@ -233,7 +233,7 @@ class Surface {
 
   /** The contract as Markdown (GRAFT.md), for people and coding agents. */
   describe() {
-    return renderGuide(this.contract, renderShape, this._extending ?? null);
+    return renderGuide(this.contract, renderShape, this._extending ? { name: this._extending.name, capabilities: this._extending.contract.capabilities } : null);
   }
 
   /**
@@ -746,7 +746,7 @@ class Surface {
 
   async #call(feature, capability, rawInput, refusal) {
     const started = performance.now();
-    const entry = { at: new Date().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability: clip(capability, 100), ok: false, ms: 0 };
+    const entry = { at: this.now().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability: clip(capability, 100), ok: false, ms: 0 };
     try {
       if (refusal) throw new Refusal(refusal);
       if (NAME.test(capability) && own(this.builtins, capability)) {

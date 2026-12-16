@@ -48,7 +48,7 @@ def graft_definition(app) -> dict:
                              "entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, "
                              "ms, error?, detail?, approval? }, and how many were dropped since the last delivery "
                              f"because over 1,000 were waiting. Up to {AUDIT_BATCH} entries at a time, one delivery "
-                             "at a time.",
+                             "at a time, so one command's calls may arrive over several deliveries.",
         },
         "before": {
             "feature.install": {
@@ -94,6 +94,8 @@ async def _extensions_dev_mode(app) -> dict:
         else:
             state["check"] = value
     dev._on_extensions = listen
+    # One clock: --tick moves Graft's, and the app's audit entries follow it.
+    dev.now = lambda: dev.extensions.now()
 
     def deliveries():
         shown = [{"feature": d["feature"], "entries": d["entries"], "ok": d["ok"],

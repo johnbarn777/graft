@@ -223,7 +223,7 @@ class Surface:
                                  "capabilities, events and before hooks. It takes user, " + ", ".join(EXTENSION_OPTIONS))
             self.extensions_user = user
             self.extensions = Surface(**{**graft_definition(self), "fetch": self.fetch_impl, "now": self.now, **options})
-            self.extensions._extending = self.name
+            self.extensions._extending = self
 
     # ── the contract ────────────────────────────────────────────────────────
 
@@ -269,7 +269,8 @@ class Surface:
 
     def describe(self) -> str:
         """The contract as Markdown (GRAFT.md), for people and coding agents."""
-        return render_guide(self.contract, getattr(self, "_extending", None))
+        return render_guide(self.contract, {"name": self._extending.name, "capabilities": self._extending.contract["capabilities"]}
+                            if getattr(self, "_extending", None) else None)
 
     # ── install ─────────────────────────────────────────────────────────────
 
@@ -830,7 +831,7 @@ class Surface:
 
     async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None) -> str:
         started = time.perf_counter()
-        entry = {"at": _now_iso(), "user": feature.user, "feature": feature.name, "feature_id": feature.id,
+        entry = {"at": iso_utc(self.now()), "user": feature.user, "feature": feature.name, "feature_id": feature.id,
                  "feature_hash": feature.hash,
                  "capability": _clip(capability, 100), "ok": False, "ms": 0}
         try:

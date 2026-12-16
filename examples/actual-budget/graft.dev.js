@@ -1,6 +1,6 @@
 // Actual's developer mode, for graft try. Each run gets a fresh copy of the sample budget in a throwaway
 // folder, the sample user "me" (time zone Pacific/Pago_Pago), a stored sample ntfy token, and a simulated
-// ntfy.sh: notifications are recorded with ntfy's answer, never sent.
+// ntfy.sh and Datadog intake: requests are recorded with the answer each would give, never sent; --down takes one down.
 import * as actual from "@actual-app/api";
 import { actualSurface } from "./surface.js";
 import { openActual, USER } from "./host.js";
@@ -48,12 +48,15 @@ async function devMode() {
           return { "Transaction added": { account, date, amount, ...(payee && { payee }), ...(category && { category }), ...(notes && { notes }) } };
         },
       },
-      datadog: {
-        does: 'Make the simulated Datadog log intake refuse every request with 503, or accept again: --datadog \'{"down":true}\'',
-        run: async ({ down, ...rest } = {}) => {
-          if (Object.keys(rest).length || typeof down !== "boolean") throw new Error('--datadog takes { "down": true } or { "down": false }');
-          app.logs.down = down;
-          return { Datadog: down ? "down: it answers 503 until --datadog '{\"down\":false}'" : "up: it accepts logs again" };
+      down: {
+        does: 'Make a simulated service refuse every request with 503, or answer again: --down \'{"service":"ntfy"}\' (or "datadog"; "down": false to bring it back)',
+        run: async ({ service, down = true, ...rest } = {}) => {
+          const services = { ntfy: app.sent, datadog: app.logs };
+          if (Object.keys(rest).length || !(service in services) || typeof down !== "boolean") {
+            throw new Error('--down takes { "service": "ntfy" } or { "service": "datadog" }, and "down": false to bring it back');
+          }
+          services[service].down = down;
+          return { [service]: down ? `down: it answers 503 until --down '{"service":"${service}","down":false}'` : "up: it answers again" };
         },
       },
       sync: {
@@ -77,8 +80,8 @@ async function devMode() {
       return {
         Accounts: accounts,
         ...(app.sent.length && {
-          "Notifications to ntfy.sh (simulated)": app.sent.map(({ url, headers, body, authorized, status }) => ({
-            url, status: status < 400 ? `${status}, delivered` : `${status}, refused`,
+          "Notifications to ntfy.sh (simulated)": app.sent.map(({ url, headers, body, authorized, status, outage }) => ({
+            url, status: status < 400 ? `${status}, delivered` : outage ? `${status}, down (--down)` : `${status}, refused`,
             headers: { ...headers, ...(headers.authorization && { authorization: authorized ? "Bearer <your ntfy token, added by Actual>" : "(not your token)" }) }, body,
           })),
         }),
@@ -89,7 +92,7 @@ async function devMode() {
             logs: (() => { try { return JSON.parse(body); } catch { return body; } })(),
           })),
         }),
-        ok: app.sent.every((n) => n.status < 400),
+        ok: app.sent.every((n) => n.outage || n.status < 400),
       };
     },
     close: app.close,

@@ -83,7 +83,7 @@ function scopesUsed(contract, feature) {
 }
 
 /** The request as Markdown, for the person who decides. */
-export function renderRequest(contract, request, slug) {
+export function renderRequest(contract, request, slug, where = contract.name) {
   const caps = new Map(contract.capabilities.map((c) => [c.name, c]));
   const hooks = new Map(contract.before.map((h) => [h.name, h]));
   const secrets = new Map(contract.secrets.map((s) => [s.name, s]));
@@ -101,7 +101,7 @@ export function renderRequest(contract, request, slug) {
   const out = [
     `# Install request: ${request.name}`,
     "",
-    `An agent asks you to install this feature in ${contract.name}. Nothing is installed until you do it.`,
+    `An agent asks you to install this feature in ${where}. Nothing is installed until you do it.`,
     "",
     `Why: ${request.why ?? "(the agent gave no reason)"}`,
     "",
@@ -115,7 +115,7 @@ export function renderRequest(contract, request, slug) {
     `- Listens for: ${request.events.join(", ") || "nothing"}`,
     `- Code: ${request.file} (${request.hash})`,
     "",
-    `To approve, install ${request.file} in ${contract.name} for yourself, granting exactly these scopes. To refuse, delete ${request.file} and ${slug}.md.`,
+    `To approve, install ${request.file} in ${where} for yourself, granting exactly these scopes. To refuse, delete ${request.file} and ${slug}.md.`,
   ];
   return out.join("\n") + "\n";
 }
@@ -149,7 +149,7 @@ export async function requestOf(host, source, { grant = ["*"], why } = {}) {
       secrets: [...feature.secrets],
       why: why === undefined || why === "" ? null : clip(why, 2000),
     };
-    return { slug, source, request, markdown: renderRequest(contract, request, slug) };
+    return { slug, source, request, markdown: renderRequest(contract, request, slug, host._extending ? `Graft's own surface on ${host._extending.name}, as an extension` : contract.name) };
   } finally {
     await session.close?.();
     session.surface.close?.();
@@ -159,18 +159,20 @@ export async function requestOf(host, source, { grant = ["*"], why } = {}) {
 function toolList(host) {
   const app = host.name;
   const first = host.contract.capabilities[0]?.name;
+  const extending = host._extending?.name;
+  const forExtensions = extending ? ` This server is Graft's own surface on ${extending}, for extensions: it already does what --extensions does, so leave that out of args.` : "";
   return [
     {
       name: "guide",
       title: `${app}'s GRAFT.md`,
-      description: `${app}'s GRAFT.md: the whole API for writing a feature for ${app}, with its capabilities, events, rules and a template. Read it first.`,
+      description: `${app}'s GRAFT.md: the whole API for writing a feature for ${app}, with its capabilities, events, rules and a template. Read it first.${forExtensions}`,
       inputSchema: object({}),
       annotations: { readOnlyHint: true },
     },
     {
       name: "try",
       title: `Try a feature on ${app}'s sample data`,
-      description: `Try a feature on a fresh copy of ${app} with sample data, never the real app, and report what happened: graft try, as GRAFT.md describes it. code is the feature's source, what you would save in my-feature.js. args is what follows the file on graft try's command line, one item per word, like ["Do the thing"${first ? `, "--call", "${first}"` : ""}]. Leave code out to list ${app}'s own steps and sample data.`,
+      description: `Try a feature on a fresh copy of ${app} with sample data, never the real app, and report what happened: graft try, as GRAFT.md describes it. code is the feature's source, what you would save in my-feature.js. args is what follows the file on graft try's command line, one item per word, like ["Do the thing"${first ? `, "--call", "${first}"` : ""}]. Leave code out to list ${app}'s own steps and sample data.${forExtensions}`,
       inputSchema: object({
         code: { type: "string", description: "The feature's source code." },
         args: strings("What follows the file on graft try's command line: steps and options, one per item."),

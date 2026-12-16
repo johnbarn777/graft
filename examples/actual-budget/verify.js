@@ -375,6 +375,42 @@ const checks = {
     assert.ok(!shipped().some((e) => e.feature === "Audit export"), "the exporter's own requests aren't exported");
     return `${graft.auditLog.length} audit entries reached Datadog in order, keyed by Actual; while Datadog was down they were kept and went with the next batch; the exporter's own calls stay in Graft's log`;
   },
+
+  async "Graft on Graft: Failing feature alerts (written by a fresh agent over graft mcp --extensions) tells the owner once a day"(graft, app) {
+    await graft.extensions.install(await readExtension("failing-feature-alerts.js"), { user: OWNER, grant: ["features:read", "net:ntfy.sh", "secret:ntfy"] });
+    const broken = await graft.install(
+      'export const name = "Rounder"; export const needs = ["transactions.add"]; export const commands = { Go: async () => { try { await graft.transactions.add({ account: "Checking" }); } catch {} } };',
+      { user: USER, grant: ["*"] },
+    );
+    const notices = () => app.sent.filter((n) => n.url === "https://ntfy.sh/actual-owner" && n.status === 200);
+    const fail = async (times) => {
+      for (let i = 0; i < times; i++) await broken.run("Go");
+      await graft.flush();
+    };
+
+    await fail(2);
+    assert.equal(notices().length, 0, "two failures aren't enough");
+    await fail(1);
+    assert.equal(notices().length, 1, "the third failure tells the owner");
+    const [notice] = notices();
+    assert.ok(notice.authorized, "with the owner's ntfy token, added by Actual");
+    const failedCall = graft.auditLog.findLast((e) => !e.ok);
+    for (const part of ["Rounder", USER, "transactions.add", failedCall.error]) assert.ok(notice.body.includes(part), `the notice names ${part}: ${notice.body}`);
+
+    await fail(3);
+    assert.equal(notices().length, 1, "not twice in a day");
+    const later = new Date(Date.now() + 25 * 3600_000);
+    graft.now = () => later;
+    graft.extensions.now = () => later;
+    await fail(1);
+    assert.equal(notices().length, 2, "a day later, the next failure tells the owner again");
+
+    const ext = graft.extensions.features(OWNER)[0];
+    const { features } = await ext.run("Show failing features", {});
+    assert.equal(features.length, 1);
+    assert.ok(features[0].feature === "Rounder" && features[0].user === USER && features[0].failures === 7, JSON.stringify(features));
+    return `the third failure sent one notice to ntfy.sh/actual-owner naming Rounder, ${USER}, transactions.add and the error; three more that day sent none, and one a day later sent the next; the command lists all 7`;
+  },
 };
 
 let failed = 0;

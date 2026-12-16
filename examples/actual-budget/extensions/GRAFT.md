@@ -91,7 +91,7 @@ Available to every feature, with no `needs` entry.
 
 | Event | What it means |
 | --- | --- |
-| `audit.written` | Features called capabilities on Actual Budget. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. Up to 100 entries at a time, one delivery at a time. |
+| `audit.written` | Features called capabilities on Actual Budget. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. Up to 100 entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries. |
 
 ## Before hooks
 
@@ -100,6 +100,24 @@ These run before Graft does something, and can stop it or change it. Add a handl
 | Handler | What is about to happen | Can change | Scope |
 | --- | --- | --- | --- |
 | `before.feature.install` | A feature is about to be installed on Actual Budget. Payload: { user, name, hash, origin, needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, source }: scopes are the ones it uses, grant the ones the user is granting. Veto it with a reason the person installing it reads, naming what to change; say nothing to let it through. | nothing (veto only) | `features:check` |
+
+## Capabilities in Actual Budget
+
+Features installed in Actual Budget call these. `before.feature.install` names the ones a feature needs, each with its scope and effect, and each audit entry names the one called. A feature you install with `--install` lists the ones it calls in `needs`, like any Actual Budget feature.
+
+| Capability | Does | Scope | Effect | Input |
+| --- | --- | --- | --- | --- |
+| `app.today` | Today's date: { day: "YYYY-MM-DD", month: "YYYY-MM" }. The same as graft.time.now; kept for older features. | `budget:read` | read | — |
+| `accounts.list` | List accounts: [{ id, name, offBudget, closed, balance }]. balance is in cents as of Actual's real today: future-dated transactions are not included. For a balance on another day, sum transactions.list up to that day. | `budget:read` | read | — |
+| `categories.list` | List categories: [{ id, name, group, isIncome }]. | `budget:read` | read | — |
+| `payees.list` | List payees: [{ id, name }]. | `budget:read` | read | — |
+| `payees.merge` | Merge payees into one: every transaction of the mergeIds payees moves to targetId, and those payees are deleted. | `payees:write` | destructive | `{ targetId: string, mergeIds: array }` |
+| `transactions.list` | List transactions between two days (inclusive), oldest first, from one account or all of them. For everything, use from: "1900-01-01". Returns [{ id, accountId, date, amount, payeeId, payeeName, importedPayee, categoryId, notes, cleared, transferAccountId }]. importedPayee is the raw text the bank sent; payeeName is what the user calls the payee. transferAccountId is set when the transaction is a transfer to or from another account, otherwise null. notes is null when there are none (an empty note too). A pending charge the bank hasn't settled yet has cleared: false. | `budget:read` | read | `{ from: string, to: string, accountId?: string }` |
+| `transactions.add` | Add a transaction to an account. Returns { ok: true, id }, the new transaction's id. cleared defaults to true. payeeName reuses the payee with that name if one exists, otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). Leave categoryId out for off-budget accounts. On an on-budget account, a transaction without a category counts toward no category and doesn't change toBudget. | `transactions:write` | write | `{ accountId: string, date: string, amount: number, payeeName?: string, categoryId?: string, notes?: string, cleared?: boolean }` |
+| `transactions.update` | Change fields of a transaction. Returns { ok: true }. To remove its category, pass clearCategory: true. payeeId must be a payee from payees.list: this surface can't create or change transfers. | `transactions:write` | write | `{ id: string, date?: string, amount?: number, payeeId?: string, categoryId?: string, clearCategory?: boolean, notes?: string, cleared?: boolean }` |
+| `transactions.merge` | Merge two transactions that are the same real purchase (for example a pending one and its cleared version). If their amounts differ (a pending charge and its tipped version), pass amount: the amount to keep. Both take it only as part of the merge, so nothing changes until the merge happens. Actual keeps the one the bank imported (else the one with an importedPayee, else the earlier one), with its own date and amount, fills its empty payee, category and notes from the other, marks it cleared if either was, and deletes the other. Returns { keptId }. | `transactions:write` | destructive | `{ firstId: string, secondId: string, amount?: number }` |
+| `budget.month` | Get one month of the budget: { month, toBudget, categories: [{ id, name, group, budgeted, spent, balance }] }. spent is negative when money went out. Overspending carries forward: money a category overspent in one month comes out of the next month's toBudget. | `budget:read` | read | `{ month: string }` |
+| `budget.set` | Set how much is budgeted (in cents) for a category in a month. Returns { ok: true }. | `budget:write` | write | `{ month: string, categoryId: string, amount: number }` |
 
 ## Trying a feature
 
@@ -110,11 +128,12 @@ Actual Budget has a developer mode, and `graft try --extensions` tries extension
 - `graft try --extensions my-feature.js` installs it and lists its commands and events.
 - `graft try --extensions my-feature.js "Do the thing" '{"note":"hi"}'` runs a command with JSON input. A command named this way must come right after the file; anywhere else, use `--run`.
 - `--run "Command" ['{...}']` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
-- `--install '{"file":"other.js"}'` installs a feature in Actual Budget for its sample user, so your `before.feature.install` handler runs: the step shows whether it was installed or refused, and each check's answer. Pass the code as `"source"` instead of a file, and `"grant"` (default `["*"]`) or `"origin"` as the person installing it would.
+- `--install '{"file":"other.js"}'` installs a feature in Actual Budget for its sample user (the user its audit entries name), so your `before.feature.install` handler runs: the step shows whether it was installed or refused, and each check's answer. Pass the code as `"source"` instead of a file, and `"grant"` (default `["*"]`) or `"origin"` as the person installing it would.
 - `--app-run '{"command":"Do the thing","input":{}}'` runs a command of a feature `--install` installed, as the sample user. Its calls go to `audit.written`, and each step shows what reached your extension.
 - `--call features.list ['{...}']` calls one of Graft's capabilities as the sample user would in Graft itself, with no grant or approval. Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature still lists every capability it calls in `needs`.
 - `--emit <event> ['{...}']` sends one of Graft's events.
 - `--before <hook> ['{...}']` asks your before hook, as in `--before feature.install`.
+- `--tick 2027-01-02T21` moves the clock, Actual Budget's and Graft's, to 09:00 (or the hour given) of that day, and the steps after it run then: use it to check what your extension does a day later. `time.now` gives it in UTC and in the sample user's time zone.
 
 The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant to test: read the error to check it. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Graft's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Actual Budget's `graft.dev.js` or `graft.dev.py`.
 

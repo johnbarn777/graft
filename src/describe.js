@@ -1,5 +1,7 @@
 /** Render a surface's contract as GRAFT.md: the whole API, for people and coding agents. */
-export function renderGuide(contract, renderShape, extending = null) {
+export function renderGuide(contract, renderShape, extend = null) {
+  const extending = extend?.name ?? null;
+  const appCapabilities = extend?.capabilities ?? [];
   const { name, about, version, spec, capabilities, events, builtins, network, secrets = [], before = [], limits = null } = contract;
   const example = capabilities[0];
   const exampleCall = example ? `await graft.${example.name}(${Object.keys(example.input).length ? "{ /* … */ }" : ""})` : "null";
@@ -87,6 +89,14 @@ These run before ${name} does something, and can stop it or change it. Add a han
 | Handler | What is about to happen | Can change | Scope |
 | --- | --- | --- | --- |
 ${before.map((h) => `| \`before.${h.name}\` | ${h.means} | ${h.changes ? renderShape(h.changes) : "nothing (veto only)"} | \`${h.scope}\` |`).join("\n")}
+` : ""}${appCapabilities.length ? `
+## Capabilities in ${extending}
+
+Features installed in ${extending} call these. \`before.feature.install\` names the ones a feature needs, each with its scope and effect, and each audit entry names the one called. A feature you install with \`--install\` lists the ones it calls in \`needs\`, like any ${extending} feature.
+
+| Capability | Does | Scope | Effect | Input |
+| --- | --- | --- | --- | --- |
+${appCapabilities.map((c) => `| \`${c.name}\` | ${c.does} | \`${c.scope}\` | ${c.effect} | ${renderShape(c.input)} |`).join("\n")}
 ` : ""}${contract.devMode ? `
 ## Trying a feature
 
@@ -97,9 +107,9 @@ ${extending ? `${extending} has a developer mode, and \`graft try --extensions\`
 - \`${tryCmd} my-feature.js\` installs it and lists its commands and events.
 - \`${tryCmd} my-feature.js "Do the thing" '{"note":"hi"}'\` runs a command with JSON input. A command named this way must come right after the file; anywhere else, use \`--run\`.
 - \`--run "Command" ['{...}']\` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
-${extending ? `- \`--install '{"file":"other.js"}'\` installs a feature in ${extending} for its sample user, so your \`before.feature.install\` handler runs: the step shows whether it was installed or refused, and each check's answer. Pass the code as \`"source"\` instead of a file, and \`"grant"\` (default \`["*"]\`) or \`"origin"\` as the person installing it would.
+${extending ? `- \`--install '{"file":"other.js"}'\` installs a feature in ${extending} for its sample user (the user its audit entries name), so your \`before.feature.install\` handler runs: the step shows whether it was installed or refused, and each check's answer. Pass the code as \`"source"\` instead of a file, and \`"grant"\` (default \`["*"]\`) or \`"origin"\` as the person installing it would.
 - \`--app-run '{"command":"Do the thing","input":{}}'\` runs a command of a feature \`--install\` installed, as the sample user. Its calls go to \`audit.written\`, and each step shows what reached your extension.
-` : ""}${example ? `- \`--call ${example.name} ['{...}']\` calls one of ${name}'s capabilities as the sample user would in ${name} itself, with no grant or approval. Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature still lists every capability it calls in \`needs\`.\n` : ""}${hostEvents.length ? `- \`--emit <event> ['{...}']\` sends one of ${name}'s events.\n` : ""}${before.length ? `- \`--before <hook> ['{...}']\` asks your before hook, as in \`--before ${before[0].name}\`.\n` : ""}${timeEvents.length ? `- \`--tick 2027-01-01,2027-01-02T21\` moves the clock to 09:00 (or the hour given) of each day, in the sample user's time zone, and fires the scheduled events that are due.\n` : ""}${approved.length ? `- \`--approve\` says yes, as the user would, to calls waiting for approval, then runs the command again with the same input; \`--deny\` says no.\n` : ""}
+` : ""}${example ? `- \`--call ${example.name} ['{...}']\` calls one of ${name}'s capabilities as the sample user would in ${name} itself, with no grant or approval. Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature still lists every capability it calls in \`needs\`.\n` : ""}${hostEvents.length ? `- \`--emit <event> ['{...}']\` sends one of ${name}'s events.\n` : ""}${before.length ? `- \`--before <hook> ['{...}']\` asks your before hook, as in \`--before ${before[0].name}\`.\n` : ""}${extending ? `- \`--tick 2027-01-02T21\` moves the clock, ${extending}'s and Graft's, to 09:00 (or the hour given) of that day, and the steps after it run then: use it to check what your extension does a day later. \`time.now\` gives it in UTC and in the sample user's time zone.\n` : timeEvents.length ? `- \`--tick 2027-01-01,2027-01-02T21\` moves the clock to 09:00 (or the hour given) of each day, in the sample user's time zone, and fires the scheduled events that are due.\n` : ""}${approved.length ? `- \`--approve\` says yes, as the user would, to calls waiting for approval, then runs the command again with the same input; \`--deny\` says no.\n` : ""}
 The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with \`OK\` or \`FAILED\`. The exit code is 1 if anything failed, even a step whose error you meant to test: read the error to check it. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (\`"*"\`), which never includes network domains or secrets: add them, as in \`--grant "*,net:<domain>,secret:<name>"\`. \`--json\` prints the same report as JSON, and \`--give-back "why"\` prints your feature as a proposal for ${name}'s maintainers. Run \`graft\` as \`npx graft\` in a Node app and \`python -m graft\` in a Python one, in the folder with ${home}'s \`graft.dev.js\` or \`graft.dev.py\`.
 ` : ""}
 ## Installing

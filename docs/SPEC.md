@@ -257,8 +257,9 @@ them as an internal error. Capabilities SHOULD NOT return them.
 **Audit.** Every call, including refused ones, produces an entry:
 `{ at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }`,
 where `featureHash` is the feature's `hash`, so every entry says which code
-ran, and `approval` names the approval a call asked for or used. Field sizes
-MUST be bounded.
+ran, and `approval` names the approval a call asked for or used. `at` is the
+surface's clock (`now`), the same one features read. Field sizes MUST be
+bounded.
 
 ### Approval
 
@@ -504,9 +505,12 @@ these mistakes, introduced on purpose, fails at least one case:
   that never reach extensions, reach the calling user's, arrive with the
   SDK's own field names, or aren't waited for by `flush()`; trying an
   extension on the app's own Graft surface, showing a veto as an error,
-  hiding a failed check or delivery, or not waiting for deliveries.
+  hiding a failed check or delivery, not waiting for deliveries, keeping
+  two clocks, leaving the app's capabilities out of Graft's GRAFT.md, or a
+  request that says the extension goes in the app; audit entries stamped
+  with the machine's clock instead of the surface's.
 
-The Python SDK keeps 123 such broken copies as a standing test
+The Python SDK keeps 127 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -759,6 +763,15 @@ MUST wait for `flush()` and add `Sent to extensions (audit.written)`: each
 delivery as `{ feature, entries, ok, result | error }`. A failed delivery
 marks the step failed; a step that throws after writing entries still shows
 them, with its error under `Failed`.
+
+The two surfaces share one clock: the sample copy's `now` follows its Graft
+surface's, so `--tick` (listed whether or not Graft's surface has scheduled
+events) moves both, and the steps after it run then. Graft's GRAFT.md lists
+the app's capabilities (name, does, scope, effect, input), since checks read
+them in `needs` and audit entries name them, and a feature installed with
+`--install` calls them. Over MCP, the tool descriptions say the server is
+already on Graft's surface, and `request_install`'s Markdown says the
+feature goes in "Graft's own surface on <app>, as an extension".
 
 ## Changes in 0.3
 

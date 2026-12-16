@@ -828,7 +828,11 @@
             "includes": [
               "graft try --extensions my-feature.js",
               "--install",
-              "--app-run"
+              "--app-run",
+              "## Capabilities in ",
+              "| `notes.list` |",
+              "| `notes.add` |",
+              "--tick"
             ]
           },
           "extensions": true
@@ -1209,6 +1213,60 @@
       "spec": "11, Trying extensions"
     },
     {
+      "name": "--tick moves the app's clock with Graft's, so audit entries and the extension agree on the time",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": "export const name = \"Clock\"; export const on = { \"audit.written\": async ({ entries }) => { const now = await graft.time.now(); await graft.storage.set({ key: \"same\", value: entries.every((e) => e.at === now.at) }); } }; export const commands = { same: () => graft.storage.get({ key: \"same\" }) };",
+          "extensions": true,
+          "args": [
+            "--install",
+            "{\"source\": \"export const name = \\\"Second\\\"; export const needs = [\\\"notes.list\\\"]; export const commands = { go: () => graft.notes.list({}) };\", \"grant\": [\"notes:read\"]}",
+            "--tick",
+            "2031-05-06T07",
+            "--app-run",
+            "{\"command\":\"go\"}",
+            "--run",
+            "same"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "--install"
+                },
+                {
+                  "step": "tick"
+                },
+                {
+                  "step": "--app-run",
+                  "ok": true
+                },
+                {
+                  "step": "run",
+                  "result": true
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
       "name": "--install and --app-run refuse what they don't take, naming the fix",
       "surface": {
         "devMode": {
@@ -1285,7 +1343,7 @@
       "spec": "11, Trying extensions"
     },
     {
-      "name": "graft mcp serves Graft's own surface: try with --install, and its guide",
+      "name": "graft mcp serves Graft's own surface: try with --install, its guide, and requests that say where the extension goes",
       "surface": {
         "devMode": {
           "user": "u",
@@ -1343,6 +1401,31 @@
           "includes": [
             "before.feature.install",
             "graft try --extensions"
+          ]
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };",
+                "why": "Keeps Plain out."
+              }
+            }
+          },
+          "extensions": true,
+          "includes": [
+            "Saved the request"
+          ]
+        },
+        {
+          "requests": true,
+          "includes": [
+            "install this feature in Graft's own surface on ",
+            ", as an extension"
           ]
         }
       ],

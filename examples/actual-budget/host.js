@@ -43,6 +43,7 @@ function fakeNtfy(sent) {
     const entry = { url, method: init.method ?? "GET", headers, body: init.body ?? null, authorized, status: 200 };
     sent.push(entry);
     const answer = (status, body) => ((entry.status = status), Response.json(body, { status }));
+    if (sent.down) return (entry.outage = true), answer(503, { code: 50301, http: 503, error: "service unavailable" });
     if (headers.authorization && !authorized) return answer(401, { code: 40101, http: 401, error: "unauthorized" });
     if (!/^[\w-]{1,64}$/.test(topic) || entry.method !== "POST") return answer(400, { code: 40001, http: 400, error: "invalid request" });
     return Response.json({ id: `n${sent.length}`, time: Math.floor(Date.now() / 1000), event: "message", topic, message: String(init.body ?? "") });
