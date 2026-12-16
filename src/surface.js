@@ -233,7 +233,7 @@ class Surface {
 
   /** The contract as Markdown (GRAFT.md), for people and coding agents. */
   describe() {
-    return renderGuide(this.contract, renderShape, this._extending ? { name: this._extending.name, capabilities: this._extending.contract.capabilities } : null);
+    return renderGuide(this.contract, renderShape, this._extending ? { name: this._extending.name, capabilities: this._extending.contract.capabilities, network: this._extending.contract.network, secrets: this._extending.contract.secrets } : null);
   }
 
   /**
@@ -473,7 +473,7 @@ class Surface {
     const kept = origin ? clip(origin, 500) : null;
     if (!record && this.extensions) {
       const label = clip(name ?? shape.name ?? "Untitled feature", 100);
-      const payload = installPayload(this, { user, name: label, hash, origin: kept, shape, granted, source });
+      const payload = installPayload(this, { user, name: label, hash, origin: kept, shape, granted, everything: grant.includes("*"), source });
       const checked = await this.extensions.before("feature.install", payload, { user: this.extensionsUser });
       this._onExtensions?.("feature.install", checked);
       const { vetoed } = checked;

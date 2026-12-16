@@ -14,7 +14,7 @@ export const AUDIT_BATCH = 100;
 export function graftDefinition(app) {
   return {
     name: "Graft",
-    about: `Graft's own surface on ${app.name}. Extensions are features installed here: they can check each feature before it's installed on ${app.name}, and receive ${app.name}'s audit log.`,
+    about: `Graft's own surface on ${app.name}. Extensions are features installed here: they can check each feature before it's installed on ${app.name}, and receive ${app.name}'s audit log. An extension runs as the user who installed it here, whatever triggered it: its storage is that user's in commands, events and checks alike.`,
     version: "0.3.0",
     capabilities: {
       "features.list": {
@@ -31,7 +31,7 @@ export function graftDefinition(app) {
     },
     before: {
       "feature.install": {
-        means: `A feature is about to be installed on ${app.name}. Payload: { user, name, hash, origin, needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, source }: scopes are the ones it uses, grant the ones the user is granting. Veto it with a reason the person installing it reads, naming what to change; say nothing to let it through.`,
+        means: `A feature is about to be installed on ${app.name}. Payload: { user, name, hash, origin, needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, source }: scopes are the ones it uses; grant the ones the user is granting, sorted, starting with "*" if they grant everything (every scope it stands for is listed too, never network domains or secrets); origin where the person installing it says the code came from, as they gave it (Graft doesn't check it), or null; effect read, write or destructive. Veto it with a reason the person installing it reads, naming what to change; say nothing to let it through.`,
         scope: "features:check",
       },
     },
@@ -135,7 +135,7 @@ async function extensionsDevMode(app) {
 }
 
 /** What before.feature.install's handlers see. */
-export function installPayload(app, { user, name, hash, origin, shape, granted, source }) {
+export function installPayload(app, { user, name, hash, origin, shape, granted, everything, source }) {
   const needs = shape.needs.map((n) => {
     const cap = app.capabilities[n];
     return { capability: n, scope: cap.scope ?? n, effect: cap.effect ?? "write" };
@@ -153,7 +153,7 @@ export function installPayload(app, { user, name, hash, origin, shape, granted, 
     origin,
     needs,
     scopes,
-    grant: [...granted].sort(),
+    grant: [...(everything ? ["*"] : []), ...granted].sort(),
     network: [...shape.network],
     secrets: [...shape.secrets],
     commands: shape.commands.map((c) => c.name),

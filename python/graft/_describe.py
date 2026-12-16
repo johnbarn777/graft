@@ -19,6 +19,8 @@ def _num(n) -> str:
 def render_guide(contract: dict, extend: dict | None = None) -> str:
     extending = extend["name"] if extend else None
     app_capabilities = extend["capabilities"] if extend else []
+    app_network = extend.get("network") or [] if extend else []
+    app_secrets = extend.get("secrets") or [] if extend else []
     name, about, version, spec = contract["name"], contract["about"], contract["version"], contract["spec"]
     capabilities, events, builtins, network = (
         contract["capabilities"], contract["events"], contract["builtins"], contract["network"])
@@ -107,7 +109,12 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
         f"\n## Capabilities in {extending}\n\n"
         + f"Features installed in {extending} call these. `before.feature.install` names the ones a feature needs, "
         "each with its scope and effect, and each audit entry names the one called. A feature you install with "
-        f"`--install` lists the ones it calls in `needs`, like any {extending} feature."
+        f"`--install` lists the ones it calls in `needs`, like any {extending} feature.\n\n"
+        + (f"Features in {extending} may use these network domains, granted as `net:<domain>`: {', '.join(app_network)}."
+           if app_network else f"Features in {extending} can't use the network.")
+        + (f" Secrets {extending} adds for them: " + ", ".join(f"`{s['name']}` (to {s['domain']})" for s in app_secrets)
+           + "." if app_secrets else "")
+        + f" {extending} refuses a feature that asks for others before your check sees it."
         + "\n\n| Capability | Does | Scope | Effect | Input |\n| --- | --- | --- | --- | --- |\n"
         + "\n".join(f"| `{c['name']}` | {c['does']} | `{c['scope']}` | {c['effect']} | {render_shape(c['input'])} |"
                     for c in app_capabilities) + "\n"

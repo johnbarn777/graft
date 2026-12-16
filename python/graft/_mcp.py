@@ -221,7 +221,9 @@ def _tool_list(host) -> list[dict]:
                            "what happened: graft try, as GRAFT.md describes it. code is the feature's source, what "
                            "you would save in my-feature.js. args is what follows the file on graft try's command "
                            f'line, one item per word, like ["Do the thing"{example}]. Leave code out to list '
-                           f"{app}'s own steps and sample data." + for_extensions,
+                           f"{app}'s own steps and sample data. The report comes as text and as JSON, and some "
+                           "clients show the JSON when the run works and the text when it fails: they are the same "
+                           "report." + for_extensions,
             "inputSchema": _object({
                 "code": {"type": "string", "description": "The feature's source code."},
                 "args": _strings("What follows the file on graft try's command line: steps and options, one per "

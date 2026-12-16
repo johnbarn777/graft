@@ -458,6 +458,52 @@ Left as they are:
   agent's one wasted call came from it.
 - UTC against the local time zone in `time.now`. It is documented.
 
+### A fresh agent writes an install check
+
+A second fresh agent (Opus 5.5) worked under the same conditions: only the
+tools of `graft mcp --extensions`. The owner's request had three rules, plus
+commands to manage the domain list and to see recent refusals:
+
+1. A feature that changes the budget must come from the household's reviewed
+   repository.
+2. Every domain a feature sends data to must be on the owner's list, which
+   starts with ntfy.sh.
+3. Nothing may be granted everything (`"*"`).
+
+**The run:** 7 turns, 4 `try` calls (3 of them ran its extension), 108
+seconds and $0.54. `request_install` succeeded first time.
+
+**The result,** `extensions/install-gate.js`, is kept unedited; its hash
+matches the request. It grants only `features:check`. A refusal lists every
+rule that failed, each with what to do instead, and each refusal is logged.
+It also refuses origins that only look like the repository, and `../` paths.
+
+**The independent check** in `verify.js` confirms that:
+
+- a read-only feature installs with an exact grant, and is refused when
+  granted `"*"`, with the exact grant to use instead;
+- the loan feature is refused with no origin, a look-alike origin or a
+  `../` origin, and installs from the reviewed repository;
+- an ntfy feature installs, is refused once the owner removes ntfy.sh, and
+  installs again once it is allowed;
+- all 5 refusals are logged, newest first, and only what passed is installed.
+
+**What the agent found, and what changed:**
+
+| Friction it reported | Fix |
+| --- | --- |
+| `"*"` was expanded before the check saw it, so "refuse `*`" had to become "refuse unused scopes". | The payload's `grant` keeps `"*"` first and still lists every scope it stands for. The agent's own `"*"` branch now fires, and the check tests that branch. |
+| Actual's allowed domains weren't in the guide, and Actual refused `evil.example` before the check ran. | Graft's GRAFT.md lists the domains and secrets the app allows, and says the app refuses others before any check sees them. |
+| `origin` wasn't described. | The guide says `origin` is what the installer gave, unchecked, or null. |
+| It wasn't said that effect is only read, write or destructive. | Now it is. |
+| Whose storage does a check use when "me" installs? | The guide says an extension runs as the user who installed it, so its storage is the same in commands, events and checks. |
+| Passing runs came back as JSON and failing ones as text. | The MCP client chooses which of the two forms to show. The try tool now says they are the same report. |
+
+Left as it is:
+
+- The scope a check needs (`features:check`) is in the before hooks table,
+  not in the install example. The agent found it there.
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

@@ -269,7 +269,7 @@ class Surface:
 
     def describe(self) -> str:
         """The contract as Markdown (GRAFT.md), for people and coding agents."""
-        return render_guide(self.contract, {"name": self._extending.name, "capabilities": self._extending.contract["capabilities"]}
+        return render_guide(self.contract, {"name": self._extending.name, **{k: self._extending.contract[k] for k in ("capabilities", "network", "secrets")}}
                             if getattr(self, "_extending", None) else None)
 
     # ── install ─────────────────────────────────────────────────────────────
@@ -534,7 +534,7 @@ class Surface:
         if record is None and self.extensions is not None:
             label = _clip(name or shape.get("name") or "Untitled feature", 100)
             payload = install_payload(self, user=user, name=label, hash=hash, origin=kept, shape=shape,
-                                      granted=granted, source=source)
+                                      granted=granted, everything="*" in grant, source=source)
             checked = await self.extensions.before("feature.install", payload, user=self.extensions_user)
             listener = getattr(self, "_on_extensions", None)
             if listener:

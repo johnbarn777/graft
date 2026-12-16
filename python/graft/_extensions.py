@@ -31,7 +31,9 @@ def graft_definition(app) -> dict:
     return {
         "name": "Graft",
         "about": f"Graft's own surface on {app.name}. Extensions are features installed here: they can check each "
-                 f"feature before it's installed on {app.name}, and receive {app.name}'s audit log.",
+                 f"feature before it's installed on {app.name}, and receive {app.name}'s audit log. An extension runs "
+                 "as the user who installed it here, whatever triggered it: its storage is that user's in commands, "
+                 "events and checks alike.",
         "version": "0.3.0",
         "capabilities": {
             "features.list": {
@@ -54,8 +56,12 @@ def graft_definition(app) -> dict:
             "feature.install": {
                 "means": f"A feature is about to be installed on {app.name}. Payload: {{ user, name, hash, origin, "
                          "needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, "
-                         "source }: scopes are the ones it uses, grant the ones the user is granting. Veto it with a "
-                         "reason the person installing it reads, naming what to change; say nothing to let it through.",
+                         "source }: scopes are the ones it uses; grant the ones the user is granting, sorted, "
+                         "starting with \"*\" if they grant everything (every scope it stands for is listed too, never "
+                         "network domains or secrets); origin where the person installing it says the code came from, "
+                         "as they gave it (Graft doesn't check it), or null; effect read, write or destructive. Veto it "
+                         "with a reason the person installing it reads, naming what to change; say nothing to let it "
+                         "through.",
                 "scope": "features:check",
             },
         },
@@ -203,7 +209,7 @@ async def _extensions_dev_mode(app) -> dict:
     return result
 
 
-def install_payload(app, *, user, name, hash, origin, shape, granted, source) -> dict:
+def install_payload(app, *, user, name, hash, origin, shape, granted, everything=False, source) -> dict:
     """What before.feature.install's handlers see."""
     needs = []
     for n in shape["needs"]:
@@ -222,7 +228,7 @@ def install_payload(app, *, user, name, hash, origin, shape, granted, source) ->
         "origin": origin,
         "needs": needs,
         "scopes": scopes,
-        "grant": sorted(granted),
+        "grant": sorted([*(["*"] if everything else []), *granted]),
         "network": list(shape["network"]),
         "secrets": list(shape["secrets"]),
         "commands": [c["name"] for c in shape["commands"]],

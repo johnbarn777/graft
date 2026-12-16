@@ -2,6 +2,8 @@
 export function renderGuide(contract, renderShape, extend = null) {
   const extending = extend?.name ?? null;
   const appCapabilities = extend?.capabilities ?? [];
+  const appNetwork = extend?.network ?? [];
+  const appSecrets = extend?.secrets ?? [];
   const { name, about, version, spec, capabilities, events, builtins, network, secrets = [], before = [], limits = null } = contract;
   const example = capabilities[0];
   const exampleCall = example ? `await graft.${example.name}(${Object.keys(example.input).length ? "{ /* … */ }" : ""})` : "null";
@@ -93,6 +95,8 @@ ${before.map((h) => `| \`before.${h.name}\` | ${h.means} | ${h.changes ? renderS
 ## Capabilities in ${extending}
 
 Features installed in ${extending} call these. \`before.feature.install\` names the ones a feature needs, each with its scope and effect, and each audit entry names the one called. A feature you install with \`--install\` lists the ones it calls in \`needs\`, like any ${extending} feature.
+
+${appNetwork.length ? `Features in ${extending} may use these network domains, granted as \`net:<domain>\`: ${appNetwork.join(", ")}.` : `Features in ${extending} can't use the network.`}${appSecrets.length ? ` Secrets ${extending} adds for them: ${appSecrets.map((s) => `\`${s.name}\` (to ${s.domain})`).join(", ")}.` : ""} ${extending} refuses a feature that asks for others before your check sees it.
 
 | Capability | Does | Scope | Effect | Input |
 | --- | --- | --- | --- | --- |

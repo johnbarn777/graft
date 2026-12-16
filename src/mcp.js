@@ -172,7 +172,7 @@ function toolList(host) {
     {
       name: "try",
       title: `Try a feature on ${app}'s sample data`,
-      description: `Try a feature on a fresh copy of ${app} with sample data, never the real app, and report what happened: graft try, as GRAFT.md describes it. code is the feature's source, what you would save in my-feature.js. args is what follows the file on graft try's command line, one item per word, like ["Do the thing"${first ? `, "--call", "${first}"` : ""}]. Leave code out to list ${app}'s own steps and sample data.${forExtensions}`,
+      description: `Try a feature on a fresh copy of ${app} with sample data, never the real app, and report what happened: graft try, as GRAFT.md describes it. code is the feature's source, what you would save in my-feature.js. args is what follows the file on graft try's command line, one item per word, like ["Do the thing"${first ? `, "--call", "${first}"` : ""}]. Leave code out to list ${app}'s own steps and sample data. The report comes as text and as JSON, and some clients show the JSON when the run works and the text when it fails: they are the same report.${forExtensions}`,
       inputSchema: object({
         code: { type: "string", description: "The feature's source code." },
         args: strings("What follows the file on graft try's command line: steps and options, one per item."),

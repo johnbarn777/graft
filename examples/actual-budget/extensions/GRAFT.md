@@ -1,6 +1,6 @@
 # Building features for Graft
 
-Graft's own surface on Actual Budget. Extensions are features installed here: they can check each feature before it's installed on Actual Budget, and receive Actual Budget's audit log.
+Graft's own surface on Actual Budget. Extensions are features installed here: they can check each feature before it's installed on Actual Budget, and receive Actual Budget's audit log. An extension runs as the user who installed it here, whatever triggered it: its storage is that user's in commands, events and checks alike.
 
 This file is the complete contract for writing features on Graft (surface version 0.3.0, graft/0.3).
 If you are a coding agent: everything you need is here. Do not guess at APIs not listed below.
@@ -99,11 +99,13 @@ These run before Graft does something, and can stop it or change it. Add a handl
 
 | Handler | What is about to happen | Can change | Scope |
 | --- | --- | --- | --- |
-| `before.feature.install` | A feature is about to be installed on Actual Budget. Payload: { user, name, hash, origin, needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, source }: scopes are the ones it uses, grant the ones the user is granting. Veto it with a reason the person installing it reads, naming what to change; say nothing to let it through. | nothing (veto only) | `features:check` |
+| `before.feature.install` | A feature is about to be installed on Actual Budget. Payload: { user, name, hash, origin, needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, source }: scopes are the ones it uses; grant the ones the user is granting, sorted, starting with "*" if they grant everything (every scope it stands for is listed too, never network domains or secrets); origin where the person installing it says the code came from, as they gave it (Graft doesn't check it), or null; effect read, write or destructive. Veto it with a reason the person installing it reads, naming what to change; say nothing to let it through. | nothing (veto only) | `features:check` |
 
 ## Capabilities in Actual Budget
 
 Features installed in Actual Budget call these. `before.feature.install` names the ones a feature needs, each with its scope and effect, and each audit entry names the one called. A feature you install with `--install` lists the ones it calls in `needs`, like any Actual Budget feature.
+
+Features in Actual Budget may use these network domains, granted as `net:<domain>`: ntfy.sh. Secrets Actual Budget adds for them: `ntfy` (to ntfy.sh). Actual Budget refuses a feature that asks for others before your check sees it.
 
 | Capability | Does | Scope | Effect | Input |
 | --- | --- | --- | --- | --- |

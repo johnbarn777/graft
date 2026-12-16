@@ -507,10 +507,11 @@ these mistakes, introduced on purpose, fails at least one case:
   extension on the app's own Graft surface, showing a veto as an error,
   hiding a failed check or delivery, not waiting for deliveries, keeping
   two clocks, leaving the app's capabilities out of Graft's GRAFT.md, or a
-  request that says the extension goes in the app; audit entries stamped
+  request that says the extension goes in the app, a check that never sees
+  `"*"`, or a guide without the app's network domains; audit entries stamped
   with the machine's clock instead of the surface's.
 
-The Python SDK keeps 127 such broken copies as a standing test
+The Python SDK keeps 129 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -721,6 +722,12 @@ checks of section 5 pass and before it's saved, the host MUST call
 
 `name` is the name the feature will have; `scopes` are the scopes it uses, as
 in section 10's install request, and `grant` the ones being granted, sorted.
+When the user grants `"*"`, `grant` MUST keep `"*"` (first) and also list
+every scope it stands for, so a check can refuse "everything" and still test
+for one scope. `origin` is as the person installing it gave it, unchecked,
+or `null`. An extension runs as the user who installed it on Graft's
+surface, whatever triggered it, so its storage is that user's in commands,
+events and checks alike.
 On a veto the install MUST fail with an error that names the extension and
 gives its reason, and nothing is installed or saved. A check that fails is
 skipped, as any before hook (section 7): `canGrant` stays the policy that
@@ -769,7 +776,8 @@ surface's, so `--tick` (listed whether or not Graft's surface has scheduled
 events) moves both, and the steps after it run then. Graft's GRAFT.md lists
 the app's capabilities (name, does, scope, effect, input), since checks read
 them in `needs` and audit entries name them, and a feature installed with
-`--install` calls them. Over MCP, the tool descriptions say the server is
+`--install` calls them; and the network domains and secrets the app allows,
+since the app refuses others before any check runs. Over MCP, the tool descriptions say the server is
 already on Graft's surface, and `request_install`'s Markdown says the
 feature goes in "Graft's own surface on <app>, as an extension".
 

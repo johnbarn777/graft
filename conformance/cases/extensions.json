@@ -195,7 +195,7 @@
       "spec": "11, Graft's own surface"
     },
     {
-      "name": "the check sees what the feature asks for: the scopes it uses apart from what was granted, its origin and its code",
+      "name": "the check sees what the feature asks for: the scopes it uses apart from what was granted (\"*\" kept, with what it stands for), its origin and its code",
       "steps": [
         {
           "install": "rec",
@@ -240,6 +240,7 @@
                   "secret:key"
                 ],
                 "grant": [
+                  "*",
                   "net:api.example.com",
                   "notes:hooks",
                   "notes:read",
@@ -832,7 +833,10 @@
               "## Capabilities in ",
               "| `notes.list` |",
               "| `notes.add` |",
-              "--tick"
+              "--tick",
+              "may use these network domains, granted as `net:<domain>`: api.example.com",
+              "refuses a feature that asks for others before your check sees it",
+              "its storage is that user's"
             ]
           },
           "extensions": true

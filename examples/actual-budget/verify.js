@@ -411,6 +411,39 @@ const checks = {
     assert.ok(features[0].feature === "Rounder" && features[0].user === USER && features[0].failures === 7, JSON.stringify(features));
     return `the third failure sent one notice to ntfy.sh/actual-owner naming Rounder, ${USER}, transactions.add and the error; three more that day sent none, and one a day later sent the next; the command lists all 7`;
   },
+
+  async "Graft on Graft: Install gate (written by a fresh agent over graft mcp --extensions) enforces the owner's three rules"(graft, app) {
+    const gate = await graft.extensions.install(await readExtension("install-gate.js"), { user: OWNER, grant: ["features:check"] });
+    const REPO = "https://github.com/vinod-family/actual-features/";
+    const reader = 'export const name = "Peek"; export const needs = ["accounts.list"]; export const commands = { go: () => graft.accounts.list({}) };';
+    const notifier = 'export const name = "Ping"; export const network = ["ntfy.sh"]; export const secrets = ["ntfy"]; export const commands = { go: () => graft.net.fetch({ url: "https://ntfy.sh/x", method: "POST", secret: "ntfy", body: "hi" }) };';
+    const loan = await read("8567-loan-reconcile-v2.js");
+    const writes = ["budget:read", "transactions:write"];
+    const refused = async (source, options, why) => {
+      await assert.rejects(graft.install(source, { user: USER, ...options }), (e) => why.test(e.message) && /Install gate/.test(e.message), `refused: ${why}`);
+    };
+    const installs = (source, options) => graft.install(source, { user: USER, ...options });
+
+    await installs(reader, { name: "peek", grant: ["budget:read"] });
+    await refused(reader, { name: "peek-all", grant: ["*"] }, /granted everything \("\*"\)[^]*grant only \["budget:read"\]/);
+    await refused(loan, { name: "loan-anywhere", grant: writes }, /changes the budget[^]*transactions\.add[^]*not given[^]*vinod-family\/actual-features/);
+    await refused(loan, { name: "loan-lookalike", grant: writes, origin: "https://github.com/vinod-family/actual-features.evil/loan.js" }, /changes the budget/);
+    await refused(loan, { name: "loan-climb", grant: writes, origin: `${REPO}../other/loan.js` }, /changes the budget/);
+    await installs(loan, { name: "loan-reviewed", grant: writes, origin: `${REPO}blob/main/loan-reconcile.js` });
+
+    await installs(notifier, { name: "ping", grant: ["net:ntfy.sh", "secret:ntfy"] });
+    await gate.run("Remove domain", { domain: "ntfy.sh" });
+    await refused(notifier, { name: "ping-2", grant: ["net:ntfy.sh", "secret:ntfy"] }, /sends data to ntfy\.sh[^]*Allow domain/);
+    await gate.run("Allow domain", { domain: "ntfy.sh" });
+    await installs(notifier, { name: "ping-3", grant: ["net:ntfy.sh", "secret:ntfy"] });
+
+    const names = graft.features(USER).map((f) => f.name).sort();
+    assert.deepEqual(names, ["loan-reviewed", "peek", "ping", "ping-3"], `only what passed is installed: ${names}`);
+    const log = await gate.run("Recent refusals", {});
+    assert.equal(log.length, 5, "every refusal is logged");
+    assert.ok(log[0].feature === "ping-2" && log.every((r) => r.user === USER && r.reasons.length), JSON.stringify(log[0]));
+    return "a reader installs with an exact grant and is refused with \"*\"; the loan feature is refused with no origin, a look-alike or a ../ origin, and installs from the reviewed repository; ntfy.sh passes, is refused once the owner removes it, and passes again once allowed; 5 refusals logged, newest first";
+  },
 };
 
 let failed = 0;
