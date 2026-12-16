@@ -58,6 +58,19 @@ test("graft mcp answers in order over stdio, and saves a request next to graft.d
   }
 });
 
+test("what the host prints goes to stderr, so it never breaks the protocol on stdout", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "graft-mcp-chatty-")));
+  try {
+    writeFileSync(join(dir, "graft.dev.js"), `console.log("loading the app");\nexport { default } from ${JSON.stringify(pathToFileURL(join(notes, "graft.dev.js")).href)};\n`);
+    const r = mcp(dir, [{ jsonrpc: "2.0", id: 1, method: "ping" }]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.answers, [{ jsonrpc: "2.0", id: 1, result: {} }]);
+    assert.match(r.stderr, /loading the app/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("graft mcp refuses to start without a developer mode, or with extra arguments, naming the fix", () => {
   const dir = mkdtempSync(join(tmpdir(), "graft-mcp-nodev-"));
   try {

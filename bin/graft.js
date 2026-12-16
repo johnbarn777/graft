@@ -65,6 +65,7 @@ async function main(argv) {
   }
   if (command === "mcp") {
     if (rest.length) throw new Error(`graft mcp takes no arguments but --host; remove ${rest[0]}`);
+    for (const level of ["log", "info", "debug"]) console[level] = (...args) => console.error(...args);
     const { host, file: hostPath } = await findHost(hostFile);
     if (typeof host.devMode !== "function") throw new Error(`${host.name} has no developer mode, so graft mcp has nothing to serve. Add devMode to surface({ ... })`);
     const folder = join(dirname(hostPath), REQUESTS);

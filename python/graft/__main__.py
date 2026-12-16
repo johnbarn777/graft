@@ -80,6 +80,7 @@ async def main(argv: list[str]) -> int:
     if command == "mcp":
         if rest:
             raise GraftError(f"graft mcp takes no arguments but --host; remove {rest[0]}")
+        protocol, sys.stdout = sys.stdout, sys.stderr
         host, host_path = find_host(host_file)
         if not callable(host.dev_mode):
             raise GraftError(f"{host.name} has no developer mode, so graft mcp has nothing to serve. Add dev_mode "
@@ -92,7 +93,7 @@ async def main(argv: list[str]) -> int:
             (folder / f"{made['slug']}.md").write_text(made["markdown"], "utf-8")
             return f"{folder / (made['slug'] + '.md')}, with the code next to it in {made['slug']}.js"
 
-        await serve_stdio(host, save)
+        await serve_stdio(host, save, output=protocol)
         return 0
     if command != "try":
         raise GraftError(f'Unknown command "{command}". Use graft try, graft new, graft guide or graft mcp')
