@@ -2,7 +2,7 @@
 
 Actual is an envelope budgeting app: every dollar of income is assigned to a category each month. All money amounts are integers in cents: -1250 means $12.50 spent, 300000 means $3,000.00 received. Dates are strings: days are "YYYY-MM-DD", months are "YYYY-MM". Actual stores no currency: show amounts with the symbol the user uses ($ in the sample budget). On-budget accounts feed the budget; off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.
 
-This file is the complete contract for writing features on Actual Budget (surface version 0.3.1, graft/0.3).
+This file is the complete contract for writing features on Actual Budget (surface version 0.3.2, graft/0.3).
 If you are a coding agent: everything you need is here. Do not guess at APIs not listed below.
 
 ## A feature is one JavaScript file

@@ -309,6 +309,77 @@
       "spec": "10, Over MCP"
     },
     {
+      "name": "try clips any value over 4,000 characters of JSON, keeping a list's first items and saying how to ask for less",
+      "spec": "10, Over MCP",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 30,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": [
+                  "export const name = \"Big\";",
+                  "export const commands = {",
+                  "  \"List\": async () => Array.from({ length: 1000 }, (_, i) => ({ n: i })),",
+                  "  \"Text\": async () => \"x\".repeat(5000),",
+                  "  \"Small\": async () => [1, 2, 3],",
+                  "};"
+                ],
+                "args": [
+                  "List",
+                  "--run",
+                  "Text",
+                  "--run",
+                  "Small"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "more of 1000 items not shown",
+            "Ask for less",
+            "The rest isn't shown",
+            "\"n\": 0"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false,
+                "structuredContent": {
+                  "ok": true,
+                  "steps": [
+                    {
+                      "step": "run",
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "step": "run",
+                      "command": "Text",
+                      "ok": true
+                    },
+                    {
+                      "step": "run",
+                      "command": "Small",
+                      "ok": true,
+                      "result": [
+                        1,
+                        2,
+                        3
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "try with no code lists the host's own steps and sample data",
       "surface": {
         "devMode": {

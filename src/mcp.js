@@ -15,6 +15,43 @@ const clip = (text, max) => (text.length > max ? text.slice(0, max) + "…" : te
 const object = (properties, required = []) => ({ type: "object", properties, ...(required.length && { required }), additionalProperties: false });
 const strings = (description) => ({ type: "array", items: { type: "string" }, description });
 
+/** The most of any one value try shows an agent, as JSON characters: an MCP client may refuse a bigger result. */
+export const SHOWN = 4000;
+
+/** A value cut to SHOWN characters of JSON, saying what was left out: a list keeps its first items whole. */
+export function clipValue(value) {
+  const text = JSON.stringify(value);
+  if (text === undefined || text.length <= SHOWN) return value;
+  const why = `${text.length.toLocaleString("en-US")} characters as JSON, over the ${SHOWN.toLocaleString("en-US")} try shows. Ask for less (a shorter date range, one account), or pick out what you need in a command.`;
+  if (Array.isArray(value)) {
+    const kept = [];
+    let size = 2;
+    for (const item of value) {
+      const length = (JSON.stringify(item) ?? "null").length + 1;
+      if (size + length > SHOWN) break;
+      kept.push(item);
+      size += length;
+    }
+    return [...kept, `… ${value.length - kept.length} more of ${value.length} items not shown: the list is ${why}`];
+  }
+  return `${text.slice(0, SHOWN)}… The rest isn't shown: this is ${why}`;
+}
+
+/** The report with every result, section and delivery clipped to what an agent's MCP client takes. */
+export function clipReport(report) {
+  const sections = (all) => all && Object.fromEntries(Object.entries(all).map(([k, v]) => [k, clipValue(v)]));
+  return {
+    ...report,
+    steps: report.steps.map((step) => ({
+      ...step,
+      ..."result" in step && { result: clipValue(step.result) },
+      ...step.sections && { sections: sections(step.sections) },
+      ...step.deliveries && { deliveries: step.deliveries.map((d) => ("result" in d ? { ...d, result: clipValue(d.result) } : d)) },
+    })),
+    ...report.sample && { sample: sections(report.sample) },
+  };
+}
+
 /** The file name a request is saved under: the feature's name in lowercase words joined by dashes. */
 export function slugOf(name) {
   return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "feature";
@@ -50,16 +87,16 @@ export function renderRequest(contract, request, slug) {
   const caps = new Map(contract.capabilities.map((c) => [c.name, c]));
   const hooks = new Map(contract.before.map((h) => [h.name, h]));
   const secrets = new Map(contract.secrets.map((s) => [s.name, s]));
-  const what = (scope) => {
-    if (scope.startsWith("net:")) return `sends requests to ${scope.slice(4)}`;
-    if (scope.startsWith("secret:")) return `has ${contract.name} add your ${scope.slice(7)} key to its requests to ${secrets.get(scope.slice(7)).domain}; it never sees the key`;
+  const lines = (scope) => {
+    if (scope.startsWith("net:")) return [`- \`${scope}\`: sends requests to ${scope.slice(4)}`];
+    if (scope.startsWith("secret:")) return [`- \`${scope}\`: has ${contract.name} add your ${scope.slice(7)} key to its requests to ${secrets.get(scope.slice(7)).domain}; it never sees the key`];
     const calls = request.needs.filter((n) => caps.get(n).scope === scope).map((n) => {
       const c = caps.get(n);
-      return `${n} (${c.effect}${c.approval ? ", asks you first each time" : ""}): ${c.does}`;
+      return `  - calls ${n} (${c.effect}${c.approval ? ", asks you first each time" : ""}): ${c.does}`;
     });
     const asks = request.events.filter((e) => e.startsWith("before.") && hooks.get(e.slice(7)).scope === scope)
-      .map((e) => `asked before ${e.slice(7)}: ${hooks.get(e.slice(7)).means}`);
-    return [...(calls.length ? [`calls ${calls.join("; ")}`] : []), ...asks].join("; ");
+      .map((e) => `  - is asked before ${e.slice(7)}: ${hooks.get(e.slice(7)).means}`);
+    return [`- \`${scope}\`, so that it:`, ...calls, ...asks];
   };
   const out = [
     `# Install request: ${request.name}`,
@@ -70,7 +107,7 @@ export function renderRequest(contract, request, slug) {
     "",
     "## Scopes to grant",
     "",
-    ...(request.grant.length ? request.grant.map((s) => `- \`${s}\`: ${what(s)}`) : ["It asks for no scopes."]),
+    ...(request.grant.length ? request.grant.flatMap(lines) : ["It asks for no scopes."]),
     "",
     "## What it adds",
     "",
@@ -171,7 +208,7 @@ export function mcpServer(host, { save }) {
     },
     async try(args) {
       const { code, args: rest = [] } = argumentsOf("try", args, { code: "string", args: "strings" });
-      const report = await tryFeature(host, code ?? null, rest);
+      const report = clipReport(await tryFeature(host, code ?? null, rest));
       return { content: [{ type: "text", text: renderReport(report) }], structuredContent: report, isError: !report.ok };
     },
     async request_install(args) {

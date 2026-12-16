@@ -31,6 +31,53 @@ def _strings(description: str) -> dict:
     return {"type": "array", "items": {"type": "string"}, "description": description}
 
 
+SHOWN = 4000  # the most of any one value try shows an agent, as JSON characters: an MCP client may refuse more
+
+
+def _json_text(value) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def clip_value(value):
+    """A value cut to SHOWN characters of JSON, saying what was left out: a list keeps its first items whole."""
+    text = _json_text(value)
+    if len(text) <= SHOWN:
+        return value
+    why = (f"{len(text):,} characters as JSON, over the {SHOWN:,} try shows. Ask for less (a shorter date range, one "
+           "account), or pick out what you need in a command.")
+    if isinstance(value, list):
+        kept, size = [], 2
+        for item in value:
+            length = len(_json_text(item)) + 1
+            if size + length > SHOWN:
+                break
+            kept.append(item)
+            size += length
+        return [*kept, f"… {len(value) - len(kept)} more of {len(value)} items not shown: the list is {why}"]
+    return f"{text[:SHOWN]}… The rest isn't shown: this is {why}"
+
+
+def clip_report(report: dict) -> dict:
+    """The report with every result, section and delivery clipped to what an agent's MCP client takes."""
+    def sections(all):
+        return {k: clip_value(v) for k, v in all.items()}
+
+    def step(s):
+        s = dict(s)
+        if "result" in s:
+            s["result"] = clip_value(s["result"])
+        if s.get("sections"):
+            s["sections"] = sections(s["sections"])
+        if s.get("deliveries"):
+            s["deliveries"] = [{**d, "result": clip_value(d["result"])} if "result" in d else d for d in s["deliveries"]]
+        return s
+
+    clipped = {**report, "steps": [step(s) for s in report["steps"]]}
+    if report.get("sample"):
+        clipped["sample"] = sections(report["sample"])
+    return clipped
+
+
 def slug_of(name: str) -> str:
     """The file name a request is saved under: the feature's name in lowercase words joined by dashes."""
     slug = re.sub(r"^-+|-+$", "", re.sub(r"[^a-z0-9]+", "-", str(name).lower()))
@@ -76,17 +123,17 @@ def render_request(contract: dict, request: dict, slug: str) -> str:
     hooks = {h["name"]: h for h in contract["before"]}
     secrets = {s["name"]: s for s in contract["secrets"]}
 
-    def what(scope: str) -> str:
+    def lines(scope: str) -> list[str]:
         if scope.startswith("net:"):
-            return f"sends requests to {scope[4:]}"
+            return [f"- `{scope}`: sends requests to {scope[4:]}"]
         if scope.startswith("secret:"):
-            return (f"has {contract['name']} add your {scope[7:]} key to its requests to "
-                    f"{secrets[scope[7:]]['domain']}; it never sees the key")
-        calls = [f"{n} ({caps[n]['effect']}{', asks you first each time' if caps[n]['approval'] else ''}): "
+            return [f"- `{scope}`: has {contract['name']} add your {scope[7:]} key to its requests to "
+                    f"{secrets[scope[7:]]['domain']}; it never sees the key"]
+        calls = [f"  - calls {n} ({caps[n]['effect']}{', asks you first each time' if caps[n]['approval'] else ''}): "
                  f"{caps[n]['does']}" for n in request["needs"] if caps[n]["scope"] == scope]
-        asks = [f"asked before {e[7:]}: {hooks[e[7:]]['means']}" for e in request["events"]
+        asks = [f"  - is asked before {e[7:]}: {hooks[e[7:]]['means']}" for e in request["events"]
                 if e.startswith("before.") and hooks[e[7:]]["scope"] == scope]
-        return "; ".join([*([f"calls {'; '.join(calls)}"] if calls else []), *asks])
+        return [f"- `{scope}`, so that it:", *calls, *asks]
 
     out = [
         f"# Install request: {request['name']}",
@@ -97,7 +144,7 @@ def render_request(contract: dict, request: dict, slug: str) -> str:
         "",
         "## Scopes to grant",
         "",
-        *([f"- `{s}`: {what(s)}" for s in request["grant"]] if request["grant"] else ["It asks for no scopes."]),
+        *([line for s in request["grant"] for line in lines(s)] if request["grant"] else ["It asks for no scopes."]),
         "",
         "## What it adds",
         "",
@@ -214,7 +261,7 @@ class McpServer:
 
     async def _try(self, args):
         args = _arguments_of("try", args, {"code": "string", "args": "strings"})
-        report = await try_feature(self.host, args.get("code"), args.get("args") or [])
+        report = clip_report(await try_feature(self.host, args.get("code"), args.get("args") or []))
         return {"content": [{"type": "text", "text": render_report(report)}], "structuredContent": report,
                 "isError": not report["ok"]}
 

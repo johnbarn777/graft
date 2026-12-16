@@ -61,7 +61,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
       "Dates are strings: days are \"YYYY-MM-DD\", months are \"YYYY-MM\". Actual stores no currency: show amounts with " +
       "the symbol the user uses ($ in the sample budget). On-budget accounts feed the budget; " +
       "off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.",
-    version: "0.3.1",
+    version: "0.3.2",
     schedule: true,
     timeZone,
     network: ["ntfy.sh"],
@@ -156,6 +156,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
         input: { accountId: "string", date: "string", amount: "number", payeeName: "string?", categoryId: "string?", notes: "string?", cleared: "boolean?" },
         run: async ({ accountId, date, amount, payeeName, categoryId, notes, cleared = true }) => {
           if (!Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
+          if (!(await actual.getAccounts()).some((a) => a.id === accountId)) throw new Error(`There's no account with id "${accountId}". Use an id from accounts.list`);
           const id = randomUUID();
           await actual.addTransactions(accountId, [{ id, date, amount, payee_name: payeeName, category: categoryId, notes, cleared }]);
           return { ok: true, id };

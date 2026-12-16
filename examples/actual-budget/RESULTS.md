@@ -341,6 +341,55 @@ the fix.
   - The feature was left as the agent wrote it: it still tags its rows in
     notes rather than keeping the ids `transactions.add` now returns.
 
+## Follow-up: developer mode over MCP
+
+`graft mcp` serves Actual's developer mode to an agent as an MCP server, with
+three tools: `guide`, `try` and `request_install`. To prove it, a separate
+Claude Code process (`claude -p`, Opus 5.5) was given only those three tools:
+no shell, no files and no web. Its prompt held the request text and nothing
+about Graft. It had to finish by asking a person to install its feature.
+
+| Request | Feature | Tool calls | Verified outcome | As the request asked? |
+| --- | --- | --- | --- | --- |
+| [#8567](https://github.com/actualbudget/actual/issues/8567) Loan interest from the balance, v2 | [8567-loan-reconcile-v2.js](features/8567-loan-reconcile-v2.js) | 8 in 1.6 minutes: guide, 6 tries (3 ran the feature; the third found a real bug that it fixed), request_install | With only the two scopes its request asked for (`budget:read`, `transactions:write`), one $72.03 interest charge makes the loan match the bank's balance. A rerun adds nothing. A balance below Actual's (a missing payment), an asset account or a wrong interest is refused, names the fix, and changes nothing. It also gives principal and interest since the last reconcile | The issue's "simpler option", yes: a Loan Reconcile command. Automatically after a sync, no: no event or capability carries the balance the bank reports |
+
+`request_install` saved `graft-requests/loan-reconcile.js` and `.md`. It
+asked for exactly the two scopes the feature uses, not the `"*"` it was tried
+with, and listed each call those scopes allow. One new independent check
+installs the saved code with just those scopes and passes (17 of 17 in all).
+
+**What it found (friction), and what was done:**
+
+- **A `--call` result too big for the MCP client.** Listing every
+  transaction came to 20,162 characters, and Claude Code refused it ("exceeds
+  maximum allowed tokens"). The agent had no file tools to read the saved
+  copy. Claude Code shows the agent `structuredContent` when a call works and
+  the text when it fails, so both must stay small. Fixed: the MCP `try` clips
+  any value over 4,000 characters of JSON. A list keeps its first items whole
+  and says how many more there are and how to ask for less, in both forms of
+  the result (SPEC 10, Over MCP).
+- **`transactions.add` took an account id that doesn't exist** and answered
+  `ok`. Fixed in Actual's surface (0.3.2): it names the problem and points to
+  `accounts.list`.
+- **Ids change between runs**, so the agent couldn't add a loan payment with
+  `--call` and wrote a throwaway "TEST pay" command instead. Fixed for Actual
+  with a developer-mode step, `--add-transaction`, that takes the account and
+  category by name, like `--add-account`. Passing one step's result to a
+  later step is still open in `graft try` itself.
+- **The request was hard to read.** Each scope's calls ran together on one
+  line. Now each call gets its own bullet under its scope.
+- **Not changed.**
+  - The sample "Car Loan" is on-budget, and its starting balance is dated
+    the day the copy is made, after its payments. Actual's `createAccount`
+    dates it that way. Changing the seed would change the data the other 16
+    checks were written against.
+  - A step meant to fail still fails the run. GRAFT.md already says so.
+  - The agent had to decide whether a command's `number` input means dollars
+    or cents. That choice belongs to the feature.
+
+Separately, before the run: if a host's code printed to stdout, it would
+break the MCP messages. Now everything a host prints goes to stderr.
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

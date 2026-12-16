@@ -50,7 +50,7 @@ test("graft mcp answers in order over stdio, and saves a request next to graft.d
     assert.equal(readFileSync(join(dir, "graft-requests", "todo-tagger.js"), "utf8"), tagger);
     const md = readFileSync(join(dir, "graft-requests", "todo-tagger.md"), "utf8");
     assert.match(md, /^# Install request: TODO tagger\n/);
-    assert.match(md, /- `notes:write`: calls notes\.update \(write\)/);
+    assert.match(md, /- `notes:write`, so that it:\n  - calls notes\.update \(write\)/);
     assert.match(md, /Why: Lists my TODOs\./);
     assert.equal(r.answers[4].error.code, -32700);
   } finally {

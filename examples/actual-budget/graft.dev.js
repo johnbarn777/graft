@@ -24,6 +24,30 @@ async function devMode() {
           return { "Account added": { name, offBudget, balance } };
         },
       },
+      "add-transaction": {
+        does: 'Add a transaction by account name, as the user would in Actual: --add-transaction \'{"account":"Car Loan","date":"2026-11-20","amount":45000,"payee":"Capital One"}\' (amount in cents; category, by name, only on on-budget accounts; notes)',
+        run: async ({ account, date, amount, payee, category, notes, ...rest } = {}) => {
+          const extra = Object.keys(rest);
+          if (extra.length) throw new Error(`--add-transaction takes account, date, amount, payee, category and notes, not ${extra.join(", ")}`);
+          const accounts = await actual.getAccounts();
+          const found = accounts.find((a) => a.name === account);
+          if (!found) throw new Error(`--add-transaction needs the name of an account in account. The accounts: ${accounts.map((a) => a.name).join(", ")}`);
+          if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('--add-transaction needs date as "YYYY-MM-DD"');
+          if (!Number.isInteger(amount)) throw new Error("--add-transaction needs amount, a whole number of cents: -4500 is $45.00 spent");
+          for (const [key, value] of Object.entries({ payee, category, notes })) {
+            if (value !== undefined && typeof value !== "string") throw new Error(`--add-transaction's ${key} should be a string`);
+          }
+          let categoryId;
+          if (category !== undefined) {
+            if (found.offbudget) throw new Error(`${account} is off-budget, so its transactions have no category. Leave category out`);
+            const categories = await actual.getCategories();
+            categoryId = categories.find((c) => c.name === category)?.id;
+            if (!categoryId) throw new Error(`There's no category named "${category}". The categories: ${categories.map((c) => c.name).join(", ")}`);
+          }
+          await actual.addTransactions(found.id, [{ date, amount, payee_name: payee, category: categoryId, notes, cleared: true }]);
+          return { "Transaction added": { account, date, amount, ...(payee && { payee }), ...(category && { category }), ...(notes && { notes }) } };
+        },
+      },
       sync: {
         does: "Run a bank sync of new card transactions: before.transactions.import, then transactions.imported",
         run: async () => {

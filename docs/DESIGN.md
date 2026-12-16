@@ -17,11 +17,11 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents) | `npm test`: 271 tests, 218 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 218 of 218; `python -m unittest discover -s python/tests`: 29 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents) | `npm test`: 273 tests, 219 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 219 of 219; `python -m unittest discover -s python/tests`: 29 tests |
 | Spec | `graft/0.3` draft, sections 1–10; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP | [SPEC.md](SPEC.md) |
-| Conformance suite | 218 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 218, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 167 of 167 for Node (ad hoc), 101 of 101 for Python (a standing test, `python/tests/test_mutations.py`) |
-| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), and one with `graft try` from GRAFT.md alone (#9362 v3) | `node examples/actual-budget/verify.js`: 16 of 16 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
+| Conformance suite | 219 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 219, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 170 of 170 for Node (ad hoc), 104 of 104 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2) | `node examples/actual-budget/verify.js`: 17 of 17 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
 
@@ -48,7 +48,9 @@ Commits so far, oldest first:
 - `graft new`, the feature template as a file;
 - a fresh-agent build of #9362 with `graft try` from GRAFT.md alone;
 - `graft try --call`, and the fixes for what that build found;
-- developer mode over MCP: `graft mcp`, with `request_install` for a person to approve.
+- developer mode over MCP: `graft mcp`, with `request_install` for a person to approve;
+- what a host prints goes to stderr in `graft mcp`;
+- a fresh agent builds #8567 over `graft mcp` alone, and the fixes for what it found.
 
 ## 2. Code map
 
@@ -375,14 +377,25 @@ developer mode as an MCP server over stdio, with no SDK dependency: JSON-RPC
   option was needed: `save` is the command line's, and the conformance
   runners pass their own.
 - **Evidence.**
-  - `cases/mcp.json` has 13 cases, each failing against at least one of 16
+  - `cases/mcp.json` has 14 cases, each failing against at least one of 19
     broken Node copies.
-  - There are 16 more Python mutations, 101 in all.
+  - There are 19 more Python mutations, 104 in all.
   - `test/mcp.test.js` drives the real command over stdio.
   - A parity test checks that both CLIs answer a 15-message session the same
     way, byte for byte, and write the same files.
+  - A fresh Claude Code process with only the three tools built Actual #8567
+    (v2) and filed its request, in 8 calls and 1.6 minutes. The saved code
+    passes an independent check with just the two scopes it asked for
+    (RESULTS.md).
+- **What that build changed.**
+  - `try` clips any value over 4,000 characters of JSON. A list of every
+    transaction had overflowed Claude Code's limit for a tool result.
+  - The request lists each call as a bullet under its scope.
+  - Actual 0.3.2: `transactions.add` refuses an unknown account id, and
+    developer mode gained `--add-transaction`, which takes names.
 - **Still open.**
-  - No fresh agent has yet used it through a real MCP client.
+  - A step can't use an earlier step's result (ids change between runs).
+    Actual works around it with steps that take names.
   - The request is a file. A host with its own inbox would watch the folder,
     or call `requestOf` itself.
   - Serving the real app over MCP, with a person's sign-in, stays in phase 9.

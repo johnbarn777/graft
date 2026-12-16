@@ -495,10 +495,11 @@ these mistakes, introduced on purpose, fails at least one case:
 - an MCP server whose `request_install` installs on the host's own surface,
   asks for the scopes it was tried with instead of the ones it uses, or
   leaves out a before hook's, a domain's or a secret's; that acts on a
-  notification, ignores `args`, hides a failed try, or accepts unknown
-  arguments.
+  notification, ignores `args`, hides a failed try, accepts unknown
+  arguments, or doesn't clip a big result, keeps none of a clipped list, or
+  doesn't say how to ask for less.
 
-The Python SDK keeps 101 such broken copies as a standing test
+The Python SDK keeps 104 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -614,7 +615,13 @@ The server MUST:
   - `try` `{ code?, args? }`: `graft try` with `code` as the feature's source
     and `args` as what follows the file on the command line. The result is the
     report as text and as `structuredContent`, and `isError` is `true` when the
-    run failed. With no `code`, the host's steps and sample data;
+    run failed. With no `code`, the host's steps and sample data. Any value
+    (a step's result, a host step's section, a delivery's result, a sample
+    section) longer than 4,000 characters as JSON is clipped in both forms, so
+    an MCP client doesn't refuse the result. A list keeps its first items
+    whole and ends with a note of how many more there are; anything else
+    becomes the start of its JSON text. Either way, the note says how to ask
+    for less;
   - `request_install` `{ code, grant?, why? }`: install the feature on a
     developer-mode surface for the sample user with `grant` (default `["*"]`)
     to check it, then hand the host's `save` the request below. It MUST NOT

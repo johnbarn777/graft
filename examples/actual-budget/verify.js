@@ -107,6 +107,26 @@ const checks = {
     return "added one $305.70 interest charge; loan matches lender; rerun added nothing";
   },
 
+  async "8567 v2: Loan Reconcile, with only the scopes its install request asked for (built over graft mcp, no files)"(graft) {
+    const f = await graft.install(await read("8567-loan-reconcile-v2.js"), { user: USER, grant: ["budget:read", "transactions:write"] });
+    const owed = -(await balance("Car Loan"));
+    const bank = (owed + 7203) / 100;
+    const before = new Set((await all()).map((t) => t.id));
+    const count = before.size;
+    await f.run("Loan Reconcile", { account: "Car Loan", balance: bank, interest: 72.03 });
+    assert.equal(await balance("Car Loan"), -(owed + 7203), "the loan matches the bank");
+    const added = (await all()).filter((t) => !before.has(t.id));
+    assert.equal(added.length, 1, "one transaction");
+    assert.equal(added[0].amount, -7203, "of $72.03 interest");
+    await f.run("Loan Reconcile", { account: "car loan", balance: bank });
+    assert.equal((await all()).length, count + 1, "rerun adds nothing");
+    await assert.rejects(f.run("Loan Reconcile", { account: "Car Loan", balance: bank - 10 }), /less/, "a lower balance means a missing payment");
+    await assert.rejects(f.run("Loan Reconcile", { account: "Car", balance: 1 }), /isn't a loan/, "an asset isn't a loan");
+    await assert.rejects(f.run("Loan Reconcile", { account: "Car Loan", balance: bank + 1, interest: 50 }), /needs \$1\.00 of interest/, "a wrong interest names the right one");
+    assert.equal((await all()).length, count + 1, "refusals change nothing");
+    return "with budget:read and transactions:write only: one $72.03 interest charge; loan matches the bank; rerun adds nothing; a lower balance, an asset or a wrong interest is refused and changes nothing";
+  },
+
   async "8768 learn payees from imported names: its payee merge waits for a yes (Graft 0.3, approval)"(graft, app) {
     await graft.install(await read("8768-payee-learning.js"), { user: USER, grant: ["*"] });
     const { deliveries } = await app.bankSync();
