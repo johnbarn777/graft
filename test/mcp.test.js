@@ -80,7 +80,7 @@ test("graft mcp refuses to start without a developer mode, or with extra argumen
     assert.match(none.stderr, /Plain has no developer mode, so graft mcp has nothing to serve\. Add devMode/);
     const extra = mcp(notes, [], ["--frob"]);
     assert.equal(extra.status, 1);
-    assert.match(extra.stderr, /graft mcp takes no arguments but --host; remove --frob/);
+    assert.match(extra.stderr, /graft mcp takes no arguments but --host and --extensions; remove --frob/);
     assert.equal(existsSync(join(dir, "graft-requests")), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });

@@ -49,8 +49,10 @@ Exit code 1 if anything failed: install, a step, or the app's own check of its s
 graft try                      list the app's own steps and its sample data
 graft new <feature.js>         write GRAFT.md's feature template to a new file, ready to try
 graft guide                    print the app's GRAFT.md
-graft guide --extensions       print Graft's own surface's GRAFT.md, for writing extensions
-graft mcp                      serve guide, try and request_install to an agent over MCP (stdio)"""
+graft mcp                      serve guide, try and request_install to an agent over MCP (stdio)
+
+Add --extensions to any of these to work on Graft's own surface on the app, for extensions:
+its guide, its template, and --install and --app-run steps that show what reaches them."""
 
 
 async def open_dev_mode(host) -> dict:
@@ -90,7 +92,8 @@ def new_feature(host, file: str) -> dict:
     def quote(a):
         return a if re.fullmatch(r"[\w./:-]+", a, re.ASCII) else f'"{a}"'
 
-    return {"name": name, "source": source, "args": args, "next": "graft try " + " ".join(quote(a) for a in [file, *args])}
+    return {"name": name, "source": source, "args": args, "next": "graft try " + ("--extensions " if getattr(host, "_extending", None) else "")
+            + " ".join(quote(a) for a in [file, *args])}
 
 
 def parse_try_args(args, actions=None) -> dict:

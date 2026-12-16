@@ -489,7 +489,7 @@ async def run_case(c, make_surface=graft.surface):
                 code = "\n".join(step["try"]) if isinstance(step["try"], list) else step["try"]
                 devmode = importlib.import_module(make_surface.__module__.rsplit(".", 1)[0] + "._devmode")
                 problem = check_outcome(step.get("expect"),
-                                        await attempt(lambda: devmode.try_feature(s, code, step.get("args", []))))
+                                        await attempt(lambda: devmode.try_feature(at, code, step.get("args", []))))
             elif kind == "new":
                 devmode = importlib.import_module(make_surface.__module__.rsplit(".", 1)[0] + "._devmode")
 
@@ -499,7 +499,7 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(step.get("expect"), await attempt(made))
             elif kind == "mcp":
                 mcp = importlib.import_module(package + "._mcp")
-                outcome = await attempt(lambda: mcp.mcp_server(s, save).handle(mcp_line(step["mcp"])))
+                outcome = await attempt(lambda: mcp.mcp_server(at, save).handle(mcp_line(step["mcp"])))
                 problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text_of(outcome.get("value")))
             elif kind == "requests":
                 problem = check_outcome(expect, {"value": requests}) or missing_text(

@@ -797,6 +797,556 @@
         }
       ],
       "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "Graft's own surface has a developer mode when the app has one, and its GRAFT.md says to try with --extensions",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "contract": true,
+          "extensions": true,
+          "expect": {
+            "resultMatches": {
+              "devMode": true
+            }
+          }
+        },
+        {
+          "describe": {
+            "includes": [
+              "graft try --extensions my-feature.js",
+              "--install",
+              "--app-run"
+            ]
+          },
+          "extensions": true
+        },
+        {
+          "describe": {
+            "excludes": [
+              "--extensions",
+              "--app-run"
+            ]
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
+      "name": "graft try on Graft's surface tries as the extensions user and lists its two steps before the app's own",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": null,
+          "extensions": true,
+          "expect": {
+            "resultMatches": {
+              "user": "admin",
+              "steps": [
+                {
+                  "step": "--install"
+                },
+                {
+                  "step": "--app-run"
+                },
+                {
+                  "step": "--sync"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
+      "name": "--install shows a check's veto as a refusal with its reason, and the run is ok",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };",
+          "extensions": true,
+          "args": [
+            "--install",
+            "{\"source\": \"export const name = \\\"Plain\\\"; export const commands = { hi: () => \\\"hi\\\" };\"}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "user": "admin",
+              "feature": {
+                "name": "Gate",
+                "events": [
+                  "before.feature.install"
+                ]
+              },
+              "steps": [
+                {
+                  "step": "--install",
+                  "ok": true,
+                  "sections": {
+                    "Refused": {
+                      "by": "Gate",
+                      "reason": "No Plain here: use notes:read only"
+                    },
+                    "Checked by (before.feature.install)": [
+                      {
+                        "feature": "Gate",
+                        "ok": true,
+                        "veto": "No Plain here: use notes:read only"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
+      "name": "--install shows a check that failed, and the run fails, though the feature is installed",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": "export const name = \"Broken\"; export const on = { \"before.feature.install\": () => { throw new Error(\"oops\"); } };",
+          "extensions": true,
+          "args": [
+            "--install",
+            "{\"source\": \"export const name = \\\"Plain\\\"; export const commands = { hi: () => \\\"hi\\\" };\", \"grant\": []}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "--install",
+                  "ok": false,
+                  "sections": {
+                    "Installed": {
+                      "name": "Plain",
+                      "commands": [
+                        "hi"
+                      ]
+                    },
+                    "Checked by (before.feature.install)": [
+                      {
+                        "feature": "Broken",
+                        "ok": false
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
+      "name": "--app-run runs an installed feature's command, and the step shows what reached audit.written",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": "export const name = \"Exporter\"; export const on = { \"audit.written\": async ({ entries, dropped }) => { const was = (await graft.storage.get({ key: \"got\" })) ?? []; await graft.storage.set({ key: \"got\", value: [...was, ...entries.map((e) => ({ capability: e.capability, user: e.user, feature: e.feature, ok: e.ok, hash: typeof e.featureHash === \"string\" && e.featureHash.startsWith(\"sha256:\"), id: typeof e.featureId === \"string\" && e.featureId.length > 0, ms: typeof e.ms === \"number\" }))] }); await graft.storage.set({ key: \"dropped\", value: ((await graft.storage.get({ key: \"dropped\" })) ?? 0) + dropped }); } }; export const commands = { got: () => graft.storage.get({ key: \"got\" }), dropped: () => graft.storage.get({ key: \"dropped\" }) };",
+          "extensions": true,
+          "args": [
+            "--install",
+            "{\"source\": \"export const name = \\\"Second\\\"; export const needs = [\\\"notes.list\\\"]; export const commands = { go: () => graft.notes.list({}) };\", \"grant\": [\"notes:read\"]}",
+            "--app-run",
+            "{\"command\":\"go\"}",
+            "--run",
+            "got"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "--install",
+                  "ok": true
+                },
+                {
+                  "step": "--app-run",
+                  "ok": true,
+                  "sections": {
+                    "Second: go": [
+                      "a"
+                    ],
+                    "Sent to extensions (audit.written)": [
+                      {
+                        "feature": "Exporter",
+                        "entries": 1,
+                        "ok": true
+                      }
+                    ]
+                  }
+                },
+                {
+                  "step": "run",
+                  "command": "got",
+                  "ok": true,
+                  "result": [
+                    {
+                      "capability": "notes.list",
+                      "user": "u",
+                      "feature": "Second",
+                      "ok": true,
+                      "hash": true,
+                      "id": true,
+                      "ms": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
+      "name": "a delivery to the extension that fails fails its step, whether the app's command failed or worked",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": "export const name = \"Picky\"; export const on = { \"audit.written\": () => { throw new Error(\"intake down\"); } };",
+          "extensions": true,
+          "args": [
+            "--install",
+            "{\"source\": \"export const name = \\\"Bad\\\"; export const needs = [\\\"notes.add\\\"]; export const commands = { bad: async () => { await graft.notes.add({ text: 1 }); } };\", \"grant\": [\"notes:write\"]}",
+            "--install",
+            "{\"source\": \"export const name = \\\"Second\\\"; export const needs = [\\\"notes.list\\\"]; export const commands = { go: () => graft.notes.list({}) };\", \"grant\": [\"notes:read\"]}",
+            "--app-run",
+            "{\"command\":\"bad\"}",
+            "--app-run",
+            "{\"command\":\"go\"}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "--install",
+                  "ok": true
+                },
+                {
+                  "step": "--install",
+                  "ok": true
+                },
+                {
+                  "step": "--app-run",
+                  "ok": false,
+                  "sections": {
+                    "Sent to extensions (audit.written)": [
+                      {
+                        "feature": "Picky",
+                        "entries": 1,
+                        "ok": false,
+                        "error": "intake down"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "step": "--app-run",
+                  "ok": false,
+                  "sections": {
+                    "Second: go": [
+                      "a"
+                    ],
+                    "Sent to extensions (audit.written)": [
+                      {
+                        "feature": "Picky",
+                        "entries": 1,
+                        "ok": false,
+                        "error": "intake down"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
+      "name": "trying an extension touches neither the app nor its Graft surface",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": "export const name = \"Lister\"; export const needs = [\"features.list\"]; export const commands = { list: () => graft.features.list({ user: \"u\" }) };",
+          "extensions": true,
+          "args": [
+            "--install",
+            "{\"source\": \"export const name = \\\"Plain\\\"; export const commands = { hi: () => \\\"hi\\\" };\", \"name\": \"P\"}",
+            "--run",
+            "list"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "--install"
+                },
+                {
+                  "step": "run",
+                  "result": [
+                    {
+                      "name": "P"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "features.list"
+            },
+            "count": 0
+          },
+          "extensions": true
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
+      "name": "--install and --app-run refuse what they don't take, naming the fix",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };",
+          "extensions": true,
+          "args": [
+            "--install",
+            "{\"grant\":[\"*\"]}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "--install",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "try": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };",
+          "extensions": true,
+          "args": [
+            "--install",
+            "{\"source\": \"export const name = \\\"Plain\\\"; export const commands = { hi: () => \\\"hi\\\" };\", \"extra\": 1}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "--install",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "try": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };",
+          "extensions": true,
+          "args": [
+            "--app-run",
+            "{\"command\":\"nope\"}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false,
+              "steps": [
+                {
+                  "step": "--app-run",
+                  "ok": false
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "spec": "11, Trying extensions"
+    },
+    {
+      "name": "graft mcp serves Graft's own surface: try with --install, and its guide",
+      "surface": {
+        "devMode": {
+          "user": "u",
+          "actions": {
+            "sync": {
+              "does": "Sync.",
+              "returns": {
+                "Synced": 1
+              }
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };",
+                "args": [
+                  "--install",
+                  "{\"source\": \"export const name = \\\"Plain\\\"; export const commands = { hi: () => \\\"hi\\\" };\"}"
+                ]
+              }
+            }
+          },
+          "extensions": true,
+          "includes": [
+            "Refused",
+            "No Plain here"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {}
+            }
+          },
+          "extensions": true,
+          "includes": [
+            "before.feature.install",
+            "graft try --extensions"
+          ]
+        }
+      ],
+      "spec": "11, Trying extensions"
     }
   ]
 }

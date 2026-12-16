@@ -151,7 +151,7 @@ the alias given in `install`.
 | `requests: true, includes?` | What `request_install` handed the host's `save` so far, in the case: a list of `{ slug, source, request, markdown }`. `includes` lists words the Markdown must contain. |
 | `flush: true` | Wait for `flush()`: every audit entry so far has reached the extensions. |
 
-A step with `extensions: true` acts on Graft's own surface (`app.extensions`) instead of the app's: `install`, `secret`, `mark`, `audit`, `describe` and `contract`. A feature installed there is then run by its alias like any other.
+A step with `extensions: true` acts on Graft's own surface (`app.extensions`) instead of the app's: `install`, `secret`, `mark`, `audit`, `describe`, `contract`, `try` and `mcp`. A feature installed there is then run by its alias like any other.
 
 **Expectations**
 

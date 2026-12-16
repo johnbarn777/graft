@@ -16,7 +16,7 @@ def _num(n) -> str:
     return str(int(n)) if float(n).is_integer() else repr(float(n))
 
 
-def render_guide(contract: dict) -> str:
+def render_guide(contract: dict, extending: str | None = None) -> str:
     name, about, version, spec = contract["name"], contract["about"], contract["version"], contract["spec"]
     capabilities, events, builtins, network = (
         contract["capabilities"], contract["events"], contract["builtins"], contract["network"])
@@ -45,18 +45,37 @@ def render_guide(contract: dict) -> str:
     )
     host_try = [e for e in events if not e["name"].startswith("every.")]
     time_try = [e for e in events if e["name"].startswith("every.")]
-    try_note = (
-        "\n## Trying a feature\n\n"
+    try_cmd = "graft try --extensions" if extending else "graft try"
+    home = extending or name
+    intro = (
+        f"{extending} has a developer mode, and `graft try --extensions` tries extensions in it: it installs yours on "
+        f"Graft's surface over a fresh copy of {extending} with sample data, as {extending}'s owner, runs the steps you "
+        "give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand "
+        "the extension over." if extending else
         f"{name} has a developer mode: `graft try` installs your feature on a fresh copy of {name} with sample data, "
         "runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every "
-        "change before you hand the feature over.\n\n"
-        "- `graft new my-feature.js` writes the template above to a new file, ready to try.\n"
-        f"- `graft try` lists {name}'s own steps (such as a sync) and an overview of its sample data.\n"
-        "- `graft try my-feature.js` installs it and lists its commands and events.\n"
-        "- `graft try my-feature.js \"Do the thing\" '{\"note\":\"hi\"}'` runs a command with JSON input. A command named "
-        "this way must come right after the file; anywhere else, use `--run`.\n"
+        "change before you hand the feature over.")
+    lists = (f"the steps you can use ({extending}'s own, such as a sync, and two for extensions) and an overview of "
+             f"{extending}'s sample data" if extending else
+             f"{name}'s own steps (such as a sync) and an overview of its sample data")
+    try_note = (
+        "\n## Trying a feature\n\n"
+        f"{intro}\n\n"
+        f"- `{'graft new --extensions' if extending else 'graft new'} my-feature.js` writes the template above to a "
+        "new file, ready to try.\n"
+        f"- `{try_cmd}` lists {lists}.\n"
+        f"- `{try_cmd} my-feature.js` installs it and lists its commands and events.\n"
+        f"- `{try_cmd} my-feature.js \"Do the thing\" '{{\"note\":\"hi\"}}'` runs a command with JSON input. A command "
+        "named this way must come right after the file; anywhere else, use `--run`.\n"
         "- `--run \"Command\" ['{...}']` runs another command. Steps run in the order given, all on the same sample "
         "data, so one run can set up, act and check.\n"
+        + (f"- `--install '{{\"file\":\"other.js\"}}'` installs a feature in {extending} for its sample user, so your "
+           "`before.feature.install` handler runs: the step shows whether it was installed or refused, and each "
+           "check's answer. Pass the code as `\"source\"` instead of a file, and `\"grant\"` (default `[\"*\"]`) or "
+           "`\"origin\"` as the person installing it would.\n"
+           "- `--app-run '{\"command\":\"Do the thing\",\"input\":{}}'` runs a command of a feature `--install` "
+           "installed, as the sample user. Its calls go to `audit.written`, and each step shows what reached your "
+           "extension.\n" if extending else "")
         + (f"- `--call {capabilities[0]['name']} ['{{...}}']` calls one of {name}'s capabilities as the sample user "
            f"would in {name} itself, with no grant or approval. "
            "Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature "
@@ -75,7 +94,7 @@ def render_guide(contract: dict) -> str:
         "`--grant \"*,net:<domain>,secret:<name>\"`. `--json` prints the same report as JSON, and "
         f"`--give-back \"why\"` prints your feature as a proposal for {name}'s maintainers. Run `graft` as `npx graft` "
         "in a Node app and `python -m graft` in a Python one, in the folder with "
-        f"{name}'s `graft.dev.js` or `graft.dev.py`.\n"
+        f"{home}'s `graft.dev.js` or `graft.dev.py`.\n"
         if contract.get("devMode") else ""
     )
     example = capabilities[0] if capabilities else None

@@ -177,6 +177,11 @@ class NodeParity(unittest.TestCase):
              "notes.nope", "--call", "notes.update", '{"id":"n1","title":"Renamed"}', "--run", "Show my TODOs",
              "--call", "notes.get", '{"id":"n1"}'],
             ["guide"],
+            ["guide", "--extensions"],
+            ["try", "--extensions"],
+            ["try", "--extensions", "extensions/reviewed-writes.js", "--install", '{"file":"features/todo-tagger.js"}',
+             "--install", '{"file":"features/nosy.js"}', "--app-run", '{"command":"Read Bo\'s notes"}', "--json"],
+            ["try", "--extensions", "extensions/reviewed-writes.js", "--install", '{"file":"nowhere.js"}'],
         ]
         for args in runs:
             with self.subTest(args=args):

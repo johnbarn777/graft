@@ -183,6 +183,7 @@ class Surface {
       }
       this.extensionsUser = user;
       this.extensions = new Surface({ ...graftDefinition(this), fetch: this.fetchImpl, now: this.now, ...options });
+      this.extensions._extending = this.name;
     }
     if (schedule) {
       this.#clock = setInterval(() => this.tick().catch(() => {}), 60_000);
@@ -232,7 +233,7 @@ class Surface {
 
   /** The contract as Markdown (GRAFT.md), for people and coding agents. */
   describe() {
-    return renderGuide(this.contract, renderShape);
+    return renderGuide(this.contract, renderShape, this._extending ?? null);
   }
 
   /**
@@ -473,7 +474,9 @@ class Surface {
     if (!record && this.extensions) {
       const label = clip(name ?? shape.name ?? "Untitled feature", 100);
       const payload = installPayload(this, { user, name: label, hash, origin: kept, shape, granted, source });
-      const { vetoed } = await this.extensions.before("feature.install", payload, { user: this.extensionsUser });
+      const checked = await this.extensions.before("feature.install", payload, { user: this.extensionsUser });
+      this._onExtensions?.("feature.install", checked);
+      const { vetoed } = checked;
       if (vetoed) {
         sandbox.dispose();
         throw new Error(`${label} wasn't installed: the "${vetoed.feature}" extension refused it: ${vetoed.reason}`);
@@ -653,7 +656,8 @@ class Surface {
       const entries = this.#auditQueue.splice(0, AUDIT_BATCH);
       const dropped = this.#auditDropped;
       this.#auditDropped = 0;
-      await this.extensions.emit("audit.written", { entries, dropped }, { user: this.extensionsUser }).catch(() => {});
+      const deliveries = await this.extensions.emit("audit.written", { entries, dropped }, { user: this.extensionsUser }).catch(() => []);
+      this._onExtensions?.("audit.written", deliveries.map((d) => ({ ...d, entries: entries.length })));
     }
     this.#exporting = null;
   }

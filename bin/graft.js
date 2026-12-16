@@ -5,7 +5,8 @@
 //   graft try                                  list the app's own steps and its sample data
 //   graft new <feature.js>                     write GRAFT.md's feature template to a new file
 //   graft guide                                print the app's GRAFT.md
-//   graft guide --extensions                   print Graft's own surface's GRAFT.md, for writing extensions
+//
+// Add --extensions to any of them to work on Graft's own surface on the app instead, for extensions.
 //   graft mcp                                  serve guide, try and request_install to an agent over MCP (stdio)
 //
 // The app is found through graft.dev.js, in this folder or one above (or --host <file>):
@@ -19,7 +20,13 @@ import { serveStdio } from "../src/mcp.js";
 const DEV_FILE = "graft.dev.js";
 const REQUESTS = "graft-requests";
 
-async function findHost(explicit) {
+/** Graft's own surface on the app, for --extensions. */
+function extensionsOf(host) {
+  if (!host.extensions) throw new Error(`${host.name} has no extensions, so there's no Graft surface to work on. Add extensions: { user } to surface({ ... })`);
+  return host.extensions;
+}
+
+async function findHostIn(explicit, extensions = false) {
   let path = explicit && resolve(explicit);
   if (!path) {
     for (let dir = process.cwd(); ; dir = dirname(dir)) {
@@ -36,9 +43,10 @@ async function findHost(explicit) {
     throw new Error(`${path} didn't load: ${error.message}`);
   });
   const isSurface = (v) => typeof v?.install === "function" && typeof v?.describe === "function";
-  if (isSurface(module.default)) return { host: module.default, file: path };
+  const pick = (host) => ({ host: extensions ? extensionsOf(host) : host, file: path });
+  if (isSurface(module.default)) return pick(module.default);
   const found = Object.values(module).filter(isSurface);
-  if (found.length === 1) return { host: found[0], file: path };
+  if (found.length === 1) return pick(found[0]);
   throw new Error(`${path} should export the app's surface as its default export (export default surface({ ..., devMode }))`);
 }
 
@@ -46,18 +54,17 @@ async function main(argv) {
   const [command, ...rest] = argv;
   const hostAt = rest.indexOf("--host");
   const hostFile = hostAt === -1 ? undefined : rest.splice(hostAt, 2)[1];
+  const extensionsAt = rest.indexOf("--extensions");
+  const extensions = extensionsAt !== -1;
+  if (extensions) rest.splice(extensionsAt, 1);
+  const findHost = (file) => findHostIn(file, extensions);
   if (!command || command === "help" || command === "--help" || rest.includes("--help")) {
     console.log(USAGE);
     return 0;
   }
   if (command === "guide") {
-    const extra = rest.find((a) => a !== "--extensions");
-    if (extra !== undefined) throw new Error(`graft guide takes --extensions and --host; remove ${extra}`);
-    const { host } = await findHost(hostFile);
-    if (rest.includes("--extensions") && !host.extensions) {
-      throw new Error(`${host.name} has no extensions, so there's no Graft surface to describe. Add extensions: { user } to surface({ ... })`);
-    }
-    process.stdout.write((rest.includes("--extensions") ? host.extensions : host).describe());
+    if (rest.length) throw new Error(`graft guide takes --extensions and --host; remove ${rest[0]}`);
+    process.stdout.write((await findHost(hostFile)).host.describe());
     return 0;
   }
   if (command === "new") {
@@ -71,7 +78,7 @@ async function main(argv) {
     return 0;
   }
   if (command === "mcp") {
-    if (rest.length) throw new Error(`graft mcp takes no arguments but --host; remove ${rest[0]}`);
+    if (rest.length) throw new Error(`graft mcp takes no arguments but --host and --extensions; remove ${rest[0]}`);
     for (const level of ["log", "info", "debug"]) console[level] = (...args) => console.error(...args);
     const { host, file: hostPath } = await findHost(hostFile);
     if (typeof host.devMode !== "function") throw new Error(`${host.name} has no developer mode, so graft mcp has nothing to serve. Add devMode to surface({ ... })`);

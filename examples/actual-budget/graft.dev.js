@@ -48,6 +48,14 @@ async function devMode() {
           return { "Transaction added": { account, date, amount, ...(payee && { payee }), ...(category && { category }), ...(notes && { notes }) } };
         },
       },
+      datadog: {
+        does: 'Make the simulated Datadog log intake refuse every request with 503, or accept again: --datadog \'{"down":true}\'',
+        run: async ({ down, ...rest } = {}) => {
+          if (Object.keys(rest).length || typeof down !== "boolean") throw new Error('--datadog takes { "down": true } or { "down": false }');
+          app.logs.down = down;
+          return { Datadog: down ? "down: it answers 503 until --datadog '{\"down\":false}'" : "up: it accepts logs again" };
+        },
+      },
       sync: {
         does: "Run a bank sync of new card transactions: before.transactions.import, then transactions.imported",
         run: async () => {
@@ -72,6 +80,13 @@ async function devMode() {
           "Notifications to ntfy.sh (simulated)": app.sent.map(({ url, headers, body, authorized, status }) => ({
             url, status: status < 400 ? `${status}, delivered` : `${status}, refused`,
             headers: { ...headers, ...(headers.authorization && { authorization: authorized ? "Bearer <your ntfy token, added by Actual>" : "(not your token)" }) }, body,
+          })),
+        }),
+        ...(app.logs.length && {
+          "Logs sent to Datadog (simulated)": app.logs.map(({ url, keyed, body, status }) => ({
+            url, status: status < 400 ? `${status}, accepted` : `${status}, refused`,
+            key: keyed ? "DD-API-KEY: the owner's key, added by Actual" : "(no key, or not the owner's)",
+            logs: (() => { try { return JSON.parse(body); } catch { return body; } })(),
           })),
         }),
         ok: app.sent.every((n) => n.status < 400),

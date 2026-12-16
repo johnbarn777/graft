@@ -37,8 +37,10 @@ Exit code 1 if anything failed: install, a step, or the app's own check of its s
 graft try                      list the app's own steps and its sample data
 graft new <feature.js>         write GRAFT.md's feature template to a new file, ready to try
 graft guide                    print the app's GRAFT.md
-graft guide --extensions       print Graft's own surface's GRAFT.md, for writing extensions
-graft mcp                      serve guide, try and request_install to an agent over MCP (stdio)`;
+graft mcp                      serve guide, try and request_install to an agent over MCP (stdio)
+
+Add --extensions to any of these to work on Graft's own surface on the app, for extensions:
+its guide, its template, and --install and --app-run steps that show what reaches them.`;
 
 /** Open the host's developer mode: a fresh surface over sample data. Throws an error naming the fix. */
 export async function openDevMode(host) {
@@ -70,7 +72,7 @@ export function newFeature(host, file) {
   const extra = [...(network.length ? [`net:${network[0]}`] : []), ...(secrets.length ? [`secret:${secrets[0].name}`] : [])];
   const args = ["Do the thing", ...(extra.length ? ["--grant", ["*", ...extra].join(",")] : [])];
   const quote = (a) => (/^[\w./:-]+$/.test(a) ? a : `"${a}"`);
-  return { name, source, args, next: `graft try ${[file, ...args].map(quote).join(" ")}` };
+  return { name, source, args, next: `graft try ${host._extending ? "--extensions " : ""}${[file, ...args].map(quote).join(" ")}` };
 }
 
 /** Read graft try's arguments (after the feature file). Throws an error naming the fix. */

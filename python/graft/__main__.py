@@ -4,8 +4,9 @@
     python -m graft try                                  list the app's own steps and its sample data
     python -m graft new <feature.js>                     write GRAFT.md's feature template to a new file
     python -m graft guide                                print the app's GRAFT.md
-    python -m graft guide --extensions                   print Graft's own surface's GRAFT.md, for writing extensions
     python -m graft mcp                                  serve guide, try and request_install to an agent over MCP (stdio)
+
+Add --extensions to any of them to work on Graft's own surface on the app instead, for extensions.
 
 The app is found through graft.dev.py, in this folder or one above (or --host <file>): a module with the
 app's surface, made with dev_mode, at module level.
@@ -58,24 +59,32 @@ async def main(argv: list[str]) -> int:
         at = rest.index("--host")
         host_file = rest[at + 1] if at + 1 < len(rest) else None
         del rest[at:at + 2]
+    extensions = "--extensions" in rest
+    if extensions:
+        rest.remove("--extensions")
+
+    def host_at(file):
+        host, path = find_host(file)
+        if extensions:
+            if host.extensions is None:
+                raise GraftError(f"{host.name} has no extensions, so there's no Graft surface to work on. "
+                                 'Add extensions={"user": ...} to surface(...)')
+            host = host.extensions
+        return host, path
+
     if command in (None, "help", "--help") or "--help" in rest:
         print(USAGE)
         return 0
     if command == "guide":
-        extra = next((a for a in rest if a != "--extensions"), None)
-        if extra is not None:
-            raise GraftError(f"graft guide takes --extensions and --host; remove {extra}")
-        host = find_host(host_file)[0]
-        if "--extensions" in rest and host.extensions is None:
-            raise GraftError(f"{host.name} has no extensions, so there's no Graft surface to describe. "
-                             'Add extensions={"user": ...} to surface(...)')
-        sys.stdout.write((host.extensions if "--extensions" in rest else host).describe())
+        if rest:
+            raise GraftError(f"graft guide takes --extensions and --host; remove {rest[0]}")
+        sys.stdout.write(host_at(host_file)[0].describe())
         return 0
     if command == "new":
         file = rest[0] if rest else ""
         if not file.endswith(".js"):
             raise GraftError("graft new needs the feature's file name, ending in .js: graft new my-feature.js")
-        made = new_feature(find_host(host_file)[0], file)
+        made = new_feature(host_at(host_file)[0], file)
         try:
             with open(file, "x", encoding="utf-8") as out:
                 out.write(made["source"])
@@ -87,9 +96,9 @@ async def main(argv: list[str]) -> int:
         return 0
     if command == "mcp":
         if rest:
-            raise GraftError(f"graft mcp takes no arguments but --host; remove {rest[0]}")
+            raise GraftError(f"graft mcp takes no arguments but --host and --extensions; remove {rest[0]}")
         protocol, sys.stdout = sys.stdout, sys.stderr
-        host, host_path = find_host(host_file)
+        host, host_path = host_at(host_file)
         if not callable(host.dev_mode):
             raise GraftError(f"{host.name} has no developer mode, so graft mcp has nothing to serve. Add dev_mode "
                              "to surface(...)")
@@ -105,7 +114,7 @@ async def main(argv: list[str]) -> int:
         return 0
     if command != "try":
         raise GraftError(f'Unknown command "{command}". Use graft try, graft new, graft guide or graft mcp')
-    host, _ = find_host(host_file)
+    host, _ = host_at(host_file)
     file = rest.pop(0) if rest and not rest[0].startswith("--") else None
     try:
         source = None if file is None else Path(file).read_text("utf-8")

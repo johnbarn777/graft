@@ -502,9 +502,11 @@ these mistakes, introduced on purpose, fails at least one case:
   ignored, that are asked again on restore or asked as the installing user,
   that see the grant as the scopes used or don't see the code; audit entries
   that never reach extensions, reach the calling user's, arrive with the
-  SDK's own field names, or aren't waited for by `flush()`.
+  SDK's own field names, or aren't waited for by `flush()`; trying an
+  extension on the app's own Graft surface, showing a veto as an error,
+  hiding a failed check or delivery, or not waiting for deliveries.
 
-The Python SDK keeps 117 such broken copies as a standing test
+The Python SDK keeps 123 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -733,6 +735,31 @@ audited on Graft's surface (its `audit` option), never on the app's, so an
 exporter never sees its own requests. `flush()` on the app MUST resolve only
 once every queued entry has been delivered; a host calls it before it stops.
 
+### Trying extensions
+
+When the app has `devMode`, Graft's own surface MUST have one too, so
+section 10 applies to extensions unchanged: `graft try`, `graft new` and
+`graft mcp` with `--extensions` (both CLIs) work on Graft's surface, and its
+GRAFT.md's "Trying a feature" says to. Its developer mode opens the app's,
+and returns the Graft surface of the app's sample copy, as that copy's
+extensions user; the app's surface and its own Graft surface are never
+touched. If the sample copy has no extensions, it fails naming the fix. It
+adds two steps before the app's own:
+- `--install { file | source, grant?, origin?, name? }` installs a feature
+  in the sample copy for the sample user (grant default `["*"]`). Its
+  sections are `Installed` (name, id, hash, commands) or `Refused` (`by`,
+  `reason`) when a check vetoed it, which is not a failure, and `Checked by
+  (before.feature.install)`, each check's delivery. A check that failed
+  marks the step failed. Any other install error fails the step;
+- `--app-run { command, input? }` runs a command of a feature installed in
+  the sample copy, as the sample user.
+
+After `--install`, `--app-run` and each of the app's own steps, the host
+MUST wait for `flush()` and add `Sent to extensions (audit.written)`: each
+delivery as `{ feature, entries, ok, result | error }`. A failed delivery
+marks the step failed; a step that throws after writing entries still shows
+them, with its error under `Failed`.
+
 ## Changes in 0.3
 
 0.3 adds the four items the Actual Budget proof of concept found friction on,
@@ -791,7 +818,8 @@ starts from GRAFT.md alone has built an Actual feature on each.
 - **Graft's own surface:** a host may pass `extensions: { user }` and get
   `app.extensions`, where extensions are ordinary features that check each
   install (`before.feature.install`) and receive the audit log
-  (`audit.written`), with `flush()` to wait for them (section 11).
+  (`audit.written`), with `flush()` to wait for them, and a developer mode
+  of its own for `graft try --extensions` (section 11).
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -813,8 +841,6 @@ run one at a time in install order.
   made again. A feature that merges on an event and has no command to rerun
   (Actual #8768 v1) never uses its yes. A fresh agent (#5651 v2) worked
   around it by asking from the handler and using the yes from a command.
-- **Trying an extension:** `graft try` runs features on the app's developer
-  mode, not on Graft's own surface, so an extension is tried by hand.
 - **More of Graft for extensions:** installs and uninstalls aren't in the
   audit log, so an exporter doesn't see them; give-back formatters and
   developer-mode sample data aren't seams yet.

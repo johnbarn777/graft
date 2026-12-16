@@ -62,6 +62,8 @@ const notesSurface = (db) => surface({
   },
   // Company policy: the proprietary AI model is a Pro feature.
   canGrant: (user, scope) => scope !== "ai" || proUsers.has(user),
+  // Graft's own surface, for whoever runs Notes: extensions such as extensions/reviewed-writes.js.
+  extensions: { user: "admin" },
   // Developer mode (graft try): a fresh copy of the app on its own sample notes, as Ana.
   devMode: () => {
     const sample = sampleNotes();

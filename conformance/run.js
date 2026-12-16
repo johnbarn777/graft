@@ -372,7 +372,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           break;
         case "try": {
           const code = Array.isArray(step.try) ? step.try.join("\n") : step.try;
-          problem = checkOutcome(step.expect, await attempt(() => devmode.tryFeature(s, code, step.args ?? [])));
+          problem = checkOutcome(step.expect, await attempt(() => devmode.tryFeature(on(step), code, step.args ?? [])));
           break;
         }
         case "new":
@@ -382,7 +382,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           }));
           break;
         case "mcp": {
-          const outcome = await attempt(() => mcp.mcpServer(s, { save }).handle(mcpLine(step.mcp)));
+          const outcome = await attempt(() => mcp.mcpServer(on(step), { save }).handle(mcpLine(step.mcp)));
           problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, textOf(outcome.value));
           break;
         }

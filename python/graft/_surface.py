@@ -223,6 +223,7 @@ class Surface:
                                  "capabilities, events and before hooks. It takes user, " + ", ".join(EXTENSION_OPTIONS))
             self.extensions_user = user
             self.extensions = Surface(**{**graft_definition(self), "fetch": self.fetch_impl, "now": self.now, **options})
+            self.extensions._extending = self.name
 
     # ── the contract ────────────────────────────────────────────────────────
 
@@ -268,7 +269,7 @@ class Surface:
 
     def describe(self) -> str:
         """The contract as Markdown (GRAFT.md), for people and coding agents."""
-        return render_guide(self.contract)
+        return render_guide(self.contract, getattr(self, "_extending", None))
 
     # ── install ─────────────────────────────────────────────────────────────
 
@@ -533,7 +534,11 @@ class Surface:
             label = _clip(name or shape.get("name") or "Untitled feature", 100)
             payload = install_payload(self, user=user, name=label, hash=hash, origin=kept, shape=shape,
                                       granted=granted, source=source)
-            vetoed = (await self.extensions.before("feature.install", payload, user=self.extensions_user))["vetoed"]
+            checked = await self.extensions.before("feature.install", payload, user=self.extensions_user)
+            listener = getattr(self, "_on_extensions", None)
+            if listener:
+                listener("feature.install", checked)
+            vetoed = checked["vetoed"]
             if vetoed:
                 sandbox.dispose()
                 raise GraftError(f'{label} wasn\'t installed: the "{vetoed["feature"]}" extension refused it: '
@@ -711,10 +716,13 @@ class Surface:
                 del self._audit_queue[:AUDIT_BATCH]
                 dropped, self._audit_dropped = self._audit_dropped, 0
                 try:
-                    await self.extensions.emit("audit.written", {"entries": entries, "dropped": dropped},
-                                               user=self.extensions_user)
+                    deliveries = await self.extensions.emit("audit.written", {"entries": entries, "dropped": dropped},
+                                                            user=self.extensions_user)
                 except Exception:
-                    pass
+                    deliveries = []
+                listener = getattr(self, "_on_extensions", None)
+                if listener:
+                    listener("audit.written", [{**d, "entries": len(entries)} for d in deliveries])
         finally:
             self._exporting = None
 

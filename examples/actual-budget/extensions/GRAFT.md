@@ -101,6 +101,23 @@ These run before Graft does something, and can stop it or change it. Add a handl
 | --- | --- | --- | --- |
 | `before.feature.install` | A feature is about to be installed on Actual Budget. Payload: { user, name, hash, origin, needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, source }: scopes are the ones it uses, grant the ones the user is granting. Veto it with a reason the person installing it reads, naming what to change; say nothing to let it through. | nothing (veto only) | `features:check` |
 
+## Trying a feature
+
+Actual Budget has a developer mode, and `graft try --extensions` tries extensions in it: it installs yours on Graft's surface over a fresh copy of Actual Budget with sample data, as Actual Budget's owner, runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand the extension over.
+
+- `graft new --extensions my-feature.js` writes the template above to a new file, ready to try.
+- `graft try --extensions` lists the steps you can use (Actual Budget's own, such as a sync, and two for extensions) and an overview of Actual Budget's sample data.
+- `graft try --extensions my-feature.js` installs it and lists its commands and events.
+- `graft try --extensions my-feature.js "Do the thing" '{"note":"hi"}'` runs a command with JSON input. A command named this way must come right after the file; anywhere else, use `--run`.
+- `--run "Command" ['{...}']` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
+- `--install '{"file":"other.js"}'` installs a feature in Actual Budget for its sample user, so your `before.feature.install` handler runs: the step shows whether it was installed or refused, and each check's answer. Pass the code as `"source"` instead of a file, and `"grant"` (default `["*"]`) or `"origin"` as the person installing it would.
+- `--app-run '{"command":"Do the thing","input":{}}'` runs a command of a feature `--install` installed, as the sample user. Its calls go to `audit.written`, and each step shows what reached your extension.
+- `--call features.list ['{...}']` calls one of Graft's capabilities as the sample user would in Graft itself, with no grant or approval. Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature still lists every capability it calls in `needs`.
+- `--emit <event> ['{...}']` sends one of Graft's events.
+- `--before <hook> ['{...}']` asks your before hook, as in `--before feature.install`.
+
+The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant to test: read the error to check it. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Graft's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Actual Budget's `graft.dev.js` or `graft.dev.py`.
+
 ## Installing
 
 The person installing your feature grants the scopes it needs, for example: `["features:read"]`, plus `"net:<domain>"` for each network domain and `"secret:<name>"` for each secret.

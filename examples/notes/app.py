@@ -84,6 +84,8 @@ def notes_surface(db):
         },
         # Company policy: the proprietary AI model is a Pro feature.
         can_grant=lambda user, scope: scope != "ai" or user in pro_users,
+        # Graft's own surface, for whoever runs Notes: extensions such as extensions/reviewed-writes.js.
+        extensions={"user": "admin"},
         dev_mode=dev_mode,
     )
 
