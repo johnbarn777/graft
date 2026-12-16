@@ -1,0 +1,107 @@
+# Building features for Graft
+
+Graft's own surface on Actual Budget. Extensions are features installed here: they can check each feature before it's installed on Actual Budget, and receive Actual Budget's audit log.
+
+This file is the complete contract for writing features on Graft (surface version 0.3.0, graft/0.3).
+If you are a coding agent: everything you need is here. Do not guess at APIs not listed below.
+
+## A feature is one JavaScript file
+
+```js
+export const name = "My feature";
+
+// Every Graft capability you call must be listed here. Built-ins (time, storage, net) need no listing.
+export const needs = ["features.list"];
+
+// Domains you call with graft.net.fetch. The user must grant each one as "net:<domain>".
+export const network = ["ntfy.sh"];
+
+// Keys the user stored with Graft, which it adds to your requests. You never see them.
+// The user must grant each one as "secret:<name>". Remove this line if you use none.
+export const secrets = ["ntfy"];
+
+// Commands appear in Graft's UI. Declare each one's input with the capability input types:
+// Graft shows a form for it, and refuses input that doesn't fit before run is called.
+export const commands = {
+  "Do the thing": {
+    does: "One sentence the user sees next to the command.",
+    input: { note: "string?" },
+    run: async (input) => {
+      const result = await graft.features.list({ /* … */ });
+      return result;
+    },
+  },
+};
+
+// Event handlers run when something happens in Graft.
+export const on = {
+  "audit.written": async (payload) => {
+    console.log("got", payload);
+  },
+};
+```
+
+## Rules
+
+- Call Graft only through the global `graft` object: `graft.<capability>(input)`, or `graft.call("<capability>", input)`.
+- Every Graft capability you call must be in `needs`, and its scope must be granted at install.
+- Capabilities are async: always `await` them. Inputs and results are plain JSON.
+- A command is `{ does, input, run }`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
+- When a command has nothing to do (it already ran, or there's nothing to undo), return a message saying so. Throw only when the user has to change something, and say what.
+- There is no `fetch`, `require`, `import`, file system, or timers. For the network, use `graft.net.fetch` with domains you declare in `network`.
+- For the current date and hour, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
+- The sandbox is standard JavaScript without `Intl`: `toLocaleString` doesn't localize, so format numbers and dates yourself.
+- To remember things between runs (settings, learned data), use `graft.storage`, not Graft's own data.
+- `console.log` works; output goes to the feature's log.
+- Each command or event handler may run 5 s, use 32 MB and make 1000 calls (Graft may set other limits for a feature). Keep work small.
+- Your feature acts as the user who installed it, and sees only what they can see.
+- When several features handle the same event, they run one at a time, in install order.
+
+## Capabilities
+
+| Call | What it does | Input | Scope |
+| --- | --- | --- | --- |
+| `graft.features.list` | Lists the features installed on Actual Budget for a user, oldest first: [{ id, name, hash, origin, grant, installedAt }], grant being the scopes the user granted. | `{ user: string }` | `features:read` |
+
+Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.
+
+## Built-ins
+
+Available to every feature, with no `needs` entry.
+
+| Call | What it does | Input |
+| --- | --- | --- |
+| `graft.time.now` | The current time: { at, day: "YYYY-MM-DD", month: "YYYY-MM", hour: "HH", timeZone }. day, month and hour are in the user's time zone; at is UTC (ISO 8601). Use this instead of new Date(), which may be UTC. | — |
+| `graft.storage.get` | Read a value this feature saved, or null. | `{ key: string }` |
+| `graft.storage.set` | Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature. | `{ key: string, value: any }` |
+| `graft.storage.delete` | Delete a saved key. | `{ key: string }` |
+| `graft.storage.keys` | List the keys this feature saved. | — |
+| `graft.net.fetch` | Make an HTTPS request to a domain this feature declared in `network` and the user granted. Returns { status, ok, headers, body } with body as text (parse JSON yourself). Redirects are not followed: a 3xx comes back with headers.location. Pass `secret` to have the app add the user's stored key for that secret's domain (see Secrets); you never see the key. | `{ url: string, method?: string, headers?: object, body?: string, secret?: string }` |
+
+**Network:** Graft allows `ntfy.sh`, `http-intake.logs.datadoghq.com`. Only HTTPS on the default port. Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. Network access is never granted by "*": the user grants each domain.
+
+**Secrets:** keys the user stores with Graft. List the ones you use in `secrets`, and pass `secret: "<name>"` to `graft.net.fetch`: Graft adds the key to that request, in the header below, and only for the secret's own domain. Don't set that header yourself. Your feature never sees the key: if a response repeats it, it reads `[secret]`. If the user hasn't stored it yet, `graft.net.fetch` throws an error that says so, and nothing is sent. The user grants each secret as `"secret:<name>"`, never by "*".
+
+| Secret | What it is | Sent only to | Header |
+| --- | --- | --- | --- |
+| `ntfy` | The owner's ntfy access token (tk_...), for notices to their phone through ntfy.sh. | `ntfy.sh` | `Authorization` |
+| `datadog` | The owner's Datadog API key, for sending Actual's audit log to Datadog Logs (POST /api/v2/logs, a JSON list of logs). | `http-intake.logs.datadoghq.com` | `DD-API-KEY` |
+
+## Events
+
+| Event | What it means |
+| --- | --- |
+| `audit.written` | Features called capabilities on Actual Budget. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. Up to 100 entries at a time, one delivery at a time. |
+
+## Before hooks
+
+These run before Graft does something, and can stop it or change it. Add a handler to `on` under the name below; the user must grant its scope (no `needs` entry). Return nothing to let it go ahead, `{ veto: "why" }` to stop it (features after yours don't run), or `{ change: { ... } }` with new values for the fields under "Can change". A value you give replaces the old one whole: to change one item in a list, return the full list. Graft checks a change like any input: other fields, unknown fields or wrong types make it ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and each sees the changes made before it. Keep them quick: Graft is waiting.
+
+| Handler | What is about to happen | Can change | Scope |
+| --- | --- | --- | --- |
+| `before.feature.install` | A feature is about to be installed on Actual Budget. Payload: { user, name, hash, origin, needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, source }: scopes are the ones it uses, grant the ones the user is granting. Veto it with a reason the person installing it reads, naming what to change; say nothing to let it through. | nothing (veto only) | `features:check` |
+
+## Installing
+
+The person installing your feature grants the scopes it needs, for example: `["features:read"]`, plus `"net:<domain>"` for each network domain and `"secret:<name>"` for each secret.
+Ask only for what you use.

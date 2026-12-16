@@ -52,8 +52,25 @@ export async function listTransactions({ accountId, from, to }) {
  * @param {Map | object} [options.secretStore]  Where users' ntfy tokens are kept.
  * @param {Function} [options.devMode]  Developer mode, for graft try (see graft.dev.js).
  */
+/** Who runs this Actual server, and installs extensions on Graft's own surface. */
+export const OWNER = "owner";
+
 export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) => {
   const graft = surface({
+    // Graft's own surface on Actual, for whoever runs this Actual server: extensions there check each install
+    // and receive the audit log (extensions/install-guard.js and extensions/audit-export.js).
+    extensions: {
+      user: OWNER,
+      network: ["ntfy.sh", "http-intake.logs.datadoghq.com"],
+      secrets: {
+        ntfy: { domain: "ntfy.sh", does: "The owner's ntfy access token (tk_...), for notices to their phone through ntfy.sh." },
+        datadog: {
+          domain: "http-intake.logs.datadoghq.com",
+          header: "DD-API-KEY",
+          does: "The owner's Datadog API key, for sending Actual's audit log to Datadog Logs (POST /api/v2/logs, a JSON list of logs).",
+        },
+      },
+    },
     name: "Actual Budget",
     about:
       "Actual is an envelope budgeting app: every dollar of income is assigned to a category each month. " +

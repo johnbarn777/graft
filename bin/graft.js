@@ -5,6 +5,7 @@
 //   graft try                                  list the app's own steps and its sample data
 //   graft new <feature.js>                     write GRAFT.md's feature template to a new file
 //   graft guide                                print the app's GRAFT.md
+//   graft guide --extensions                   print Graft's own surface's GRAFT.md, for writing extensions
 //   graft mcp                                  serve guide, try and request_install to an agent over MCP (stdio)
 //
 // The app is found through graft.dev.js, in this folder or one above (or --host <file>):
@@ -50,7 +51,13 @@ async function main(argv) {
     return 0;
   }
   if (command === "guide") {
-    process.stdout.write((await findHost(hostFile)).host.describe());
+    const extra = rest.find((a) => a !== "--extensions");
+    if (extra !== undefined) throw new Error(`graft guide takes --extensions and --host; remove ${extra}`);
+    const { host } = await findHost(hostFile);
+    if (rest.includes("--extensions") && !host.extensions) {
+      throw new Error(`${host.name} has no extensions, so there's no Graft surface to describe. Add extensions: { user } to surface({ ... })`);
+    }
+    process.stdout.write((rest.includes("--extensions") ? host.extensions : host).describe());
     return 0;
   }
   if (command === "new") {

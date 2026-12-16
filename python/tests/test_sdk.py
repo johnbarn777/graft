@@ -106,6 +106,47 @@ class NodeParity(unittest.TestCase):
             self.assertEqual(ours.describe(), theirs[str(dev).lower()]["md"])
             self.assertEqual(ours.contract, theirs[str(dev).lower()]["contract"])
 
+    def test_grafts_own_surface_renders_like_node_and_both_clis_print_it(self):
+        import json
+        import os
+        import shutil
+        import subprocess
+        import tempfile
+
+        node = shutil.which("node")
+        if not node or not (ROOT / "node_modules").exists():
+            self.skipTest("needs node and npm install")
+        spec = {"name": "Desk", "extensions": {"user": "admin", "network": ["logs.example.com"],
+                                               "secrets": {"logs": {"domain": "logs.example.com", "does": "A log key.",
+                                                                    "header": "X-Key"}}}}
+        script = ("import { surface } from './src/index.js';\n"
+                  "const s = surface(JSON.parse(process.argv[1])); s.close();\n"
+                  "process.stdout.write(JSON.stringify({ md: s.extensions.describe(), contract: s.extensions.contract }));")
+        theirs = json.loads(subprocess.run([node, "--input-type=module", "-e", script, json.dumps(spec)], cwd=ROOT,
+                                           capture_output=True, text=True, check=True).stdout)
+        ours = graft.surface(**spec)
+        ours.close()
+        self.assertEqual(ours.extensions.describe(), theirs["md"])
+        self.assertEqual(ours.extensions.contract, theirs["contract"])
+
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "graft.dev.js").write_text(
+                f"import {{ surface }} from {json.dumps((ROOT / 'src' / 'index.js').as_uri())};\n"
+                f"export default surface({json.dumps(spec)});\n", "utf-8")
+            (folder / "graft.dev.py").write_text(f"import graft\napp = graft.surface(**{spec!r})\n", "utf-8")
+            env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+            outputs = {}
+            for name, runner in (("js", [node, str(ROOT / "bin" / "graft.js")]), ("py", [sys.executable, "-m", "graft"])):
+                for args in (["guide", "--extensions"], ["guide", "--other"]):
+                    r = subprocess.run([*runner, *args, "--host", str(folder / f"graft.dev.{name}")], cwd=folder, env=env,
+                                       capture_output=True, text=True)
+                    outputs[(name, args[1])] = (r.returncode, r.stdout, r.stderr)
+            self.assertEqual(outputs[("js", "--extensions")], (0, theirs["md"], ""))
+            self.assertEqual(outputs[("py", "--extensions")], outputs[("js", "--extensions")])
+            self.assertEqual(outputs[("py", "--other")], outputs[("js", "--other")])
+            self.assertIn("remove --other", outputs[("js", "--other")][2])
+
     def test_graft_try_prints_what_the_node_cli_prints(self):
         import os
         import re

@@ -17,11 +17,11 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents) | `npm test`: 273 tests, 219 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 219 of 219; `python -m unittest discover -s python/tests`: 29 tests |
-| Spec | `graft/0.3` draft, sections 1–10; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP | [SPEC.md](SPEC.md) |
-| Conformance suite | 219 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 219, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 170 of 170 for Node (ad hoc), 104 of 104 for Python (a standing test, `python/tests/test_mutations.py`) |
-| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2) | `node examples/actual-budget/verify.js`: 17 of 17 checks pass; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 289 tests, 235 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 235 of 235; `python -m unittest discover -s python/tests`: 30 tests |
+| Spec | `graft/0.3` draft, sections 1–11; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11 | [SPEC.md](SPEC.md) |
+| Conformance suite | 235 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 235, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 189 of 189 for Node (ad hoc), 117 of 117 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2) | `node examples/actual-budget/verify.js`: 19 of 19 checks pass, 2 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
 
@@ -50,7 +50,8 @@ Commits so far, oldest first:
 - `graft try --call`, and the fixes for what that build found;
 - developer mode over MCP: `graft mcp`, with `request_install` for a person to approve;
 - what a host prints goes to stderr in `graft mcp`;
-- a fresh agent builds #8567 over `graft mcp` alone, and the fixes for what it found.
+- a fresh agent builds #8567 over `graft mcp` alone, and the fixes for what it found;
+- Graft on Graft: `extensions`, Graft's own surface, with install checks and audit export (phase 8).
 
 ## 2. Code map
 
@@ -64,14 +65,15 @@ src/
   describe.js    renders GRAFT.md, the agent contract
   devmode.js     graft try: opens the host's devMode, parses steps, runs them, builds and prints the report
   mcp.js         graft mcp: guide, try and request_install as an MCP server over stdio; the install request
-bin/graft.js     the graft command: try, new, guide and mcp; finds the host through graft.dev.js
+  extensions.js  Graft's own surface on an app: its definition, and what before.feature.install sees
+bin/graft.js     the graft command: try, new, guide (--extensions) and mcp; finds the host through graft.dev.js
 test/            node:test suites; conformance.test.js runs conformance/cases
 conformance/     language-neutral cases (JSON), Node runner, format docs
 python/
   graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
   graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
   graft/_surface.py      Surface and Feature, line for line with surface.js
-  graft/_builtins.py, _shape.py, _describe.py, _devmode.py, _mcp.py   as in src/
+  graft/_builtins.py, _shape.py, _describe.py, _devmode.py, _mcp.py, _extensions.py   as in src/
   graft/__main__.py      python -m graft: as bin/graft.js, finding graft.dev.py
   conformance_runner.py  the Python runner over conformance/cases
   tests/                 the suite, Node parity (GRAFT.md, graft.json, wasm hash, graft try and graft mcp), broken-SDK harness
@@ -83,6 +85,7 @@ examples/actual-budget/
   graft.dev.js   developer mode for graft try: a fresh budget per run, --sync, balances and ntfy after a run
   verify.js      independent checks of the agent-built features
   features/      agent-written features (evidence: don't edit them to make checks pass)
+  extensions/    two extensions on Graft's own surface (install guard, audit export to Datadog) and their GRAFT.md
 docs/            VISION, ARCHITECTURE, SPEC, DESIGN (this file),
                  LANDSCAPE, ADOPTION, SHARING, HOSTS
 ```
@@ -400,10 +403,63 @@ developer mode as an MCP server over stdio, with no SDK dependency: JSON-RPC
     or call `requestOf` itself.
   - Serving the real app over MCP, with a person's sign-in, stays in phase 9.
 
-#### Phase 8: Graft on Graft (dogfooding)
+#### Phase 8: Graft on Graft (done: install checks and audit export)
 
 **Goal:** Graft opens a surface on its own tooling. Extensions are ordinary
 sandboxed features.
+
+**What shipped.** `surface({ ..., extensions: { user } })` (Python
+`extensions={"user": ...}`) opens `app.extensions`: a surface named Graft,
+built by `surface()` itself from `src/extensions.js` (SPEC 11). `user` is the
+one person whose extensions Graft asks and tells, because hooks and events
+reach one user's features. The host may pass the surface options that aren't
+Graft's definition (network, secrets, policy, stores, limits…); `fetch` and
+`now` default to the app's.
+- **Install checks:** the before hook `feature.install` (scope
+  `features:check`, veto only). Its payload carries the user, name, hash,
+  origin, needs with scope and effect, the scopes the feature uses apart from
+  the grant, network, secrets, commands, events and the source. A veto
+  refuses the install, naming the extension and its reason. A failing check
+  is skipped, as any before hook: `canGrant` stays the fail-closed policy.
+  Not asked on `restore()`.
+- **Audit export:** the event `audit.written` with `{ entries, dropped }`:
+  queued after each audit entry, only while an extension listens, sent in
+  batches of up to 100, one at a time, without delaying the call; at most
+  1,000 wait. `flush()` waits for them. An extension's own calls are audited
+  on Graft's surface, so an exporter never exports itself.
+- **`features.list`** (scope `features:read`, read): what's installed for a
+  user, so a check can see what else the user has.
+- **`graft guide --extensions`** prints Graft's surface's GRAFT.md in both CLIs.
+
+**No special case.** The app's surface calls `this.extensions.before(...)` and
+`this.extensions.emit(...)`, the same public calls any host makes; extensions
+are installed, sandboxed, granted, limited and audited as any feature.
+
+**Evidence.**
+- `cases/extensions.json`: 16 cases. Each fails against at least one of 19
+  broken Node copies (one fed its own exporter's calls back to it and never
+  stopped; it was run with a bound). 13 Python mutations, 117 in all.
+- A Python test renders Graft's surface's GRAFT.md and contract in both SDKs
+  and runs `graft guide --extensions` in both CLIs.
+- Actual ships two extensions (`examples/actual-budget/extensions/`), and
+  `verify.js` checks each against the real budget (19 of 19):
+  - **Install guard** (`features:read`, `features:check`, ntfy): refuses
+    code the owner blocked by hash and a second copy of code a user has, and
+    sends the owner an ntfy notice, with the owner's token, when a feature
+    that writes is installed. This is the "flag `transactions:write`" seam.
+  - **Audit export** (Datadog's log intake, with the owner's `DD-API-KEY`
+    added by Actual): every entry arrives in order; while Datadog is down
+    the newest 200 are kept in storage and go with the next batch.
+
+**Still open.**
+- These two extensions are mine, not a fresh agent's. The next proof is an
+  agent writing an extension from `graft guide --extensions` alone, and that
+  needs `graft try` for extensions: the app's developer mode with a step that
+  installs a feature on it, so a check can be watched.
+- Installs and uninstalls aren't audit entries, so an exporter doesn't see
+  them.
+- Give-back formatters and developer-mode sample data aren't seams yet.
+- One user per Graft surface. A team of admins shares that identity.
 
 **Seams**
 - Install-time policy checks, for example flag any feature wanting

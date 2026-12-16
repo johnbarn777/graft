@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as actual from "@actual-app/api";
-import { actualSurface, listTransactions } from "./surface.js";
+import { actualSurface, listTransactions, OWNER } from "./surface.js";
 import { seed, nextBankSync } from "./seed.js";
 
 export const USER = "me";
@@ -18,6 +18,9 @@ export const USER_ZONE = "Pacific/Pago_Pago";
 
 /** A sample ntfy token, stored for the sample user. Features never see it; dev mode checks it's sent. */
 export const SAMPLE_NTFY_TOKEN = "tk_sampletokenforgraftdevmode00";
+
+/** A sample Datadog API key, stored for the owner on Graft's own surface. The audit exporter never sees it. */
+export const SAMPLE_DATADOG_KEY = "dd0123456789abcdef0123456789abcd";
 
 /** The instant it is `hour`:00 on `day` ("YYYY-MM-DD") in the sample user's time zone. */
 export function atUserTime(day, hour = 9) {
@@ -43,6 +46,20 @@ function fakeNtfy(sent) {
     if (headers.authorization && !authorized) return answer(401, { code: 40101, http: 401, error: "unauthorized" });
     if (!/^[\w-]{1,64}$/.test(topic) || entry.method !== "POST") return answer(400, { code: 40001, http: 400, error: "invalid request" });
     return Response.json({ id: `n${sent.length}`, time: Math.floor(Date.now() / 1000), event: "message", topic, message: String(init.body ?? "") });
+  };
+}
+
+/** A stand-in for Datadog's log intake: it records each batch and answers like Datadog does. `down` makes it refuse. */
+function fakeDatadog(logs) {
+  return async (url, init = {}) => {
+    const headers = Object.fromEntries(new Headers(init.headers).entries());
+    const entry = { url, keyed: headers["dd-api-key"] === SAMPLE_DATADOG_KEY, body: init.body ?? null, status: 202 };
+    logs.push(entry);
+    const answer = (status, body) => ((entry.status = status), Response.json(body, { status }));
+    if (logs.down) return answer(503, { errors: [{ status: "503", title: "Service Unavailable" }] });
+    if (!entry.keyed) return answer(403, { errors: [{ status: "403", title: "Forbidden" }] });
+    if (new URL(url).pathname !== "/api/v2/logs" || init.method !== "POST") return answer(404, { errors: [{ status: "404", title: "Not Found" }] });
+    return answer(202, {});
   };
 }
 
@@ -94,8 +111,14 @@ export async function openActual() {
   await actual.init({ dataDir });
   await actual.runImport("Graft PoC", seed);
   const sent = [];
-  const graft = actualSurface({ timeZone: (user) => (user === USER ? USER_ZONE : undefined), fetch: fakeNtfy(sent) });
+  const logs = [];
+  const ntfy = fakeNtfy(sent);
+  const datadog = fakeDatadog(logs);
+  const fetch = (url, init) => (new URL(url).hostname === "http-intake.logs.datadoghq.com" ? datadog : ntfy)(url, init);
+  const graft = actualSurface({ timeZone: (user) => (user === USER ? USER_ZONE : undefined), fetch });
   await graft.setSecret(USER, "ntfy", SAMPLE_NTFY_TOKEN);
+  await graft.extensions.setSecret(OWNER, "ntfy", SAMPLE_NTFY_TOKEN);
+  await graft.extensions.setSecret(OWNER, "datadog", SAMPLE_DATADOG_KEY);
 
   /**
    * Simulate a bank sync: ask the user's features first (they may change or stop the import),
@@ -117,11 +140,12 @@ export async function openActual() {
   }
 
   async function close() {
+    await graft.flush();
     graft.close();
     await actual.shutdown();
     await rm(dataDir, { recursive: true, force: true });
     restore();
   }
 
-  return { graft, bankSync, close, sent };
+  return { graft, bankSync, close, sent, logs };
 }

@@ -390,6 +390,21 @@ installs the saved code with just those scopes and passes (17 of 17 in all).
 Separately, before the run: if a host's code printed to stdout, it would
 break the MCP messages. Now everything a host prints goes to stderr.
 
+## Follow-up: Graft on Graft (extensions)
+
+Actual's surface now opens Graft's own surface for whoever runs the server
+(`extensions: { user: "owner" }` in `surface.js`), and ships two extensions in
+`extensions/`, each an ordinary feature with its own needs and grants:
+
+| Extension | What it does | Grants | Check |
+| --- | --- | --- | --- |
+| Install guard | Refuses blocked code (by hash) and a second copy of code a user already has; sends the owner an ntfy notice when a feature that writes is installed | `features:read`, `features:check`, `net:ntfy.sh`, `secret:ntfy` | Loan Reconcile v2 triggered one notice naming `transactions.add (write)`, its scopes and hash; a reader installed quietly; a second copy and blocked code were refused with the guard's reason |
+| Audit export | Sends every audit entry to Datadog's log intake, with the owner's key added by Actual; keeps up to 200 unsent entries while Datadog is down | `net:http-intake.logs.datadoghq.com`, `secret:datadog` | 15 entries arrived in order; a 503 kept them, and they went with the next batch; the key is in no log or body |
+
+Both were written by hand to prove the seams, not by a fresh agent, and
+Datadog and ntfy are simulated (`host.js`). Their guide is
+`extensions/GRAFT.md` (`npx graft guide --extensions`).
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

@@ -18,6 +18,7 @@ from ._builtins import (
     zone_problem,
 )
 from ._describe import render_guide
+from ._extensions import AUDIT_BATCH, EXTENSION_OPTIONS, graft_definition, install_payload, spec_entry
 from ._sandbox import Sandbox
 from ._shape import (
     check_shape, command_input_problem, command_problem, forbidden_key, parse_input, render_shape, validate_shape,
@@ -91,6 +92,12 @@ def surface(**spec) -> "Surface":
                                              # ({"sync": {"does": ..., "run": fn(input)}}), "show" (the sample data
                                              # after a run) and "close". Steps and show return titled sections;
                                              # "ok": False among them marks a problem
+        extensions={"user": "admin"},        # open Graft's own surface on your app, as app.extensions, and say who
+                                             # installs extensions there: features that check every install
+                                             # (before.feature.install) and receive the audit log (audit.written).
+                                             # It takes surface()'s options that aren't Graft's own: can_grant,
+                                             # audit, limits, network, secrets, secret_store, store, fetch, now,
+                                             # time_zone, approve and schedule; fetch and now default to yours
     )
 
     A capability's `run(input, who)` may be sync or async and must return JSON-safe data.
@@ -101,7 +108,8 @@ def surface(**spec) -> "Surface":
 class Surface:
     def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
                  audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None,
-                 secrets=None, secret_store=None, before=None, time_zone=None, approve=("destructive",), dev_mode=None):
+                 secrets=None, secret_store=None, before=None, time_zone=None, approve=("destructive",), dev_mode=None,
+                 extensions=None):
         if dev_mode is not None and not callable(dev_mode):
             raise GraftError('dev_mode should be a function that returns {"surface": ..., "user": ...}: a new surface '
                              "over sample data, and the sample user")
@@ -196,6 +204,25 @@ class Surface:
         self._net_slots = asyncio.Semaphore(NET_PER_SURFACE)
         self._last_fired: dict[str, str] = {}
         self._clock: asyncio.Task | None = None
+        self._audit_queue: list[dict] = []
+        self._audit_dropped = 0
+        self._exporting: asyncio.Task | None = None
+        # Graft's own surface on this app, where extensions are installed, or None.
+        self.extensions = None
+        if extensions is not None:
+            if not isinstance(extensions, dict):
+                raise GraftError('extensions should be a dict naming who installs them, like extensions={"user": "admin"}')
+            options = dict(extensions)
+            user = options.pop("user", None)
+            if not isinstance(user, str) or not user:
+                raise GraftError('extensions needs the user who installs them, like extensions={"user": "admin"}: that '
+                                 "user's extensions are asked about every install and sent the audit log")
+            unknown = next((k for k in options if k not in EXTENSION_OPTIONS), None)
+            if unknown is not None:
+                raise GraftError(f"extensions.{unknown} can't be set: Graft's own surface has Graft's name, "
+                                 "capabilities, events and before hooks. It takes user, " + ", ".join(EXTENSION_OPTIONS))
+            self.extensions_user = user
+            self.extensions = Surface(**{**graft_definition(self), "fetch": self.fetch_impl, "now": self.now, **options})
 
     # ── the contract ────────────────────────────────────────────────────────
 
@@ -502,6 +529,15 @@ class Surface:
         storage_key = to_json([user, "name", name]) if name else to_json([user, "source", digest])
         hash = f"sha256:{digest}"
         kept = _clip(origin, 500) if origin else None
+        if record is None and self.extensions is not None:
+            label = _clip(name or shape.get("name") or "Untitled feature", 100)
+            payload = install_payload(self, user=user, name=label, hash=hash, origin=kept, shape=shape,
+                                      granted=granted, source=source)
+            vetoed = (await self.extensions.before("feature.install", payload, user=self.extensions_user))["vetoed"]
+            if vetoed:
+                sandbox.dispose()
+                raise GraftError(f'{label} wasn\'t installed: the "{vetoed["feature"]}" extension refused it: '
+                                 f'{vetoed["reason"]}')
         installed_at = (record or {}).get("at") or _now_iso()
         if record is None:
             ids = []
@@ -643,10 +679,44 @@ class Surface:
         return deliveries
 
     def close(self):
-        """Stop the scheduler."""
+        """Stop the scheduler, and Graft's own surface's."""
         if self._clock:
             self._clock.cancel()
         self._clock = None
+        if self.extensions is not None:
+            self.extensions.close()
+
+    async def flush(self):
+        """Wait until extensions listening for audit.written have been sent every audit entry so far.
+        Entries go to them in the background, so call this before the host stops."""
+        while self._exporting is not None:
+            await asyncio.shield(self._exporting)
+
+    def _export_audit(self, entry: dict):
+        """Queue an audit entry for extensions, if any listen; one delivery at a time, never blocking the call."""
+        ext = self.extensions
+        if ext is None or not any("audit.written" in f.on for f in ext.features(self.extensions_user)):
+            return
+        self._audit_queue.append(spec_entry(entry))
+        if len(self._audit_queue) > AUDIT_KEEP:
+            del self._audit_queue[0]
+            self._audit_dropped += 1
+        if self._exporting is None:
+            self._exporting = asyncio.get_running_loop().create_task(self._send_audit())
+
+    async def _send_audit(self):
+        try:
+            while self._audit_queue:
+                entries = self._audit_queue[:AUDIT_BATCH]
+                del self._audit_queue[:AUDIT_BATCH]
+                dropped, self._audit_dropped = self._audit_dropped, 0
+                try:
+                    await self.extensions.emit("audit.written", {"entries": entries, "dropped": dropped},
+                                               user=self.extensions_user)
+                except Exception:
+                    pass
+        finally:
+            self._exporting = None
 
     def _start_clock(self):
         if self.schedule and self._clock is None:
@@ -802,6 +872,7 @@ class Surface:
                     self.on_audit(entry)
                 except Exception:
                     pass
+            self._export_audit(entry)
 
     async def _builtin(self, feature: "Feature", name: str, value, entry: dict):
         problem = check_shape(value, BUILTIN_CAPABILITIES[name]["input"])

@@ -1,0 +1,802 @@
+{
+  "about": "Section 11, Graft's own surface: extensions are features installed on it, which check installs and receive the audit log.",
+  "surface": {
+    "capabilities": {
+      "notes.list": {
+        "scope": "notes:read",
+        "effect": "read",
+        "behavior": {
+          "return": [
+            "a"
+          ]
+        }
+      },
+      "notes.add": {
+        "scope": "notes:write",
+        "input": {
+          "text": "string"
+        },
+        "behavior": {
+          "echo": "text"
+        }
+      }
+    },
+    "events": {
+      "note.saved": "A note was saved."
+    },
+    "before": {
+      "note.save": {
+        "means": "A note is about to be saved.",
+        "scope": "notes:hooks"
+      }
+    },
+    "network": [
+      "api.example.com"
+    ],
+    "secrets": {
+      "key": {
+        "domain": "api.example.com",
+        "does": "An API key."
+      }
+    },
+    "extensions": {
+      "user": "admin",
+      "network": [
+        "logs.example.com"
+      ],
+      "secrets": {
+        "logs": {
+          "domain": "logs.example.com",
+          "does": "A log intake key.",
+          "header": "X-Key"
+        }
+      }
+    },
+    "fetch": [
+      {
+        "urlPrefix": "https://logs.example.com/",
+        "status": 202,
+        "body": "ok"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "name": "Graft's own surface is an ordinary surface named Graft, with features.list, audit.written and before.feature.install",
+      "steps": [
+        {
+          "contract": true,
+          "extensions": true,
+          "expect": {
+            "resultMatches": {
+              "name": "Graft",
+              "capabilities": [
+                {
+                  "name": "features.list",
+                  "scope": "features:read",
+                  "effect": "read",
+                  "input": {
+                    "user": "string"
+                  }
+                }
+              ],
+              "events": [
+                {
+                  "name": "audit.written"
+                }
+              ],
+              "before": [
+                {
+                  "name": "feature.install",
+                  "scope": "features:check",
+                  "changes": null
+                }
+              ],
+              "network": [
+                "logs.example.com"
+              ],
+              "secrets": [
+                {
+                  "name": "logs",
+                  "domain": "logs.example.com"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "describe": {
+            "includes": [
+              "before.feature.install",
+              "audit.written",
+              "features.list",
+              "features:check"
+            ]
+          },
+          "extensions": true
+        },
+        {
+          "describe": {
+            "excludes": [
+              "before.feature.install",
+              "audit.written"
+            ]
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "extensions need the user who installs them",
+      "surface": {
+        "extensions": {
+          "network": []
+        }
+      },
+      "surfaceError": [
+        "extensions",
+        "user"
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "Graft's own surface keeps its own name, capabilities, events and before hooks",
+      "surface": {
+        "extensions": {
+          "user": "admin",
+          "capabilities": {}
+        }
+      },
+      "surfaceError": [
+        "extensions.capabilities",
+        "user"
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "an extension's veto refuses the install with its reason, and nothing is installed or saved",
+      "steps": [
+        {
+          "install": "gate",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };",
+          "expect": {
+            "error": [
+              "Plain",
+              "Gate",
+              "No Plain here: use notes:read only"
+            ]
+          }
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "the check sees what the feature asks for: the scopes it uses apart from what was granted, its origin and its code",
+      "steps": [
+        {
+          "install": "rec",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Recorder\"; export const on = { \"before.feature.install\": async (p) => { const was = (await graft.storage.get({ key: \"seen\" })) ?? []; await graft.storage.set({ key: \"seen\", value: [...was, ...[p]] }); } }; export const commands = { seen: () => graft.storage.get({ key: \"seen\" }) };"
+        },
+        {
+          "install": "f",
+          "name": "N",
+          "origin": "https://example.com/n.js",
+          "grant": [
+            "*",
+            "net:api.example.com",
+            "secret:key"
+          ],
+          "source": "export const needs = [\"notes.list\"]; export const network = [\"api.example.com\"]; export const secrets = [\"key\"]; export const commands = { go: () => 1 }; export const on = { \"before.note.save\": () => {} };"
+        },
+        {
+          "run": "rec",
+          "command": "seen",
+          "expect": {
+            "resultMatches": [
+              {
+                "user": "u",
+                "name": "N",
+                "origin": "https://example.com/n.js",
+                "needs": [
+                  {
+                    "capability": "notes.list",
+                    "scope": "notes:read",
+                    "effect": "read"
+                  }
+                ],
+                "scopes": [
+                  "notes:read",
+                  "notes:hooks",
+                  "net:api.example.com",
+                  "secret:key"
+                ],
+                "grant": [
+                  "net:api.example.com",
+                  "notes:hooks",
+                  "notes:read",
+                  "notes:write",
+                  "secret:key"
+                ],
+                "network": [
+                  "api.example.com"
+                ],
+                "secrets": [
+                  "key"
+                ],
+                "commands": [
+                  "go"
+                ],
+                "events": [
+                  "before.note.save"
+                ],
+                "source": "export const needs = [\"notes.list\"]; export const network = [\"api.example.com\"]; export const secrets = [\"key\"]; export const commands = { go: () => 1 }; export const on = { \"before.note.save\": () => {} };"
+              }
+            ]
+          }
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "name": "N"
+            }
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "the check's hash is the installed feature's hash",
+      "steps": [
+        {
+          "install": "rec",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Recorder\"; export const on = { \"before.feature.install\": async (p) => { const was = (await graft.storage.get({ key: \"seen\" })) ?? []; await graft.storage.set({ key: \"seen\", value: [...was, ...[p]] }); } }; export const commands = { seen: () => graft.storage.get({ key: \"seen\" }) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };"
+        },
+        {
+          "run": "rec",
+          "command": "seen",
+          "expect": {
+            "resultMatches": [
+              {
+                "name": "Plain",
+                "origin": null,
+                "hash": "sha256:3292a622090bce0b28ec1c944ce5b147cc673c2dfc4d6d43e7fe76bddf7d5a0e",
+                "needs": [],
+                "scopes": [],
+                "grant": []
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "only the extensions user's extensions are asked",
+      "steps": [
+        {
+          "install": "gate",
+          "extensions": true,
+          "user": "someone",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };"
+        },
+        {
+          "run": "f",
+          "command": "hi",
+          "expect": {
+            "result": "hi"
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "a check that fails is skipped, as any before hook, and the install goes ahead",
+      "steps": [
+        {
+          "install": "broken",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Broken\"; export const on = { \"before.feature.install\": () => { throw new Error(\"oops\"); } };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };"
+        },
+        {
+          "run": "f",
+          "command": "hi",
+          "expect": {
+            "result": "hi"
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "installs on Graft's own surface aren't checked by extensions",
+      "steps": [
+        {
+          "install": "gate",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };"
+        },
+        {
+          "install": "rec",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Recorder\"; export const on = { \"before.feature.install\": async (p) => { const was = (await graft.storage.get({ key: \"seen\" })) ?? []; await graft.storage.set({ key: \"seen\", value: [...was, ...[p]] }); } }; export const commands = { seen: () => graft.storage.get({ key: \"seen\" }) };"
+        },
+        {
+          "run": "rec",
+          "command": "seen",
+          "expect": {
+            "result": null
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "restore runs saved features again without asking the checks",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };"
+        },
+        {
+          "restart": true
+        },
+        {
+          "install": "gate",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };"
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "hi",
+          "expect": {
+            "result": "hi"
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "a check needs the features:check scope, granted under Graft's own policy",
+      "surface": {
+        "extensions": {
+          "user": "admin",
+          "policy": {
+            "deny": [
+              {
+                "user": "*",
+                "scope": "features:check"
+              }
+            ]
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "gate",
+          "extensions": true,
+          "user": "admin",
+          "grant": [],
+          "source": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };",
+          "expect": {
+            "error": [
+              "features:check"
+            ]
+          }
+        },
+        {
+          "install": "gate2",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => ({ veto: `No ${p.name} here: use notes:read only` }) };",
+          "expect": {
+            "error": [
+              "features:check"
+            ]
+          }
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };"
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "an extension lists a user's features through features.list, under its needs and the features:read grant",
+      "steps": [
+        {
+          "install": "lister",
+          "extensions": true,
+          "user": "admin",
+          "grant": [],
+          "source": "export const name = \"Lister\"; export const needs = [\"features.list\"]; export const commands = { list: () => graft.features.list({ user: \"u\" }) };",
+          "expect": {
+            "error": [
+              "features.list",
+              "features:read"
+            ]
+          }
+        },
+        {
+          "install": "lister",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:read"
+          ],
+          "source": "export const name = \"Lister\"; export const needs = [\"features.list\"]; export const commands = { list: () => graft.features.list({ user: \"u\" }) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };",
+          "name": "P",
+          "grant": []
+        },
+        {
+          "run": "lister",
+          "command": "list",
+          "expect": {
+            "resultMatches": [
+              {
+                "name": "P",
+                "origin": null,
+                "grant": []
+              }
+            ]
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "features.list",
+              "user": "admin",
+              "ok": true
+            },
+            "count": 1
+          },
+          "extensions": true
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "features.list"
+            },
+            "count": 0
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "audit entries reach extensions listening for audit.written, oldest first, with the spec's field names",
+      "steps": [
+        {
+          "install": "exp",
+          "extensions": true,
+          "user": "admin",
+          "grant": [],
+          "source": "export const name = \"Exporter\"; export const on = { \"audit.written\": async ({ entries, dropped }) => { const was = (await graft.storage.get({ key: \"got\" })) ?? []; await graft.storage.set({ key: \"got\", value: [...was, ...entries.map((e) => ({ capability: e.capability, user: e.user, feature: e.feature, ok: e.ok, hash: typeof e.featureHash === \"string\" && e.featureHash.startsWith(\"sha256:\"), id: typeof e.featureId === \"string\" && e.featureId.length > 0, ms: typeof e.ms === \"number\" }))] }); await graft.storage.set({ key: \"dropped\", value: ((await graft.storage.get({ key: \"dropped\" })) ?? 0) + dropped }); } }; export const commands = { got: () => graft.storage.get({ key: \"got\" }), dropped: () => graft.storage.get({ key: \"dropped\" }) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Reader\"; export const needs = [\"notes.list\", \"notes.add\"]; export const commands = { go: async () => { await graft.notes.list({}); await graft.notes.list({}); try { await graft.notes.add({ text: 5 }); } catch {} return \"done\"; } };",
+          "grant": [
+            "notes:read",
+            "notes:write"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "expect": {
+            "result": "done"
+          }
+        },
+        {
+          "flush": true
+        },
+        {
+          "run": "exp",
+          "command": "got",
+          "expect": {
+            "result": [
+              {
+                "capability": "notes.list",
+                "user": "u",
+                "feature": "Reader",
+                "ok": true,
+                "hash": true,
+                "id": true,
+                "ms": true
+              },
+              {
+                "capability": "notes.list",
+                "user": "u",
+                "feature": "Reader",
+                "ok": true,
+                "hash": true,
+                "id": true,
+                "ms": true
+              },
+              {
+                "capability": "notes.add",
+                "user": "u",
+                "feature": "Reader",
+                "ok": false,
+                "hash": true,
+                "id": true,
+                "ms": true
+              }
+            ]
+          }
+        },
+        {
+          "run": "exp",
+          "command": "dropped",
+          "expect": {
+            "result": 0
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "an exporter's own calls are audited on Graft's surface and never sent back to it; it uses Graft's own network and secrets",
+      "steps": [
+        {
+          "secret": {
+            "user": "admin",
+            "name": "logs",
+            "value": "k-12345678"
+          },
+          "extensions": true
+        },
+        {
+          "install": "ship",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "net:logs.example.com",
+            "secret:logs"
+          ],
+          "source": "export const name = \"Shipper\"; export const network = [\"logs.example.com\"]; export const secrets = [\"logs\"]; export const on = { \"audit.written\": async ({ entries }) => { await graft.net.fetch({ url: \"https://logs.example.com/in\", method: \"POST\", secret: \"logs\", body: JSON.stringify(entries.map((e) => e.capability)) }); } };"
+        },
+        {
+          "install": "exp",
+          "extensions": true,
+          "user": "admin",
+          "grant": [],
+          "source": "export const name = \"Exporter\"; export const on = { \"audit.written\": async ({ entries, dropped }) => { const was = (await graft.storage.get({ key: \"got\" })) ?? []; await graft.storage.set({ key: \"got\", value: [...was, ...entries.map((e) => ({ capability: e.capability, user: e.user, feature: e.feature, ok: e.ok, hash: typeof e.featureHash === \"string\" && e.featureHash.startsWith(\"sha256:\"), id: typeof e.featureId === \"string\" && e.featureId.length > 0, ms: typeof e.ms === \"number\" }))] }); await graft.storage.set({ key: \"dropped\", value: ((await graft.storage.get({ key: \"dropped\" })) ?? 0) + dropped }); } }; export const commands = { got: () => graft.storage.get({ key: \"got\" }), dropped: () => graft.storage.get({ key: \"dropped\" }) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Reader\"; export const needs = [\"notes.list\", \"notes.add\"]; export const commands = { go: async () => { await graft.notes.list({}); await graft.notes.list({}); try { await graft.notes.add({ text: 5 }); } catch {} return \"done\"; } };",
+          "grant": [
+            "notes:read",
+            "notes:write"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "go"
+        },
+        {
+          "flush": true
+        },
+        {
+          "fetched": {
+            "lastHeaders": {
+              "X-Key": "k-12345678"
+            }
+          }
+        },
+        {
+          "run": "exp",
+          "command": "got",
+          "expect": {
+            "resultMatches": [
+              {
+                "capability": "notes.list"
+              },
+              {
+                "capability": "notes.list"
+              },
+              {
+                "capability": "notes.add"
+              }
+            ]
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "net.fetch",
+              "feature": "Shipper",
+              "ok": true
+            },
+            "atLeast": 1
+          },
+          "extensions": true
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "net.fetch"
+            },
+            "count": 0
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "entries go only to extensions installed when they're written",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Reader\"; export const needs = [\"notes.list\", \"notes.add\"]; export const commands = { go: async () => { await graft.notes.list({}); await graft.notes.list({}); try { await graft.notes.add({ text: 5 }); } catch {} return \"done\"; } };",
+          "grant": [
+            "notes:read",
+            "notes:write"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "go"
+        },
+        {
+          "flush": true
+        },
+        {
+          "install": "exp",
+          "extensions": true,
+          "user": "admin",
+          "grant": [],
+          "source": "export const name = \"Exporter\"; export const on = { \"audit.written\": async ({ entries, dropped }) => { const was = (await graft.storage.get({ key: \"got\" })) ?? []; await graft.storage.set({ key: \"got\", value: [...was, ...entries.map((e) => ({ capability: e.capability, user: e.user, feature: e.feature, ok: e.ok, hash: typeof e.featureHash === \"string\" && e.featureHash.startsWith(\"sha256:\"), id: typeof e.featureId === \"string\" && e.featureId.length > 0, ms: typeof e.ms === \"number\" }))] }); await graft.storage.set({ key: \"dropped\", value: ((await graft.storage.get({ key: \"dropped\" })) ?? 0) + dropped }); } }; export const commands = { got: () => graft.storage.get({ key: \"got\" }), dropped: () => graft.storage.get({ key: \"dropped\" }) };"
+        },
+        {
+          "install": "g",
+          "source": "export const name = \"Second\"; export const needs = [\"notes.list\"]; export const commands = { go: () => graft.notes.list({}) };",
+          "grant": [
+            "notes:read"
+          ]
+        },
+        {
+          "run": "g",
+          "command": "go"
+        },
+        {
+          "flush": true
+        },
+        {
+          "run": "exp",
+          "command": "got",
+          "expect": {
+            "resultMatches": [
+              {
+                "capability": "notes.list",
+                "feature": "Second"
+              }
+            ]
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "audit entries go only to the extensions user's extensions",
+      "steps": [
+        {
+          "install": "exp",
+          "extensions": true,
+          "user": "someone",
+          "grant": [],
+          "source": "export const name = \"Exporter\"; export const on = { \"audit.written\": async ({ entries, dropped }) => { const was = (await graft.storage.get({ key: \"got\" })) ?? []; await graft.storage.set({ key: \"got\", value: [...was, ...entries.map((e) => ({ capability: e.capability, user: e.user, feature: e.feature, ok: e.ok, hash: typeof e.featureHash === \"string\" && e.featureHash.startsWith(\"sha256:\"), id: typeof e.featureId === \"string\" && e.featureId.length > 0, ms: typeof e.ms === \"number\" }))] }); await graft.storage.set({ key: \"dropped\", value: ((await graft.storage.get({ key: \"dropped\" })) ?? 0) + dropped }); } }; export const commands = { got: () => graft.storage.get({ key: \"got\" }), dropped: () => graft.storage.get({ key: \"dropped\" }) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Reader\"; export const needs = [\"notes.list\", \"notes.add\"]; export const commands = { go: async () => { await graft.notes.list({}); await graft.notes.list({}); try { await graft.notes.add({ text: 5 }); } catch {} return \"done\"; } };",
+          "grant": [
+            "notes:read",
+            "notes:write"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "go"
+        },
+        {
+          "flush": true
+        },
+        {
+          "run": "exp",
+          "command": "got",
+          "expect": {
+            "result": null
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    }
+  ]
+}

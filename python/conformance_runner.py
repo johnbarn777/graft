@@ -282,7 +282,17 @@ async def run_case(c, make_surface=graft.surface):
             time_zone=time_zone if zones is not None else d.get("timeZone"),
             **({"approve": d["approve"]} if "approve" in d else {}),
             **({"dev_mode": lambda: dev_session(d["devMode"])} if d.get("devMode") and dev else {}),
+            **({"extensions": extension_options(d["extensions"])} if "extensions" in d else {}),
         )
+
+    def extension_options(ext):
+        """Graft's own surface's options: the case's, with its policy turned into can_grant. fetch and now are left
+        to the SDK."""
+        if not isinstance(ext, dict):
+            return ext
+        rest = {k: v for k, v in ext.items() if k != "policy"}
+        ext_policy = ext.get("policy", {})
+        return {**rest, "can_grant": lambda user, scope: policy_check(ext_policy, user, scope)}
 
     if "surfaceError" in c:
         async def make():
@@ -348,11 +358,12 @@ async def run_case(c, make_surface=graft.surface):
 
     try:
         for i, step in enumerate(c["steps"]):
-            kind = next(k for k in step if k != "expect")
+            kind = next(k for k in step if k not in ("expect", "extensions"))
             expect = step.get("expect")
             problem = None
+            at = s.extensions if step.get("extensions") else s
             if kind == "install":
-                outcome = await attempt(lambda: s.install(source(step), user=step.get("user", "u"), grant=step.get("grant", []),
+                outcome = await attempt(lambda: at.install(source(step), user=step.get("user", "u"), grant=step.get("grant", []),
                                                           name=step.get("name"), origin=step.get("origin"),
                                                           limits=_limits(step.get("limits"))))
                 if "value" in outcome:
@@ -380,7 +391,7 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(expect, await attempt(before))
             elif kind == "secret":
                 sec = step["secret"]
-                problem = check_outcome(expect, await attempt(lambda: s.set_secret(sec.get("user", "u"), sec["name"], sec["value"])))
+                problem = check_outcome(expect, await attempt(lambda: at.set_secret(sec.get("user", "u"), sec["name"], sec["value"])))
             elif kind == "secrets":
                 problem = check_outcome(expect, await attempt(lambda: s.secrets(step["secrets"])))
             elif kind == "uninstall":
@@ -422,13 +433,15 @@ async def run_case(c, make_surface=graft.surface):
                 if isinstance(step["restart"], dict):
                     d.update(step["restart"])
                 s = build()
+            elif kind == "flush":
+                await s.flush()
             elif kind == "sleep":
                 await asyncio.sleep(step["sleep"] / 1000)
             elif kind == "mark":
-                marks[step["mark"]] = len(s.audit_log)
+                marks[step["mark"]] = len(at.audit_log)
             elif kind == "audit":
                 a = step["audit"]
-                entries = s.audit_log[marks[a["since"]]:] if "since" in a else s.audit_log
+                entries = at.audit_log[marks[a["since"]]:] if "since" in a else at.audit_log
                 entries = [{_camel(k): (approval_name(v) if k == "approval" else v) for k, v in e.items()} for e in entries]
 
                 def fits(e, want):
@@ -461,7 +474,7 @@ async def run_case(c, make_surface=graft.surface):
                 if "size" in step["store"] and len(store) != step["store"]["size"]:
                     problem = f"expected {step['store']['size']} entries in the store, found {len(store)}"
             elif kind == "describe":
-                md = s.describe()
+                md = at.describe()
                 missing = next((w for w in step["describe"].get("includes", []) if w not in md), None)
                 extra = next((w for w in step["describe"].get("excludes", []) if w in md), None)
                 if missing:
@@ -470,7 +483,7 @@ async def run_case(c, make_surface=graft.surface):
                     problem = f'GRAFT.md shouldn\'t contain "{extra}"'
             elif kind == "contract":
                 async def contract():
-                    return s.contract
+                    return at.contract
                 problem = check_outcome(step.get("expect"), await attempt(contract))
             elif kind == "try":
                 code = "\n".join(step["try"]) if isinstance(step["try"], list) else step["try"]

@@ -195,7 +195,15 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
       timeZone,
       ...(def.approve && { approve: def.approve }),
       ...(def.devMode && own.dev && { devMode: async () => devSession(def.devMode) }),
+      ...("extensions" in def && { extensions: extensionOptions(def.extensions) }),
     });
+
+  /** Graft's own surface's options: the case's, with its policy turned into canGrant. fetch and now are left to the SDK. */
+  const extensionOptions = (ext) => {
+    if (ext === null || typeof ext !== "object" || Array.isArray(ext)) return ext;
+    const { policy: extPolicy = {}, ...rest } = ext;
+    return { ...rest, canGrant: (user, scope) => policyCheck(extPolicy, user, scope) };
+  };
 
   if (c.surfaceError) {
     const outcome = await attempt(async () => build().close());
@@ -216,6 +224,8 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
   };
   const shownApproval = (a) => ({ ...a, id: approvalName(a.id), featureId: alias(a.featureId) });
   const source = (step) => (Array.isArray(step.source) ? step.source.join("\n") : step.source);
+  /** The surface a step acts on: Graft's own when it says extensions: true. */
+  const on = (step) => (step.extensions ? s.extensions : s);
   const requests = [];
   const save = (made) => {
     requests.push({ slug: made.slug, source: made.source, request: made.request, markdown: made.markdown });
@@ -235,11 +245,11 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
 
   try {
     for (const [i, step] of c.steps.entries()) {
-      const kind = Object.keys(step).find((k) => k !== "expect");
+      const kind = Object.keys(step).find((k) => k !== "expect" && k !== "extensions");
       let problem = null;
       switch (kind) {
         case "install": {
-          const outcome = await attempt(() => s.install(source(step), { user: step.user ?? "u", grant: step.grant ?? [], name: step.name, origin: step.origin, limits: step.limits }));
+          const outcome = await attempt(() => on(step).install(source(step), { user: step.user ?? "u", grant: step.grant ?? [], name: step.name, origin: step.origin, limits: step.limits }));
           if (outcome.value) (features[step.install] = outcome.value), (ids[step.install] = outcome.value.id);
           problem = checkOutcome(step.expect, outcome);
           break;
@@ -266,7 +276,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           break;
         }
         case "secret":
-          problem = checkOutcome(step.expect, await attempt(() => s.setSecret(step.secret.user ?? "u", step.secret.name, step.secret.value)));
+          problem = checkOutcome(step.expect, await attempt(() => on(step).setSecret(step.secret.user ?? "u", step.secret.name, step.secret.value)));
           break;
         case "secrets":
           problem = checkOutcome(step.expect, await attempt(() => s.secrets(step.secrets)));
@@ -312,15 +322,19 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           if (typeof step.restart === "object") def = { ...def, ...step.restart };
           s = build();
           break;
+        case "flush":
+          await s.flush();
+          break;
         case "sleep":
           await new Promise((r) => setTimeout(r, step.sleep));
           break;
         case "mark":
-          marks[step.mark] = s.auditLog.length;
+          marks[step.mark] = on(step).auditLog.length;
           break;
         case "audit": {
           const a = step.audit;
-          const entries = (a.since ? s.auditLog.slice(marks[a.since]) : s.auditLog).map((e) => (e.approval ? { ...e, approval: approvalName(e.approval) } : e));
+          const log = on(step).auditLog;
+          const entries = (a.since ? log.slice(marks[a.since]) : log).map((e) => (e.approval ? { ...e, approval: approvalName(e.approval) } : e));
           const fits = (e, want) => {
             const { errorIncludes, ...rest } = want;
             return !mismatch(rest, e) && (!errorIncludes || (e.error ?? "").toLowerCase().includes(errorIncludes.toLowerCase()));
@@ -346,7 +360,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           if ("size" in step.store && store.size !== step.store.size) problem = `expected ${step.store.size} entries in the store, found ${store.size}`;
           break;
         case "describe": {
-          const md = s.describe();
+          const md = on(step).describe();
           const missing = (step.describe.includes ?? []).find((w) => !md.includes(w));
           const extra = (step.describe.excludes ?? []).find((w) => md.includes(w));
           if (missing) problem = `GRAFT.md should contain "${missing}"`;
@@ -354,7 +368,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           break;
         }
         case "contract":
-          problem = checkOutcome(step.expect, { value: s.contract });
+          problem = checkOutcome(step.expect, { value: on(step).contract });
           break;
         case "try": {
           const code = Array.isArray(step.try) ? step.try.join("\n") : step.try;

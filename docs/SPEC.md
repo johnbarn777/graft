@@ -497,9 +497,14 @@ these mistakes, introduced on purpose, fails at least one case:
   leaves out a before hook's, a domain's or a secret's; that acts on a
   notification, ignores `args`, hides a failed try, accepts unknown
   arguments, or doesn't clip a big result, keeps none of a clipped list, or
-  doesn't say how to ask for less.
+  doesn't say how to ask for less;
+- extensions (section 11) that aren't asked before an install, whose veto is
+  ignored, that are asked again on restore or asked as the installing user,
+  that see the grant as the scopes used or don't see the code; audit entries
+  that never reach extensions, reach the calling user's, arrive with the
+  SDK's own field names, or aren't waited for by `flush()`.
 
-The Python SDK keeps 104 such broken copies as a standing test
+The Python SDK keeps 117 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -659,6 +664,75 @@ code's hash. The command line saves both, with the code, in `graft-requests/`
 next to the host's `graft.dev.js`, replacing an earlier request for the same
 feature, and the person installs it the host's usual way, or deletes it.
 
+## 11. Graft's own surface
+
+A host may open Graft's own surface on its app, so whoever runs the app can
+extend Graft itself: check each feature before it's installed, and receive
+the audit log. Extensions are ordinary features installed there, under the
+same needs, grants, limits and audit as any feature. There is no plugin API
+besides it: Graft uses that surface's `before` and `emit` as any host uses
+its own.
+
+The host passes `extensions: { user }` (Python `extensions={"user": ...}`).
+`user` is required: the one user whose extensions Graft asks and tells, since
+events and hooks reach one user's features (section 7). The host MAY also
+pass the options of section 2 that aren't the surface's own definition:
+`canGrant`, `audit`, `limits`, `network`, `secrets`, `secretStore`, `store`,
+`fetch`, `now`, `timeZone`, `approve`, `schedule` (in the SDK's spelling).
+`fetch` and `now` default to the app's. Anything else MUST be refused when
+the surface is created, naming what it takes. The surface is then
+`app.extensions` (null without the option); extensions are installed with
+its `install`, as `user`.
+
+The surface MUST be named `Graft`, and offer:
+- `features.list` `{ user: string }`, scope `features:read`, effect `read`:
+  the features installed on the app for that user, oldest first, each
+  `{ id, name, hash, origin, grant, installedAt }`, `grant` sorted;
+- the before hook `feature.install`, scope `features:check`, with no
+  `changes`;
+- the event `audit.written`.
+
+**Install checks.** Before a feature is installed on the app, after the
+checks of section 5 pass and before it's saved, the host MUST call
+`app.extensions.before("feature.install", payload, { user })` with:
+
+```json
+{
+  "user": "ana",
+  "name": "TODO tagger",
+  "hash": "sha256:…",
+  "origin": null,
+  "needs": [{ "capability": "notes.list", "scope": "notes:read", "effect": "read" }],
+  "scopes": ["notes:read", "net:api.example.com"],
+  "grant": ["net:api.example.com", "notes:read", "notes:write"],
+  "network": ["api.example.com"],
+  "secrets": [],
+  "commands": ["Show my TODOs"],
+  "events": ["note.saved"],
+  "source": "export const name = …"
+}
+```
+
+`name` is the name the feature will have; `scopes` are the scopes it uses, as
+in section 10's install request, and `grant` the ones being granted, sorted.
+On a veto the install MUST fail with an error that names the extension and
+gives its reason, and nothing is installed or saved. A check that fails is
+skipped, as any before hook (section 7): `canGrant` stays the policy that
+fails closed. `restore()` MUST NOT ask the checks again, and installs on
+Graft's own surface aren't checked.
+
+**Audit export.** After writing each audit entry, if any of `user`'s
+extensions listen for `audit.written`, the host MUST queue a copy for them,
+with the spec's field names, and deliver the queue with
+`emit("audit.written", { entries, dropped }, { user })`: oldest first, at
+most 100 entries per delivery, one delivery at a time, never delaying the
+call that wrote the entry. Entries written while no extension listens are
+not kept. At most 1,000 entries wait; past that the oldest are dropped and
+counted in the next delivery's `dropped`. An extension's own calls are
+audited on Graft's surface (its `audit` option), never on the app's, so an
+exporter never sees its own requests. `flush()` on the app MUST resolve only
+once every queued entry has been delivered; a host calls it before it stops.
+
 ## Changes in 0.3
 
 0.3 adds the four items the Actual Budget proof of concept found friction on,
@@ -714,6 +788,10 @@ starts from GRAFT.md alone has built an Actual feature on each.
   and `request_install` to an agent over stdio. `request_install` never
   installs: it saves the code and a request for exactly the scopes the feature
   uses, for a person to approve (section 10, Over MCP).
+- **Graft's own surface:** a host may pass `extensions: { user }` and get
+  `app.extensions`, where extensions are ordinary features that check each
+  install (`before.feature.install`) and receive the audit log
+  (`audit.written`), with `flush()` to wait for them (section 11).
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -735,6 +813,11 @@ run one at a time in install order.
   made again. A feature that merges on an event and has no command to rerun
   (Actual #8768 v1) never uses its yes. A fresh agent (#5651 v2) worked
   around it by asking from the handler and using the yes from a command.
+- **Trying an extension:** `graft try` runs features on the app's developer
+  mode, not on Graft's own surface, so an extension is tried by hand.
+- **More of Graft for extensions:** installs and uninstalls aren't in the
+  audit log, so an exporter doesn't see them; give-back formatters and
+  developer-mode sample data aren't seams yet.
 - **Asking before a call that would fail:** approval is checked before the
   capability runs, so a call the capability will refuse (Actual's merge of two
   different amounts) still asks, and fails only after the yes.

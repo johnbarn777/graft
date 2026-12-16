@@ -36,6 +36,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/surface.json` | Reserved names and allowlist validation |
 | `cases/devmode.json` | Section 10, Developer mode: `graft try` on the surface `devMode` returns, steps in order, the report |
 | `cases/mcp.json` | Section 10, Over MCP: `graft mcp`'s tools, the request `request_install` saves without installing, JSON-RPC errors |
+| `cases/extensions.json` | Section 11, Graft's own surface: extensions that check installs and receive the audit log |
 
 ## A case file
 
@@ -76,6 +77,7 @@ warning, not a failure.
 | `fetch` | The fake network, below. |
 | `secrets` | `{ "<name>": { domain, does, header?, prefix? } }`, as the SDK takes them. Stored values live apart from `store`, and survive `restart`. |
 | `devMode` | The host's developer mode: `{ user, actions?, show? }`. It returns a new surface built from the same definition with its own empty stores, as `user` (default `"u"`; `null` returns no user). `show` is returned as is. Each action is `{ does, returns }` (returned as is), `{ does, throws: "msg" }`, or `{ does }` (returns `{ "Input": input }`). `{ "throws": "msg" }` makes devMode itself throw. |
+| `extensions` | Graft's own surface's options, as the SDK takes them (`user`, `network`, `secrets`…), except `policy`, which the runner turns into its `canGrant` as above. `fetch` and `now` are left out, so the SDK's defaults (the case's fake network and clock) apply. Other keys are passed as they are, to check that they're refused. |
 
 When the case gives `surfaceError: [words]` instead of steps, building the
 surface must fail with a message that contains each word.
@@ -147,6 +149,9 @@ the alias given in `install`.
 | `new: "file.js"` | Make the feature `graft new file.js` would write, then try it with the arguments graft new suggests. The result is `{ name, args, report }`. |
 | `mcp: message, includes?` | Send one line to the SDK's MCP server for the surface (`graft mcp` without stdio): the message as JSON, or a string sent as it is. In `params.arguments.code`, a list of lines is joined with newlines first. The result is the response, or `null` when there's none. `includes` lists words the text must contain, case-insensitive: the tool result's text, or the error's message. |
 | `requests: true, includes?` | What `request_install` handed the host's `save` so far, in the case: a list of `{ slug, source, request, markdown }`. `includes` lists words the Markdown must contain. |
+| `flush: true` | Wait for `flush()`: every audit entry so far has reached the extensions. |
+
+A step with `extensions: true` acts on Graft's own surface (`app.extensions`) instead of the app's: `install`, `secret`, `mark`, `audit`, `describe` and `contract`. A feature installed there is then run by its alias like any other.
 
 **Expectations**
 

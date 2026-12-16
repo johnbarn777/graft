@@ -113,6 +113,11 @@ person approves it or deletes it.
   with the hash of the code that made it.
 - **Still there after a restart.** Installs are saved in your store; call
   `await s.restore()` at startup and each runs again, its grants checked again.
+- **Extensible the same way.** Pass `extensions: { user: "admin" }` and
+  `s.extensions` is Graft's own surface: install features there that check
+  every install before it happens or ship the audit log to your log service,
+  under the same sandbox, grants and audit. `npx graft guide --extensions`
+  prints its GRAFT.md.
 
 ## Try it
 

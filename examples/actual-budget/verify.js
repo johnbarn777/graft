@@ -6,10 +6,11 @@
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import * as actual from "@actual-app/api";
-import { openActual, USER, atUserTime, SAMPLE_NTFY_TOKEN } from "./host.js";
-import { listTransactions } from "./surface.js";
+import { openActual, USER, atUserTime, SAMPLE_NTFY_TOKEN, SAMPLE_DATADOG_KEY } from "./host.js";
+import { listTransactions, OWNER } from "./surface.js";
 
 const read = (f) => readFile(new URL(`features/${f}`, import.meta.url), "utf8");
+const readExtension = (f) => readFile(new URL(`extensions/${f}`, import.meta.url), "utf8");
 const all = () => listTransactions({ from: "2026-01-01", to: "2027-12-31" });
 const WAITING = /waiting for approval/;
 
@@ -312,6 +313,67 @@ const checks = {
     const synced = (await all()).filter((t) => t.date >= "2026-12-05");
     assert.equal(synced.filter((t) => t.payeeName === "Blue Door Cafe").length, 1);
     return "on one sync each feature asked for its own merge, apart; after a yes, Tip merge's command merged Blue Door";
+  },
+
+  async "Graft on Graft: Install guard, an extension, checks every install under its own needs, grants and audit"(graft, app) {
+    const ext = graft.extensions;
+    const source = await readExtension("install-guard.js");
+    await assert.rejects(ext.install(source, { user: OWNER, grant: ["features:check", "net:ntfy.sh", "secret:ntfy"] }), /"features:read"/, "its needs are checked like any feature's");
+    const guard = await ext.install(source, { user: OWNER, grant: ["features:read", "features:check", "net:ntfy.sh", "secret:ntfy"] });
+    await guard.run("Notify me", { topic: "actual-owner" });
+
+    await graft.install(await read("9400-attention-push.js"), { user: USER, grant: ["*", "net:ntfy.sh", "secret:ntfy"] });
+    assert.equal(app.sent.length, 0, "a feature that only reads installs without a notice");
+
+    const loan = await read("8567-loan-reconcile-v2.js");
+    const scopes = ["budget:read", "transactions:write"];
+    const f = await graft.install(loan, { user: USER, grant: scopes, origin: "examples/actual-budget/features/8567-loan-reconcile-v2.js" });
+    assert.equal(app.sent.length, 1, "one notice for a feature that writes");
+    const notice = app.sent[0];
+    assert.ok(notice.authorized && notice.url === "https://ntfy.sh/actual-owner", "sent with the owner's token, which the guard never saw");
+    assert.match(notice.body, /transactions\.add \(write\)/);
+    assert.ok(notice.body.includes(f.hash) && notice.body.includes("budget:read, transactions:write"), notice.body);
+
+    await assert.rejects(graft.install(loan, { user: USER, grant: scopes }), /already has this exact code installed as "Loan Reconcile"/);
+    await guard.run("Block code", { hash: f.hash, why: "it double-counts interest on 0% loans" });
+    await assert.rejects(graft.install(loan, { user: "ana", grant: scopes }), /wasn't installed: the "Install guard" extension refused it: .*is blocked: it double-counts interest on 0% loans/);
+    assert.equal(graft.features("ana").length, 0, "nothing installed for ana");
+    const restarted = await graft.restore();
+    assert.ok(restarted.every((r) => r.ok), "restore doesn't ask the guard again");
+
+    assert.ok(ext.auditLog.some((e) => e.feature === "Install guard" && e.capability === "features.list" && e.ok), "the guard's calls are in Graft's own audit log");
+    assert.ok(!graft.auditLog.some((e) => e.feature === "Install guard"), "and not in Actual's");
+    return "needs features:read like any feature; a reader installed quietly; Loan Reconcile sent the owner one notice naming transactions.add, its scopes and hash; a second copy and blocked code were refused with the guard's reason";
+  },
+
+  async "Graft on Graft: Audit export sends Actual's audit log to Datadog with the owner's key, and keeps what fails"(graft, app) {
+    const ext = graft.extensions;
+    const exporter = await ext.install(await readExtension("audit-export.js"), { user: OWNER, grant: ["net:http-intake.logs.datadoghq.com", "secret:datadog"] });
+    const f = await graft.install(await read("8567-loan-reconcile-v2.js"), { user: USER, grant: ["budget:read", "transactions:write"] });
+    const bank = (-(await balance("Car Loan")) + 7203) / 100;
+    await f.run("Loan Reconcile", { account: "Car Loan", balance: bank, interest: 72.03 });
+    await graft.flush();
+    const shipped = () => app.logs.filter((l) => l.status === 202).flatMap((l) => JSON.parse(l.body));
+    assert.ok(app.logs.length && app.logs.every((l) => l.keyed), "every batch carried the owner's Datadog key");
+    assert.deepEqual(shipped().map((e) => e.capability), graft.auditLog.map((e) => e.capability), "every audit entry reached Datadog, in order");
+    assert.ok(shipped().every((e) => e.featureHash === f.hash && e.service === "actual-budget"), "each says which code ran");
+
+    app.logs.down = true;
+    await assert.rejects(f.run("Loan Reconcile", { account: "Car", balance: 1 }), /isn't a loan/);
+    await graft.flush();
+    const waiting = await exporter.run("Export status");
+    assert.ok(waiting.waiting > 0 && /503/.test(waiting.lastError), JSON.stringify(waiting));
+    app.logs.down = false;
+    await f.run("Loan Reconcile", { account: "car loan", balance: bank });
+    await graft.flush();
+    assert.deepEqual(shipped().map((e) => e.capability), graft.auditLog.map((e) => e.capability), "entries kept while Datadog was down went with the next batch");
+    assert.equal((await exporter.run("Export status")).waiting, 0);
+    assert.ok(shipped().every((e) => e.status === (e.ok ? "info" : "error") && e.message.startsWith(`Loan Reconcile called ${e.capability} for ${USER}`)), "each is a readable log line");
+
+    const everything = JSON.stringify([app.logs, ext.auditLog, graft.auditLog]);
+    assert.ok(!everything.includes(SAMPLE_DATADOG_KEY), "the key is in no log and no body");
+    assert.ok(!shipped().some((e) => e.feature === "Audit export"), "the exporter's own requests aren't exported");
+    return `${graft.auditLog.length} audit entries reached Datadog in order, keyed by Actual; while Datadog was down they were kept and went with the next batch; the exporter's own calls stay in Graft's log`;
   },
 };
 

@@ -4,6 +4,7 @@
     python -m graft try                                  list the app's own steps and its sample data
     python -m graft new <feature.js>                     write GRAFT.md's feature template to a new file
     python -m graft guide                                print the app's GRAFT.md
+    python -m graft guide --extensions                   print Graft's own surface's GRAFT.md, for writing extensions
     python -m graft mcp                                  serve guide, try and request_install to an agent over MCP (stdio)
 
 The app is found through graft.dev.py, in this folder or one above (or --host <file>): a module with the
@@ -61,7 +62,14 @@ async def main(argv: list[str]) -> int:
         print(USAGE)
         return 0
     if command == "guide":
-        sys.stdout.write(find_host(host_file)[0].describe())
+        extra = next((a for a in rest if a != "--extensions"), None)
+        if extra is not None:
+            raise GraftError(f"graft guide takes --extensions and --host; remove {extra}")
+        host = find_host(host_file)[0]
+        if "--extensions" in rest and host.extensions is None:
+            raise GraftError(f"{host.name} has no extensions, so there's no Graft surface to describe. "
+                             'Add extensions={"user": ...} to surface(...)')
+        sys.stdout.write((host.extensions if "--extensions" in rest else host).describe())
         return 0
     if command == "new":
         file = rest[0] if rest else ""

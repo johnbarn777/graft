@@ -7,6 +7,7 @@ import {
 } from "./builtins.js";
 import { checkShape, renderShape, commandProblem, commandInputProblem, shapeProblem, forbiddenKey, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
+import { EXTENSION_OPTIONS, AUDIT_BATCH, graftDefinition, installPayload } from "./extensions.js";
 
 const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
 const AUDIT_KEEP = 1000;
@@ -62,7 +63,11 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   Developer mode, for `graft try`: open a fresh copy of your app on sample data and return a new surface over it,
  *   the sample user, and optionally steps of your own (`--sync`), `show()` for the sample data after a run, and
  *   `close()`. Steps and `show` return titled sections; `ok: false` among them marks a problem. Default: none.
- *
+ * @param {{ user: string } & Record<string, any>} [spec.extensions]
+ *   Open Graft's own surface on your app, as `app.extensions`, and say who installs extensions there: features that
+ *   check every install (before.feature.install) and receive the audit log (audit.written). It takes the options of
+ *   surface() that aren't Graft's own: canGrant, audit, limits, network, secrets, secretStore, store, fetch, now,
+ *   timeZone, approve and schedule; fetch and now default to this surface's. Default: none.
  * @typedef {object} Capability
  * @property {string} does                   What it does, in a sentence.
  * @property {string} [scope]                Permission scope; defaults to the capability's name.
@@ -93,12 +98,15 @@ class Surface {
   #lastFired = new Map();
   #approvals = new Map();
   #nextApproval = 1;
+  #auditQueue = [];
+  #auditDropped = 0;
+  #exporting = null;
   auditLog = [];
 
   constructor({
     name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
     network = [], schedule = false, store = new Map(), fetch = globalThis.fetch, now = () => new Date(),
-    secrets = {}, secretStore = new Map(), before = {}, timeZone, approve = ["destructive"], devMode,
+    secrets = {}, secretStore = new Map(), before = {}, timeZone, approve = ["destructive"], devMode, extensions,
   }) {
     if (devMode !== undefined && typeof devMode !== "function") {
       throw new Error("devMode should be a function that returns { surface, user }: a new surface over sample data, and the sample user");
@@ -159,6 +167,23 @@ class Surface {
     this.#store = store;
     this.#secretStore = secretStore;
     this.#storage = createStorage(store);
+    /** Graft's own surface on this app, where extensions are installed, or null. */
+    this.extensions = null;
+    if (extensions !== undefined) {
+      if (extensions === null || typeof extensions !== "object" || Array.isArray(extensions)) {
+        throw new Error('extensions should be an object naming who installs them, like extensions: { user: "admin" }');
+      }
+      const { user, ...options } = extensions;
+      if (typeof user !== "string" || !user) {
+        throw new Error('extensions needs the user who installs them, like extensions: { user: "admin" }: that user\'s extensions are asked about every install and sent the audit log');
+      }
+      const unknown = Object.keys(options).find((k) => !EXTENSION_OPTIONS.includes(k));
+      if (unknown !== undefined) {
+        throw new Error(`extensions.${unknown} can't be set: Graft's own surface has Graft's name, capabilities, events and before hooks. It takes user, ${EXTENSION_OPTIONS.join(", ")}`);
+      }
+      this.extensionsUser = user;
+      this.extensions = new Surface({ ...graftDefinition(this), fetch: this.fetchImpl, now: this.now, ...options });
+    }
     if (schedule) {
       this.#clock = setInterval(() => this.tick().catch(() => {}), 60_000);
       this.#clock.unref?.();
@@ -445,6 +470,15 @@ class Surface {
     const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", digest]);
     const hash = `sha256:${digest}`;
     const kept = origin ? clip(origin, 500) : null;
+    if (!record && this.extensions) {
+      const label = clip(name ?? shape.name ?? "Untitled feature", 100);
+      const payload = installPayload(this, { user, name: label, hash, origin: kept, shape, granted, source });
+      const { vetoed } = await this.extensions.before("feature.install", payload, { user: this.extensionsUser });
+      if (vetoed) {
+        sandbox.dispose();
+        throw new Error(`${label} wasn't installed: the "${vetoed.feature}" extension refused it: ${vetoed.reason}`);
+      }
+    }
     let id = record?.id;
     const installedAt = record?.at ?? new Date().toISOString();
     if (!record) {
@@ -587,10 +621,41 @@ class Surface {
     return deliveries;
   }
 
-  /** Stop the scheduler. */
+  /** Stop the scheduler, and Graft's own surface's. */
   close() {
     if (this.#clock) clearInterval(this.#clock);
     this.#clock = null;
+    this.extensions?.close();
+  }
+
+  /**
+   * Wait until extensions listening for audit.written have been sent every audit entry so far.
+   * Entries go to them in the background, so call this before the host stops.
+   */
+  async flush() {
+    while (this.#exporting) await this.#exporting;
+  }
+
+  /** Queue an audit entry for extensions, if any listen; one delivery at a time, never blocking the call. */
+  #exportAudit(entry) {
+    const ext = this.extensions;
+    if (!ext || !ext.features(this.extensionsUser).some((f) => f.on.includes("audit.written"))) return;
+    this.#auditQueue.push({ ...entry });
+    if (this.#auditQueue.length > AUDIT_KEEP) {
+      this.#auditQueue.shift();
+      this.#auditDropped++;
+    }
+    this.#exporting ??= Promise.resolve().then(() => this.#sendAudit());
+  }
+
+  async #sendAudit() {
+    while (this.#auditQueue.length) {
+      const entries = this.#auditQueue.splice(0, AUDIT_BATCH);
+      const dropped = this.#auditDropped;
+      this.#auditDropped = 0;
+      await this.extensions.emit("audit.written", { entries, dropped }, { user: this.extensionsUser }).catch(() => {});
+    }
+    this.#exporting = null;
   }
 
   _forget(feature) {
@@ -709,6 +774,7 @@ class Surface {
       try {
         this.onAudit?.(entry);
       } catch {}
+      this.#exportAudit(entry);
     }
   }
 
