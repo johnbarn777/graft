@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, available_timezones
 from pathlib import Path
 
-RESERVED_CAPABILITY_PREFIXES = ("net.", "storage.", "time.")
+RESERVED_CAPABILITY_PREFIXES = ("net.", "storage.", "time.", "graft.")
 RESERVED_EVENT_PREFIX = "every."
 BEFORE_PREFIX = "before."
 

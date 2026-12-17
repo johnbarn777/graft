@@ -15,6 +15,12 @@
       "surfaceError": ["storage.wipe"]
     },
     {
+      "name": "a capability can't take a graft. name: those name installs in the audit log",
+      "spec": "2",
+      "surface": { "capabilities": { "graft.install": { "scope": "x" } } },
+      "surfaceError": ["graft.install", "rename"]
+    },
+    {
       "name": "an event can't take a scheduled-event name",
       "spec": "8",
       "surface": { "events": { "every.week": "Weekly." } },

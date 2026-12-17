@@ -402,6 +402,7 @@ class Surface:
     async def uninstall(self, id: str) -> None:
         """Uninstall a feature by id, whether it's running or was kept by restore(). Returns once
         it's gone from the store, so it won't come back after a restart."""
+        started = time.perf_counter()
         feature = next((f for f in self._features if f.id == id), None)
         if feature:
             feature.sandbox.dispose()
@@ -417,6 +418,13 @@ class Surface:
                 and self._store.can_delete:
             digest = hashlib.sha256(gone[0]["source"].encode("utf-8")).hexdigest()
             await self._store.delete(to_json([gone[0]["user"], "source", digest]))
+        if feature:
+            self._audit_uninstall(feature, started)
+        elif gone:
+            r = gone[0]
+            self._audit_install("uninstall", started, user=r.get("user"), name=r.get("name"), id=id,
+                                hash=r.get("hash"), origin=r.get("origin"), grant=sorted(r.get("grant") or []),
+                                outcome="uninstalled")
 
     async def install(self, source: str, *, user: str, grant=(), name: str | None = None, origin: str | None = None,
                       limits=None) -> "Feature":
@@ -430,6 +438,7 @@ class Surface:
         return await self._install(source, user=user, grant=grant, name=name, origin=origin, limits=limits)
 
     async def _install(self, source, *, user, grant=(), name=None, origin=None, limits=None, record=None):
+        started = time.perf_counter()
         if not user:
             raise GraftError('install() needs the user the feature acts for: install(source, user="ana")')
         if not isinstance(source, str):
@@ -531,6 +540,7 @@ class Surface:
         storage_key = to_json([user, "name", name]) if name else to_json([user, "source", digest])
         hash = f"sha256:{digest}"
         kept = _clip(origin, 500) if origin else None
+        checks = None
         if record is None and self.extensions is not None:
             label = _clip(name or shape.get("name") or "Untitled feature", 100)
             payload = install_payload(self, user=user, name=label, hash=hash, origin=kept, shape=shape,
@@ -540,10 +550,13 @@ class Surface:
             if listener:
                 listener("feature.install", checked)
             vetoed = checked["vetoed"]
+            checks = checked["deliveries"]
             if vetoed:
                 sandbox.dispose()
-                raise GraftError(f'{label} wasn\'t installed: the "{vetoed["feature"]}" extension refused it: '
-                                 f'{vetoed["reason"]}')
+                error = f'{label} wasn\'t installed: the "{vetoed["feature"]}" extension refused it: {vetoed["reason"]}'
+                self._audit_install("install", started, user=user, name=label, id=None, hash=hash, origin=kept,
+                                    grant=payload["grant"], outcome="refused", checks=checks, error=error)
+                raise GraftError(error)
         installed_at = (record or {}).get("at") or _now_iso()
         if record is None:
             ids = []
@@ -570,6 +583,10 @@ class Surface:
                           installed_at=installed_at)
         holder.append(feature)
         self._features.append(feature)
+        if record is None:
+            self._audit_install("install", started, user=user, name=feature.name, id=id, hash=hash, origin=kept,
+                                grant=sorted([*(["*"] if "*" in grant else []), *granted]), outcome="installed",
+                                checks=checks or [])
         scheduled = any(event in TIME_EVENTS for event in feature.on)
         _, periods = clock_of(self.now(), await self._zone_of(user)) if scheduled else (None, None)
         for event in feature.on:
@@ -740,7 +757,13 @@ class Surface:
 
     def _forget(self, feature: "Feature"):
         """Unload a feature and drop it from the saved installs. Returns the task doing that, or None."""
+        if feature not in self._features:
+            return None
         self._unload(feature)
+        try:
+            self._audit_uninstall(feature, time.perf_counter())
+        except RuntimeError:
+            pass
         drop = self._update_installs(lambda records: [r for r in records if r.get("id") != feature.id])
         try:
             task = asyncio.get_running_loop().create_task(drop)
@@ -873,15 +896,42 @@ class Surface:
             raise Refusal(f'{self.name} had an internal error in "{_clip(capability, 100)}"') from None
         finally:
             entry["ms"] = round((time.perf_counter() - started) * 1000)
-            self.audit_log.append(entry)
-            if len(self.audit_log) > AUDIT_KEEP:
-                del self.audit_log[0]
-            if self.on_audit:
-                try:
-                    self.on_audit(entry)
-                except Exception:
-                    pass
-            self._export_audit(entry)
+            self._record(entry)
+
+    def _record(self, entry: dict):
+        """Keep an audit entry, hand it to the host's audit callback, and queue it for extensions."""
+        self.audit_log.append(entry)
+        if len(self.audit_log) > AUDIT_KEEP:
+            del self.audit_log[0]
+        if self.on_audit:
+            try:
+                self.on_audit(entry)
+            except Exception:
+                pass
+        self._export_audit(entry)
+
+    def _audit_install(self, action, started, *, user, name, id, hash, origin, grant, outcome, checks=None,
+                       error=None):
+        """With Graft's own surface, installs, refused installs and uninstalls are audit entries too, so they
+        reach the host's audit log and the extensions that export it. `capability` is graft.install or
+        graft.uninstall."""
+        if self.extensions is None:
+            return
+        entry = {"at": iso_utc(self.now()), "user": user, "feature": name, "feature_id": id, "feature_hash": hash,
+                 "capability": f"graft.{action}", "ok": outcome != "refused",
+                 "ms": round((time.perf_counter() - started) * 1000), "outcome": outcome, "origin": origin,
+                 "grant": grant}
+        if checks is not None:
+            entry["checks"] = [{"feature": d["feature"], "ok": d["ok"], **({"veto": d["veto"]} if "veto" in d else {}),
+                                **({"error": d["error"]} if "error" in d else {})} for d in checks]
+        if error:
+            entry["error"] = error
+        self._record(entry)
+
+    def _audit_uninstall(self, feature: "Feature", started):
+        self._audit_install("uninstall", started, user=feature.user, name=feature.name, id=feature.id,
+                            hash=feature.hash, origin=feature.origin, grant=sorted(feature.grant),
+                            outcome="uninstalled")
 
     async def _builtin(self, feature: "Feature", name: str, value, entry: dict):
         problem = check_shape(value, BUILTIN_CAPABILITIES[name]["input"])

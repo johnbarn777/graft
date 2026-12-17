@@ -4,6 +4,7 @@
 //
 //   node verify.js
 import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import * as actual from "@actual-app/api";
 import { openActual, USER, atUserTime, SAMPLE_NTFY_TOKEN, SAMPLE_DATADOG_KEY } from "./host.js";
@@ -357,6 +358,9 @@ const checks = {
     assert.ok(app.logs.length && app.logs.every((l) => l.keyed), "every batch carried the owner's Datadog key");
     assert.deepEqual(shipped().map((e) => e.capability), graft.auditLog.map((e) => e.capability), "every audit entry reached Datadog, in order");
     assert.ok(shipped().every((e) => e.featureHash === f.hash && e.service === "actual-budget"), "each says which code ran");
+    const [installed] = shipped();
+    assert.ok(installed.capability === "graft.install" && installed.outcome === "installed" && installed.featureId === f.id && installed.user === USER, "the install itself went first");
+    assert.deepEqual(installed.grant, ["budget:read", "transactions:write"]);
 
     app.logs.down = true;
     await assert.rejects(f.run("Loan Reconcile", { account: "Car", balance: 1 }), /isn't a loan/);
@@ -373,7 +377,11 @@ const checks = {
     const everything = JSON.stringify([app.logs, ext.auditLog, graft.auditLog]);
     assert.ok(!everything.includes(SAMPLE_DATADOG_KEY), "the key is in no log and no body");
     assert.ok(!shipped().some((e) => e.feature === "Audit export"), "the exporter's own requests aren't exported");
-    return `${graft.auditLog.length} audit entries reached Datadog in order, keyed by Actual; while Datadog was down they were kept and went with the next batch; the exporter's own calls stay in Graft's log`;
+    await f.uninstall();
+    await graft.flush();
+    const last = shipped().at(-1);
+    assert.ok(last.capability === "graft.uninstall" && last.outcome === "uninstalled" && last.featureHash === f.hash && last.message === `Loan Reconcile called graft.uninstall for ${USER}`, JSON.stringify(last));
+    return `${graft.auditLog.length} audit entries reached Datadog in order, keyed by Actual, from the feature's install to its uninstall; while Datadog was down they were kept and went with the next batch; the exporter's own calls stay in Graft's log`;
   },
 
   async "Graft on Graft: Failing feature alerts (written by a fresh agent over graft mcp --extensions) tells the owner once a day"(graft, app) {
@@ -412,12 +420,15 @@ const checks = {
     return `the third failure sent one notice to ntfy.sh/actual-owner naming Rounder, ${USER}, transactions.add and the error; three more that day sent none, and one a day later sent the next; the command lists all 7`;
   },
 
-  async "Graft on Graft: Install gate (written by a fresh agent over graft mcp --extensions) enforces the owner's three rules"(graft, app) {
+  async "Graft on Graft: Install gate (written by a fresh agent over graft mcp --extensions, with the owner's reviewed hashes added) enforces the owner's three rules, and Audit export ships every refusal"(graft, app) {
     const gate = await graft.extensions.install(await readExtension("install-gate.js"), { user: OWNER, grant: ["features:check"] });
+    await graft.extensions.install(await readExtension("audit-export.js"), { user: OWNER, grant: ["net:http-intake.logs.datadoghq.com", "secret:datadog"] });
     const REPO = "https://github.com/vinod-family/actual-features/";
     const reader = 'export const name = "Peek"; export const needs = ["accounts.list"]; export const commands = { go: () => graft.accounts.list({}) };';
     const notifier = 'export const name = "Ping"; export const network = ["ntfy.sh"]; export const secrets = ["ntfy"]; export const commands = { go: () => graft.net.fetch({ url: "https://ntfy.sh/x", method: "POST", secret: "ntfy", body: "hi" }) };';
     const loan = await read("8567-loan-reconcile-v2.js");
+    const edited = `${loan}\n// one line added after review\n`;
+    const sha = (source) => createHash("sha256").update(source).digest("hex");
     const writes = ["budget:read", "transactions:write"];
     const refused = async (source, options, why) => {
       await assert.rejects(graft.install(source, { user: USER, ...options }), (e) => why.test(e.message) && /Install gate/.test(e.message), `refused: ${why}`);
@@ -426,10 +437,17 @@ const checks = {
 
     await installs(reader, { name: "peek", grant: ["budget:read"] });
     await refused(reader, { name: "peek-all", grant: ["*"] }, /granted everything \("\*"\)[^]*grant only \["budget:read"\]/);
-    await refused(loan, { name: "loan-anywhere", grant: writes }, /changes the budget[^]*transactions\.add[^]*not given[^]*vinod-family\/actual-features/);
-    await refused(loan, { name: "loan-lookalike", grant: writes, origin: "https://github.com/vinod-family/actual-features.evil/loan.js" }, /changes the budget/);
-    await refused(loan, { name: "loan-climb", grant: writes, origin: `${REPO}../other/loan.js` }, /changes the budget/);
-    await installs(loan, { name: "loan-reviewed", grant: writes, origin: `${REPO}blob/main/loan-reconcile.js` });
+    await refused(loan, { name: "loan-early", grant: writes, origin: `${REPO}blob/main/loan-reconcile.js` }, /changes the budget[^]*transactions\.add[^]*isn't on the owner's reviewed list \(empty[^]*Import reviewed hashes[^]*only the code's hash counts/);
+
+    await assert.rejects(gate.run("Import reviewed hashes", { hashes: [sha(loan), "not-a-hash"] }), /Entry 2[^]*isn't a SHA-256 hash[^]*Nothing was imported/);
+    assert.deepEqual((await gate.run("Reviewed hashes", {})).hashes, [], "a bad entry imports nothing");
+    const exported = `${sha(loan)}  loan-reconcile.js\n${sha(reader)}  peek.js`.split("\n");
+    assert.match(await gate.run("Import reviewed hashes", { hashes: exported, from: "vinod-family/actual-features@3f2c1e0" }), /Imported 2 reviewed hashes/);
+    assert.deepEqual((await gate.run("Reviewed hashes", {})).hashes, [`sha256:${sha(loan)}`, `sha256:${sha(reader)}`]);
+
+    await refused(edited, { name: "loan-edited", grant: writes, origin: `${REPO}blob/main/loan-reconcile.js` }, /isn't on the owner's reviewed list \(2 imported \d{4}-\d\d-\d\d from vinod-family\/actual-features@3f2c1e0\)[^]*Import reviewed hashes/);
+    const reviewed = await installs(loan, { name: "loan-reviewed", grant: writes, origin: "https://github.com/vinod-family/actual-features.evil/loan.js" });
+    assert.equal(reviewed.hash, `sha256:${sha(loan)}`, "the reviewed code installs whatever origin it claims");
 
     await installs(notifier, { name: "ping", grant: ["net:ntfy.sh", "secret:ntfy"] });
     await gate.run("Remove domain", { domain: "ntfy.sh" });
@@ -440,9 +458,22 @@ const checks = {
     const names = graft.features(USER).map((f) => f.name).sort();
     assert.deepEqual(names, ["loan-reviewed", "peek", "ping", "ping-3"], `only what passed is installed: ${names}`);
     const log = await gate.run("Recent refusals", {});
-    assert.equal(log.length, 5, "every refusal is logged");
-    assert.ok(log[0].feature === "ping-2" && log.every((r) => r.user === USER && r.reasons.length), JSON.stringify(log[0]));
-    return "a reader installs with an exact grant and is refused with \"*\"; the loan feature is refused with no origin, a look-alike or a ../ origin, and installs from the reviewed repository; ntfy.sh passes, is refused once the owner removes it, and passes again once allowed; 5 refusals logged, newest first";
+    assert.deepEqual(log.map((r) => r.feature), ["ping-2", "loan-edited", "loan-early", "peek-all"], "every refusal is logged, newest first");
+    assert.ok(log.every((r) => r.user === USER && r.reasons.length && /^sha256:/.test(r.hash)), JSON.stringify(log[0]));
+
+    await graft.flush();
+    const shipped = app.logs.filter((l) => l.status === 202).flatMap((l) => JSON.parse(l.body)).filter((e) => e.capability === "graft.install");
+    const refusals = shipped.filter((e) => e.outcome === "refused");
+    assert.deepEqual(refusals.map((e) => e.feature), ["peek-all", "loan-early", "loan-edited", "ping-2"], "each refusal reached Datadog, in order");
+    for (const e of refusals) {
+      assert.ok(e.ok === false && e.status === "error" && e.featureId === null && e.user === USER, JSON.stringify(e));
+      const [check] = e.checks;
+      assert.ok(e.checks.length === 1 && check.feature === "Install gate" && e.error.endsWith(check.veto), "with the gate's reasons");
+    }
+    const edit = refusals.find((e) => e.feature === "loan-edited");
+    assert.ok(edit.featureHash === `sha256:${sha(edited)}` && edit.origin === `${REPO}blob/main/loan-reconcile.js` && edit.grant.join() === writes.join(), "the hash that ran, and the origin as claimed");
+    assert.deepEqual(shipped.filter((e) => e.outcome === "installed").map((e) => e.feature), ["peek", "loan-reviewed", "ping", "ping-3"]);
+    return "a reader installs with an exact grant and is refused with \"*\"; the loan feature is refused before the owner imports reviewed hashes, a bad import changes nothing, an edited copy claiming the reviewed origin is refused, and the reviewed code installs whatever origin it claims; ntfy.sh passes, is refused once removed, and passes again; 4 refusals logged and shipped to Datadog with the gate's reasons, the hash and the claimed origin";
   },
 };
 

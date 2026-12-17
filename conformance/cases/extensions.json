@@ -429,6 +429,14 @@
           "expect": {
             "result": "hi"
           }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "graft.install"
+            },
+            "count": 0
+          }
         }
       ],
       "spec": "11, Graft's own surface"
@@ -582,6 +590,15 @@
           "expect": {
             "result": [
               {
+                "capability": "graft.install",
+                "user": "u",
+                "feature": "Reader",
+                "ok": true,
+                "hash": true,
+                "id": true,
+                "ms": true
+              },
+              {
                 "capability": "notes.list",
                 "user": "u",
                 "feature": "Reader",
@@ -677,6 +694,9 @@
           "expect": {
             "resultMatches": [
               {
+                "capability": "graft.install"
+              },
+              {
                 "capability": "notes.list"
               },
               {
@@ -755,6 +775,10 @@
           "expect": {
             "resultMatches": [
               {
+                "capability": "graft.install",
+                "feature": "Second"
+              },
+              {
                 "capability": "notes.list",
                 "feature": "Second"
               }
@@ -794,6 +818,207 @@
           "command": "got",
           "expect": {
             "result": null
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "installs, refused installs and uninstalls are audit entries: name, user, hash, origin as given, grant, outcome and each check's answer",
+      "steps": [
+        {
+          "install": "keep",
+          "extensions": true,
+          "user": "admin",
+          "grant": [],
+          "source": "export const name = \"Keeper\"; export const on = { \"audit.written\": async ({ entries }) => { const was = (await graft.storage.get({ key: \"got\" })) ?? []; await graft.storage.set({ key: \"got\", value: [...was, ...entries.map(({ at, ms, ...e }) => ({ ...e, at: typeof at, ms: typeof ms }))] }); } }; export const commands = { got: () => graft.storage.get({ key: \"got\" }) };"
+        },
+        {
+          "install": "quiet",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"Quiet\"; export const on = { \"before.feature.install\": () => {} };"
+        },
+        {
+          "install": "gate",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "features:check"
+          ],
+          "source": "export const name = \"No bad\"; export const on = { \"before.feature.install\": (p) => (p.name === \"Bad\" ? { veto: \"Bad is on the owner's list\" } : undefined) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };",
+          "name": "P",
+          "origin": "https://example.com/p.js",
+          "grant": [
+            "*"
+          ]
+        },
+        {
+          "install": "bad",
+          "source": "export const name = \"Plain\"; export const commands = { hi: () => \"hi\" };",
+          "name": "Bad",
+          "origin": "https://example.com/reviewed/p.js",
+          "grant": [
+            "notes:read"
+          ],
+          "expect": {
+            "error": [
+              "Bad",
+              "No bad",
+              "Bad is on the owner's list"
+            ]
+          }
+        },
+        {
+          "uninstall": "f"
+        },
+        {
+          "flush": true
+        },
+        {
+          "run": "keep",
+          "command": "got",
+          "expect": {
+            "result": [
+              {
+                "user": "u",
+                "feature": "P",
+                "featureId": "f1",
+                "featureHash": "sha256:3292a622090bce0b28ec1c944ce5b147cc673c2dfc4d6d43e7fe76bddf7d5a0e",
+                "capability": "graft.install",
+                "ok": true,
+                "outcome": "installed",
+                "origin": "https://example.com/p.js",
+                "grant": [
+                  "*",
+                  "notes:hooks",
+                  "notes:read",
+                  "notes:write"
+                ],
+                "checks": [
+                  {
+                    "feature": "Quiet",
+                    "ok": true
+                  },
+                  {
+                    "feature": "No bad",
+                    "ok": true
+                  }
+                ],
+                "at": "string",
+                "ms": "number"
+              },
+              {
+                "user": "u",
+                "feature": "Bad",
+                "featureId": null,
+                "featureHash": "sha256:3292a622090bce0b28ec1c944ce5b147cc673c2dfc4d6d43e7fe76bddf7d5a0e",
+                "capability": "graft.install",
+                "ok": false,
+                "outcome": "refused",
+                "origin": "https://example.com/reviewed/p.js",
+                "grant": [
+                  "notes:read"
+                ],
+                "checks": [
+                  {
+                    "feature": "Quiet",
+                    "ok": true
+                  },
+                  {
+                    "feature": "No bad",
+                    "ok": true,
+                    "veto": "Bad is on the owner's list"
+                  }
+                ],
+                "error": "Bad wasn't installed: the \"No bad\" extension refused it: Bad is on the owner's list",
+                "at": "string",
+                "ms": "number"
+              },
+              {
+                "user": "u",
+                "feature": "P",
+                "featureId": "f1",
+                "featureHash": "sha256:3292a622090bce0b28ec1c944ce5b147cc673c2dfc4d6d43e7fe76bddf7d5a0e",
+                "capability": "graft.uninstall",
+                "ok": true,
+                "outcome": "uninstalled",
+                "origin": "https://example.com/p.js",
+                "grant": [
+                  "notes:hooks",
+                  "notes:read",
+                  "notes:write"
+                ],
+                "at": "string",
+                "ms": "number"
+              }
+            ]
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "graft.install",
+              "ok": true
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "graft.install",
+              "ok": false
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "graft.uninstall"
+            },
+            "count": 1
+          }
+        }
+      ],
+      "spec": "11, Graft's own surface"
+    },
+    {
+      "name": "an install that fails its own checks, before any extension is asked, isn't an install entry",
+      "steps": [
+        {
+          "install": "keep",
+          "extensions": true,
+          "user": "admin",
+          "grant": [],
+          "source": "export const name = \"Keeper\"; export const on = { \"audit.written\": async ({ entries }) => { const was = (await graft.storage.get({ key: \"got\" })) ?? []; await graft.storage.set({ key: \"got\", value: [...was, ...entries.map(({ at, ms, ...e }) => ({ ...e, at: typeof at, ms: typeof ms }))] }); } }; export const commands = { got: () => graft.storage.get({ key: \"got\" }) };"
+        },
+        {
+          "install": "f",
+          "source": "export const name = \"Reader\"; export const needs = [\"notes.list\", \"notes.add\"]; export const commands = { go: async () => { await graft.notes.list({}); await graft.notes.list({}); try { await graft.notes.add({ text: 5 }); } catch {} return \"done\"; } };",
+          "grant": [
+            "notes:read"
+          ],
+          "expect": {
+            "error": [
+              "notes:write"
+            ]
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "graft.install"
+            },
+            "count": 0
           }
         }
       ],
@@ -1034,7 +1259,16 @@
               "steps": [
                 {
                   "step": "--install",
-                  "ok": true
+                  "ok": true,
+                  "sections": {
+                    "Sent to extensions (audit.written)": [
+                      {
+                        "feature": "Exporter",
+                        "entries": 1,
+                        "ok": true
+                      }
+                    ]
+                  }
                 },
                 {
                   "step": "--app-run",
@@ -1057,6 +1291,15 @@
                   "command": "got",
                   "ok": true,
                   "result": [
+                    {
+                      "capability": "graft.install",
+                      "user": "u",
+                      "feature": "Second",
+                      "ok": true,
+                      "hash": true,
+                      "id": true,
+                      "ms": true
+                    },
                     {
                       "capability": "notes.list",
                       "user": "u",
@@ -1110,11 +1353,29 @@
               "steps": [
                 {
                   "step": "--install",
-                  "ok": true
+                  "ok": false,
+                  "sections": {
+                    "Installed": {
+                      "name": "Bad"
+                    },
+                    "Sent to extensions (audit.written)": [
+                      {
+                        "feature": "Picky",
+                        "entries": 1,
+                        "ok": false,
+                        "error": "intake down"
+                      }
+                    ]
+                  }
                 },
                 {
                   "step": "--install",
-                  "ok": true
+                  "ok": false,
+                  "sections": {
+                    "Installed": {
+                      "name": "Second"
+                    }
+                  }
                 },
                 {
                   "step": "--app-run",

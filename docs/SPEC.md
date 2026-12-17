@@ -54,8 +54,8 @@ command or event handler (section 4); a host may set others per feature.
 `GRAFT.md` MUST state them.
 
 - **Names:** capability names MUST match `^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$`. The
-  name `call`, and names starting with `call.`, `net.`, `storage.` or `time.`,
-  are reserved. Event names starting with `every.` or `before.` are reserved.
+  name `call`, and names starting with `call.`, `net.`, `storage.`, `time.` or
+  `graft.` (which name installs in the audit log, section 11), are reserved. Event names starting with `every.` or `before.` are reserved.
 - **Network:** domains features may be granted. Each entry is a lowercase host
   (`api.example.com`) or a wildcard for its subdomains (`*.example.com`, which
   does not match `example.com` itself). No schemes, ports, paths or IP
@@ -328,7 +328,7 @@ the action. The host MUST:
 3. Read each answer as one of:
    - nothing (`undefined` or `null`): go ahead;
    - `{ veto: reason }`, with a non-empty string reason (clipped to 500
-     characters): stop, and run no further handlers;
+     characters, which GRAFT.md MUST say): stop, and run no further handlers;
    - `{ change: { ... } }`: only fields in `changes`, each optional and of its
      declared type. Unknown fields are rejected, and so are the keys
      `__proto__`, `constructor` and `prototype` at any depth. The fields given
@@ -509,9 +509,13 @@ these mistakes, introduced on purpose, fails at least one case:
   two clocks, leaving the app's capabilities out of Graft's GRAFT.md, or a
   request that says the extension goes in the app, a check that never sees
   `"*"`, or a guide without the app's network domains; audit entries stamped
-  with the machine's clock instead of the surface's.
+  with the machine's clock instead of the surface's; installs, refusals or
+  uninstalls that aren't audit entries, or are when there's no Graft's own
+  surface, on `restore()`, or for an install that failed section 5's own
+  checks; install entries without each check's answer, with a refusal
+  counted as ok, or whose grant drops `"*"`; a capability named `graft.…`.
 
-The Python SDK keeps 129 such broken copies as a standing test
+The Python SDK keeps 138 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -746,6 +750,46 @@ audited on Graft's surface (its `audit` option), never on the app's, so an
 exporter never sees its own requests. `flush()` on the app MUST resolve only
 once every queued entry has been delivered; a host calls it before it stops.
 
+**Installs are audit entries.** While the app has Graft's own surface, the
+host MUST also write an audit entry, kept, passed to its `audit` option and
+queued for `audit.written` like any other, when:
+- a feature is installed (`capability` `graft.install`, `outcome`
+  `installed`, `ok` true);
+- an extension's check refuses an install (`graft.install`, `outcome`
+  `refused`, `ok` false, `featureId` null, `error` the install's error);
+- a feature is uninstalled, by the host's `uninstall(id)` (running or kept
+  by `restore()`) or by its own `uninstall()`, once (`graft.uninstall`,
+  `outcome` `uninstalled`, `ok` true).
+
+Besides the usual `at` (the surface's clock), `user`, `feature` (its name;
+`null` for a kept install that had no name), `featureId`, `featureHash` and
+`ms`, each carries `origin` as the person installing it gave it (unchecked)
+or `null`, and `grant`, sorted, as in the check's payload (`"*"` first when
+granted). An install or refusal also carries `checks`: each check's answer,
+in order, as `{ feature, ok, veto?, error? }`, so a refusal shows every
+check's reasons. An install that fails section 5's own checks before any
+extension is asked is an error to the caller, not an entry. `restore()`
+writes none, and without Graft's own surface installs aren't audit entries.
+For example:
+
+```json
+{
+  "at": "2026-12-17T09:30:00.000Z",
+  "user": "ana",
+  "feature": "Loan reconcile",
+  "featureId": null,
+  "featureHash": "sha256:…",
+  "capability": "graft.install",
+  "ok": false,
+  "ms": 4,
+  "outcome": "refused",
+  "origin": "https://github.com/ana/tools/blob/3f2c1e0/loan.js",
+  "grant": ["*", "budget:read", "transactions:write"],
+  "checks": [{ "feature": "Install gate", "ok": true, "veto": "…" }],
+  "error": "Loan reconcile wasn't installed: the \"Install gate\" extension refused it: …"
+}
+```
+
 ### Trying extensions
 
 When the app has `devMode`, Graft's own surface MUST have one too, so
@@ -840,7 +884,10 @@ starts from GRAFT.md alone has built an Actual feature on each.
   `app.extensions`, where extensions are ordinary features that check each
   install (`before.feature.install`) and receive the audit log
   (`audit.written`), with `flush()` to wait for them, and a developer mode
-  of its own for `graft try --extensions` (section 11).
+  of its own for `graft try --extensions` (section 11). There, installs,
+  refused installs and uninstalls are audit entries too (`graft.install`,
+  `graft.uninstall`, with origin, grant, outcome and each check's answer),
+  and capability names starting with `graft.` are reserved.
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -862,9 +909,12 @@ run one at a time in install order.
   made again. A feature that merges on an event and has no command to rerun
   (Actual #8768 v1) never uses its yes. A fresh agent (#5651 v2) worked
   around it by asking from the handler and using the yes from a command.
-- **More of Graft for extensions:** installs and uninstalls aren't in the
-  audit log, so an exporter doesn't see them; give-back formatters and
-  developer-mode sample data aren't seams yet.
+- **More of Graft for extensions:** give-back formatters and developer-mode
+  sample data aren't seams yet. Installs on Graft's own surface (the
+  extensions themselves) aren't audit entries; only the app's are.
+- **Provenance:** `origin` is whatever the installer says. A check can tie
+  code to a reviewed repository only through hashes the owner imports;
+  signatures from the repository are the later step.
 - **Asking before a call that would fail:** approval is checked before the
   capability runs, so a call the capability will refuse (Actual's merge of two
   different amounts) still asks, and fails only after the yes.

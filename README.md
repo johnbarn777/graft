@@ -115,8 +115,9 @@ person approves it or deletes it.
   `await s.restore()` at startup and each runs again, its grants checked again.
 - **Extensible the same way.** Pass `extensions: { user: "admin" }` and
   `s.extensions` is Graft's own surface: install features there that check
-  every install before it happens or ship the audit log to your log service,
-  under the same sandbox, grants and audit. `npx graft guide --extensions`
+  every install before it happens or ship the audit log (installs, refusals
+  and uninstalls included) to your log service, under the same sandbox,
+  grants and audit. `npx graft guide --extensions`
   prints its GRAFT.md, and `npx graft try --extensions` tries one on your
   sample data.
 

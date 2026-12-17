@@ -291,3 +291,22 @@ test("approvals: the host lists, approves and denies; answers are copies, and th
   assert.deepEqual(s.contract.capabilities[0], { name: "note.wipe", does: "Wipe.", scope: "notes", input: { id: "string" }, effect: "destructive", approval: true });
   f.uninstall();
 });
+
+test("install audit: a feature uninstalling itself, or one kept by restore, is one uninstall entry", async () => {
+  const store = new Map();
+  const kv = { get: (k) => store.get(k) ?? null, set: (k, v) => void store.set(k, v), delete: (k) => void store.delete(k) };
+  const make = (extra = {}) => surface({ name: "Test", capabilities: { "x.read": { does: "Reads x.", scope: "x", run: () => 1 } }, store: kv, extensions: { user: "admin" }, ...extra });
+  const s = make();
+  const f = await s.install('export const commands = { hi: () => "hi" };', { user: "u", grant: ["x"], name: "Hi" });
+  await f.uninstall();
+  await f.uninstall();
+  const uninstalls = () => s.auditLog.filter((e) => e.capability === "graft.uninstall");
+  assert.equal(uninstalls().length, 1);
+  assert.deepEqual({ ...uninstalls()[0], at: 0, ms: 0 }, { at: 0, user: "u", feature: "Hi", featureId: f.id, featureHash: f.hash, capability: "graft.uninstall", ok: true, ms: 0, outcome: "uninstalled", origin: null, grant: ["x"] });
+
+  const g = await s.install('export const needs = ["x.read"]; export const commands = { hi: () => "hi" };', { user: "u", grant: ["x"], name: "Kept" });
+  const later = make({ canGrant: () => false });
+  assert.equal((await later.restore())[0].ok, false);
+  await later.uninstall(g.id);
+  assert.deepEqual(later.auditLog.map((e) => [e.capability, e.feature, e.featureId, e.featureHash, e.grant]), [["graft.uninstall", "Kept", g.id, g.hash, ["x"]]]);
+});

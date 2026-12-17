@@ -382,6 +382,7 @@ class Surface {
    * Resolves once it's gone from the store, so it won't come back after a restart.
    */
   async uninstall(id) {
+    const started = performance.now();
     const feature = [...this.#features].find((f) => f.id === id);
     if (feature) {
       feature.sandbox.dispose();
@@ -395,9 +396,22 @@ class Surface {
     if (!feature && gone && !gone.name && typeof gone.source === "string" && typeof this.#store.delete === "function") {
       await this.#store.delete(JSON.stringify([gone.user, "source", createHash("sha256").update(gone.source).digest("hex")]));
     }
+    if (feature) this.#auditUninstall(feature, started);
+    else if (gone) {
+      this.#auditInstall("uninstall", started, {
+        user: gone.user, name: gone.name ?? null, id, hash: gone.hash ?? null, origin: gone.origin ?? null, grant: [...(gone.grant ?? [])].sort(), outcome: "uninstalled",
+      });
+    }
+  }
+
+  #auditUninstall(feature, started) {
+    this.#auditInstall("uninstall", started, {
+      user: feature.user, name: feature.name, id: feature.id, hash: feature.hash, origin: feature.origin, grant: [...feature.grant].sort(), outcome: "uninstalled",
+    });
   }
 
   async #install(source, { user, grant = [], name, origin, limits = {} } = {}, record) {
+    const started = performance.now();
     if (!user) throw new Error("install() needs the user the feature acts for: install(source, { user })");
     if (typeof source !== "string") throw new Error("install() needs the feature's source code as a string");
     if (origin !== undefined && origin !== null && (typeof origin !== "string" || !origin)) {
@@ -471,15 +485,19 @@ class Surface {
     const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", digest]);
     const hash = `sha256:${digest}`;
     const kept = origin ? clip(origin, 500) : null;
+    let checks;
     if (!record && this.extensions) {
       const label = clip(name ?? shape.name ?? "Untitled feature", 100);
       const payload = installPayload(this, { user, name: label, hash, origin: kept, shape, granted, everything: grant.includes("*"), source });
       const checked = await this.extensions.before("feature.install", payload, { user: this.extensionsUser });
       this._onExtensions?.("feature.install", checked);
       const { vetoed } = checked;
+      checks = checked.deliveries;
       if (vetoed) {
         sandbox.dispose();
-        throw new Error(`${label} wasn't installed: the "${vetoed.feature}" extension refused it: ${vetoed.reason}`);
+        const error = `${label} wasn't installed: the "${vetoed.feature}" extension refused it: ${vetoed.reason}`;
+        this.#auditInstall("install", started, { user, name: label, id: null, hash, origin: kept, grant: payload.grant, outcome: "refused", checks, error });
+        throw new Error(error);
       }
     }
     let id = record?.id;
@@ -501,6 +519,10 @@ class Surface {
     }
     feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id, hash, origin: kept, installedAt });
     this.#features.add(feature);
+    if (!record) {
+      const shown = [...(grant.includes("*") ? ["*"] : []), ...granted].sort();
+      this.#auditInstall("install", started, { user, name: feature.name, id, hash, origin: kept, grant: shown, outcome: "installed", checks: checks ?? [] });
+    }
     const { periods } = feature.on.some((event) => event in TIME_EVENTS) ? clockOf(this.now(), await this.#zoneOf(user)) : {};
     for (const event of feature.on) {
       if (!(event in TIME_EVENTS)) continue;
@@ -663,7 +685,9 @@ class Surface {
   }
 
   _forget(feature) {
+    if (!this.#features.has(feature)) return Promise.resolve();
     this.#unload(feature);
+    this.#auditUninstall(feature, performance.now());
     return this.#updateInstalls((records) => records.filter((r) => r.id !== feature.id)).catch(() => {});
   }
 
@@ -773,13 +797,33 @@ class Surface {
       throw new Error(shareable ? clip(error.message, 500) : `${this.name} had an internal error in "${clip(capability, 100)}"`);
     } finally {
       entry.ms = Math.round(performance.now() - started);
-      this.auditLog.push(entry);
-      if (this.auditLog.length > AUDIT_KEEP) this.auditLog.shift();
-      try {
-        this.onAudit?.(entry);
-      } catch {}
-      this.#exportAudit(entry);
+      this.#record(entry);
     }
+  }
+
+  /** Keep an audit entry, hand it to the host's audit callback, and queue it for extensions. */
+  #record(entry) {
+    this.auditLog.push(entry);
+    if (this.auditLog.length > AUDIT_KEEP) this.auditLog.shift();
+    try {
+      this.onAudit?.(entry);
+    } catch {}
+    this.#exportAudit(entry);
+  }
+
+  /**
+   * With Graft's own surface, installs, refused installs and uninstalls are audit entries too, so they reach
+   * the host's audit log and the extensions that export it. `capability` is graft.install or graft.uninstall.
+   */
+  #auditInstall(action, started, { user, name, id, hash, origin, grant, outcome, checks, error }) {
+    if (!this.extensions) return;
+    const entry = {
+      at: this.now().toISOString(), user, feature: name, featureId: id, featureHash: hash, capability: `graft.${action}`,
+      ok: outcome !== "refused", ms: Math.round(performance.now() - started), outcome, origin, grant,
+    };
+    if (checks) entry.checks = checks.map(({ feature, ok, veto, error }) => ({ feature, ok, ...(veto !== undefined && { veto }), ...(error !== undefined && { error }) }));
+    if (error) entry.error = error;
+    this.#record(entry);
   }
 
   async #builtin(feature, name, input, entry) {

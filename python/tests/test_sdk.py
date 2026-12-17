@@ -535,6 +535,36 @@ class Secrets(unittest.TestCase):
         run(go())
 
 
+class InstallAudit(unittest.TestCase):
+    def test_a_feature_uninstalling_itself_or_one_kept_by_restore_is_one_uninstall_entry(self):
+        store = {}
+
+        def make(**extra):
+            return graft.surface(name="Test", capabilities={"x.read": {"does": "Reads x.", "scope": "x", "run": lambda v, who: 1}},
+                                 store=store, extensions={"user": "admin"}, **extra)
+
+        async def go():
+            s = make()
+            f = await s.install('export const commands = { hi: () => "hi" };', user="u", grant=["x"], name="Hi")
+            await f.uninstall()
+            self.assertIsNone(f.uninstall())
+            uninstalls = [e for e in s.audit_log if e["capability"] == "graft.uninstall"]
+            self.assertEqual(len(uninstalls), 1)
+            self.assertEqual({**uninstalls[0], "at": 0, "ms": 0},
+                             {"at": 0, "user": "u", "feature": "Hi", "feature_id": f.id, "feature_hash": f.hash,
+                              "capability": "graft.uninstall", "ok": True, "ms": 0, "outcome": "uninstalled",
+                              "origin": None, "grant": ["x"]})
+            g = await s.install('export const needs = ["x.read"]; export const commands = { hi: () => "hi" };',
+                                user="u", grant=["x"], name="Kept")
+            later = make(can_grant=lambda user, scope: False)
+            self.assertFalse((await later.restore())[0]["ok"])
+            await later.uninstall(g.id)
+            self.assertEqual([(e["capability"], e["feature"], e["feature_id"], e["feature_hash"], e["grant"])
+                              for e in later.audit_log], [("graft.uninstall", "Kept", g.id, g.hash, ["x"])])
+
+        run(go())
+
+
 class Commands(unittest.TestCase):
     def test_the_graft_md_template_installs_and_runs_with_its_declared_input(self):
         import re

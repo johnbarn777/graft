@@ -27,7 +27,7 @@ export function graftDefinition(app) {
       },
     },
     events: {
-      "audit.written": `Features called capabilities on ${app.name}. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. Up to ${AUDIT_BATCH} entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries.`,
+      "audit.written": `Features called capabilities on ${app.name}, or were installed, refused or uninstalled. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. Installs are entries too, with capability "graft.install" or "graft.uninstall" and also { outcome: "installed" | "refused" | "uninstalled", origin, grant, checks? }: featureId null when refused, error the refusal, checks each check's answer { feature, ok, veto?, error? }. Up to ${AUDIT_BATCH} entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries.`,
     },
     before: {
       "feature.install": {

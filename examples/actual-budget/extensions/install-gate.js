@@ -15,16 +15,24 @@ function normalizeDomain(d) {
   return String(d).trim().toLowerCase().replace(/\.$/, "");
 }
 
-function fromRepo(origin) {
-  if (typeof origin !== "string") return false;
-  const o = origin.trim();
-  if (o.slice(0, REPO.length).toLowerCase() !== REPO) return false;
-  const rest = o.slice(REPO.length);
-  if (rest.length === 0) return false;
-  return !/(^|\/)\.\.?(\/|$)|[?#\\]|%2e|%2f/i.test(rest);
+// The owner's list of reviewed code, imported from the reviewed repository: { hashes, from, importedAt }.
+// A feature's origin is whatever the installer says, so only its hash ties it to reviewed code.
+async function reviewedList() {
+  return (await graft.storage.get({ key: "reviewed" })) || { hashes: [], from: null, importedAt: null };
 }
 
-function check(p, domains) {
+function parseHash(entry, i) {
+  const token = String(entry).trim().split(/\s+/)[0].toLowerCase().replace(/^sha256:/, "");
+  if (!/^[0-9a-f]{64}$/.test(token)) {
+    throw new Error(
+      "Entry " + (i + 1) + ' ("' + String(entry).slice(0, 80) + '") isn\'t a SHA-256 hash. Give each as "sha256:<64 hex>", ' +
+        "or paste the lines of `shasum -a 256 *.js` run in the reviewed repository. Nothing was imported."
+    );
+  }
+  return "sha256:" + token;
+}
+
+function check(p, domains, reviewed) {
   const reasons = [];
   const grant = p.grant || [];
   const network = (p.network || []).map(normalizeDomain);
@@ -47,13 +55,15 @@ function check(p, domains) {
   }
 
   const changes = (p.needs || []).filter((n) => n.effect !== "read");
-  if (changes.length && !fromRepo(p.origin)) {
+  if (changes.length && !reviewed.hashes.includes(p.hash)) {
     const what = changes.map((n) => n.capability + " (" + n.effect + ")").join(", ");
+    const list = reviewed.hashes.length
+      ? reviewed.hashes.length + " imported " + reviewed.importedAt.slice(0, 10) + (reviewed.from ? " from " + reviewed.from : "")
+      : "empty: none imported yet";
     reasons.push(
-      "It changes the budget (" + what + ") but its origin is " +
-        (p.origin ? '"' + p.origin + '"' : "not given") +
-        ", not the reviewed repository " + REPO +
-        ". Get it reviewed and merged there and install it from there, or use a read-only version."
+      "It changes the budget (" + what + "), and its code isn't on the owner's reviewed list (" + list + "). " +
+        "Get it merged in " + REPO + ' and ask the owner to add it with "Import reviewed hashes", or use a read-only version. ' +
+        "Origins aren't trusted: only the code's hash counts."
     );
   }
 
@@ -109,6 +119,24 @@ export const commands = {
       return domains.length ? domains : "No domains are allowed: features that use the network are refused.";
     },
   },
+  "Import reviewed hashes": {
+    does:
+      "Replace the list of reviewed code with the hashes of the files in the reviewed repository (" + REPO + "), " +
+      "as \"sha256:<hex>\" or the lines `shasum -a 256 *.js` prints there. Features that change the budget install only if their hash is on it.",
+    input: { hashes: "array", from: "string?" },
+    run: async ({ hashes, from }) => {
+      const parsed = [...new Set(hashes.map(parseHash))];
+      const now = await graft.time.now();
+      await graft.storage.set({ key: "reviewed", value: { hashes: parsed, from: from || null, importedAt: now.at } });
+      return "Imported " + parsed.length + " reviewed hash" + (parsed.length === 1 ? "" : "es") + (from ? " from " + from : "") +
+        ". Features that change the budget now install only if their code is one of these.";
+    },
+  },
+  "Reviewed hashes": {
+    does: "Show the reviewed code's hashes, where they came from and when they were imported.",
+    input: {},
+    run: async () => reviewedList(),
+  },
   "Recent refusals": {
     does: "Show the latest features refused, newest first, and why.",
     input: { limit: "number?" },
@@ -122,11 +150,11 @@ export const commands = {
 
 export const on = {
   "before.feature.install": async (p) => {
-    const reasons = check(p, await allowedDomains());
+    const reasons = check(p, await allowedDomains(), await reviewedList());
     if (!reasons.length) return;
     const now = await graft.time.now();
     const log = (await graft.storage.get({ key: "refusals" })) || [];
-    log.push({ at: now.at, user: p.user, feature: p.name, origin: p.origin || null, grant: p.grant, reasons });
+    log.push({ at: now.at, user: p.user, feature: p.name, hash: p.hash, origin: p.origin || null, grant: p.grant, reasons });
     await graft.storage.set({ key: "refusals", value: log.slice(-MAX_REFUSALS) });
     return {
       veto:

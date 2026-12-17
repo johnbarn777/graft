@@ -698,7 +698,8 @@
             "includes": [
               "before.items.import",
               "items:write",
-              "before.account.close"
+              "before.account.close",
+              "only the first 500 characters of \"why\" are kept"
             ]
           }
         }

@@ -3,7 +3,7 @@
 // host-held secrets, and scheduled events. Hosts don't write these; they only
 // switch on network, secrets and scheduling.
 
-export const RESERVED_CAPABILITY_PREFIXES = ["net.", "storage.", "time."];
+export const RESERVED_CAPABILITY_PREFIXES = ["net.", "storage.", "time.", "graft."];
 export const RESERVED_EVENT_PREFIX = "every.";
 export const BEFORE_PREFIX = "before.";
 

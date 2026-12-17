@@ -473,10 +473,12 @@ commands to manage the domain list and to see recent refusals:
 **The run:** 7 turns, 4 `try` calls (3 of them ran its extension), 108
 seconds and $0.54. `request_install` succeeded first time.
 
-**The result,** `extensions/install-gate.js`, is kept unedited; its hash
-matches the request. It grants only `features:check`. A refusal lists every
-rule that failed, each with what to do instead, and each refusal is logged.
-It also refuses origins that only look like the repository, and `../` paths.
+**The result,** `extensions/install-gate.js`, was kept unedited at commit
+cb7892e (SHA-256 `34ccf639…7301`, matching the request). It grants only
+`features:check`. A refusal lists every rule that failed, each with what to
+do instead, and each refusal is logged. It also refused origins that only
+look like the repository, and `../` paths. Its first rule has since changed,
+by me rather than by an agent: see "Reviewed hashes instead of origins" below.
 
 **The independent check** in `verify.js` confirms that:
 
@@ -503,6 +505,57 @@ Left as it is:
 
 - The scope a check needs (`features:check`) is in the before hooks table,
   not in the install example. The agent found it there.
+
+### Reviewed hashes instead of origins, and installs in the audit log
+
+Two gaps the run left open are closed:
+
+- **`origin` was trusted.** The agent's rule checked the origin text, which
+  is whatever the installer types. Actual allows no fetch to GitHub, so
+  the check can't confirm the code came from the repository. I replaced the
+  rule:
+  - The owner imports the reviewed repository's hashes into Install gate's
+    storage with `Import reviewed hashes`. The input is `"sha256:<hex>"`
+    entries, or the lines `shasum -a 256 *.js` prints there.
+  - A feature that changes the budget installs only if its code's hash is
+    on that list, whatever origin it claims.
+  - `Reviewed hashes` shows the list, where it came from and when it was
+    imported.
+  - The rest of the agent's code is unchanged.
+- **Installs weren't audit entries.** With Graft's own surface, installs,
+  refused installs and uninstalls are now audit entries (`graft.install`,
+  `graft.uninstall`, SPEC section 11). Each carries:
+  - the code's hash;
+  - the origin as claimed;
+  - the grant;
+  - the outcome;
+  - each check's answer.
+
+  Audit export ships them with no change to its code.
+
+While making this change, I found that Graft cuts a veto reason at 500
+characters. My first reason ran past that, and lost the part that named the
+fix. GRAFT.md now says only the first 500 characters are kept, so the fix
+belongs first.
+
+`verify.js` now confirms that:
+
+- the loan feature is refused, with the gate's reason, before any list is
+  imported;
+- an import with a bad entry imports nothing;
+- an edited copy that claims the reviewed origin is refused;
+- the reviewed code installs from a look-alike origin, because only the
+  hash counts;
+- Audit export ships the install entries, from Loan Reconcile's install to
+  its uninstall;
+- Audit export ships all 4 of Install gate's refusals in order, each with:
+  - the gate's reason;
+  - `featureId` null;
+  - the hash of the code that was refused;
+  - the origin it claimed.
+
+The later upgrade is a signature: the reviewed repository signs its hashes
+(ed25519), and the gate keeps only the public key. See DESIGN.md, phase 8.
 
 ## Caveats
 

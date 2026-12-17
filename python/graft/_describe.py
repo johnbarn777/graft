@@ -36,7 +36,8 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
         "\n## Before hooks\n\n"
         f"These run before {name} does something, and can stop it or change it. Add a handler to `on` under the "
         "name below; the user must grant its scope (no `needs` entry). Return nothing to let it go ahead, `{ veto: \"why\" }` to stop "
-        "it (features after yours don't run), or `{ change: { ... } }` with new values for the fields under "
+        "it (features after yours don't run; only the first 500 characters of \"why\" are kept, so put the fix "
+        "first), or `{ change: { ... } }` with new values for the fields under "
         '"Can change". A value you give replaces the old one whole: to change one item in a list, return the full '
         f'list. {name} checks a change like any input: other fields, unknown fields or wrong types make it '
         "ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and "

@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 300 tests, 246 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 246 of 246; `python -m unittest discover -s python/tests`: 30 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 305 tests, 250 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 250 of 250; `python -m unittest discover -s python/tests`: 31 tests |
 | Spec | `graft/0.3` draft, sections 1–11; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11 | [SPEC.md](SPEC.md) |
-| Conformance suite | 246 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 246, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 205 of 205 for Node (ad hoc), 129 of 129 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 250 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 250, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 218 of 218 for Node (ad hoc), 138 of 138 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check | `node examples/actual-budget/verify.js`: 21 of 21 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -52,7 +52,10 @@ Commits so far, oldest first:
 - what a host prints goes to stderr in `graft mcp`;
 - a fresh agent builds #8567 over `graft mcp` alone, and the fixes for what it found;
 - Graft on Graft: `extensions`, Graft's own surface, with install checks and audit export (phase 8);
-- `graft try --extensions`: Graft's own surface gets the app's developer mode, with `--install` and `--app-run`.
+- `graft try --extensions`: Graft's own surface gets the app's developer mode, with `--install` and `--app-run`;
+- a fresh agent writes an extension over `graft mcp --extensions`, and the fixes it led to;
+- a fresh agent writes an install check, and the fixes it led to;
+- installs, refusals and uninstalls in the audit log, and reviewed hashes for Install gate (phase 8 done).
 
 ## 2. Code map
 
@@ -404,7 +407,7 @@ developer mode as an MCP server over stdio, with no SDK dependency: JSON-RPC
     or call `requestOf` itself.
   - Serving the real app over MCP, with a person's sign-in, stays in phase 9.
 
-#### Phase 8: Graft on Graft (done: install checks and audit export)
+#### Phase 8: Graft on Graft (done: install checks, audit export and installs in the audit log)
 
 **Goal:** Graft opens a surface on its own tooling. Extensions are ordinary
 sandboxed features.
@@ -442,6 +445,28 @@ Graft's definition (network, secrets, policy, stores, limits…); `fetch` and
   simulated Datadog batches and gained `--down '{"service":"ntfy"}'` (or
   `datadog`). The notes example has an extension too
   (`extensions/reviewed-writes.js`).
+- **Installs in the audit log.** While the app has Graft's own surface, an
+  install, a refused install and an uninstall (by the host's
+  `uninstall(id)` or the feature's own) are audit entries like any call. They
+  are kept, passed to `audit` and sent with `audit.written`. `capability` is
+  `graft.install` or `graft.uninstall`, and each entry carries:
+  - `outcome`;
+  - `origin`, as claimed;
+  - `grant`, keeping `"*"`;
+  - `checks`: each check's answer, so a refusal shows every check's reasons.
+
+  An install that fails section 5's own checks is an error to the caller,
+  not an entry. `restore()` writes none. Capability names starting with
+  `graft.` are reserved, so an entry can't be mistaken for a call. Without
+  Graft's own surface nothing changes.
+- **Origin checked without a fetch.** Install gate keeps a list of reviewed
+  code hashes in its own storage. The owner imports the list with `Import
+  reviewed hashes`, as `"sha256:<hex>"` entries or the lines `shasum -a 256
+  *.js` prints in the reviewed repository. A feature that changes the budget
+  installs only if its hash is on the list, whatever `origin` it claims. No
+  Graft change was needed: a check already sees `hash`.
+- **A veto's reason is cut at 500 characters**, and GRAFT.md now says so.
+  The new rule's first reason ran past it and lost the fix.
 - **One clock, and the app's capabilities in the guide.** The sample copy's
   `now` follows its Graft surface's, so `--tick` moves both, and audit
   entries are stamped with the surface's clock (both SDKs used the machine's
@@ -453,11 +478,17 @@ Graft's definition (network, secrets, policy, stores, limits…); `fetch` and
 are installed, sandboxed, granted, limited and audited as any feature.
 
 **Evidence.**
-- `cases/extensions.json`: 26 cases (10 for trying extensions), plus one in
-  `calls.json` for the audit clock. Each fails against at least one of 33
-  broken Node copies (one fed its own exporter's calls back to it and never
-  stopped; it was run with a bound). 24 Python mutations for extensions,
-  129 in all.
+- `cases/extensions.json`: 28 cases (10 for trying extensions), plus:
+  - one in `calls.json` for the audit clock;
+  - one in `provenance.json` for no install entries without extensions;
+  - one in `surface.json` for the reserved `graft.` names.
+
+  Each fails against at least one of 46 broken Node copies; 13 of those are
+  for installs in the audit log. One copy fed its own exporter's calls back
+  to it and never stopped, so it was run with a bound. In Python, 31
+  mutations are for extensions, plus one for provenance and one for the
+  reserved names: 138 in all. A node:test and a Python test cover a
+  feature uninstalling itself (once) and uninstalling a kept install.
 - A Python test renders Graft's surface's GRAFT.md and contract in both SDKs
   and runs `graft guide --extensions` in both CLIs; the CLI parity test runs
   `graft try --extensions` on the notes example in both.
@@ -478,17 +509,47 @@ are installed, sandboxed, granted, limited and audited as any feature.
   - **Install gate**, an install check by a second fresh agent, also over
     `graft mcp --extensions` alone: features that change the budget must
     come from the reviewed repository, domains must be on the owner's list,
-    and nothing may be granted `"*"`. 7 turns, $0.54, kept unedited. It led
-    to: `grant` keeping `"*"`, and the guide listing the app's domains and
-    secrets, `origin`, the effect values, and whose storage an extension
-    uses (RESULTS.md, "A fresh agent writes an install check").
+    and nothing may be granted `"*"`. 7 turns, $0.54, kept unedited at
+    cb7892e. It led to:
+    - `grant` keeping `"*"`;
+    - the guide listing the app's domains and secrets, `origin`, the
+      effect values, and whose storage an extension uses.
+
+    I then replaced its origin rule with the reviewed-hash list. The check
+    confirms each of these:
+    - the list starts empty;
+    - an import with a bad entry imports nothing;
+    - an edited copy claiming the reviewed origin is refused;
+    - the reviewed code installs from any origin;
+    - Audit export ships all 4 refusals with the gate's reasons, the
+      refused code's hash and the claimed origin.
+
+    Details are in RESULTS.md, "A fresh agent writes an install check" and
+    "Reviewed hashes instead of origins".
 
 **Still open.**
-- Install guard and Audit export are mine; the other two are agents'.
-- `origin` is unchecked. A check that trusts it trusts the installer; tying
-  the hash to a reviewed repository would need a fetch the app allows.
-- Installs and uninstalls aren't audit entries, so an exporter doesn't see
-  them.
+- Install guard and Audit export are mine. Failing feature alerts is an
+  agent's. Install gate is an agent's, except its hash list.
+- **Signed hashes are the later upgrade.** Today the owner imports a list of
+  hashes, so the list is only as good as that import. The upgrade:
+  - the reviewed repository signs each reviewed file's hash with ed25519
+    (for example in CI, on merge to main);
+  - the gate keeps only the repository's public key, imported once;
+  - a feature that changes the budget installs only with a valid signature
+    over its exact hash;
+  - the signature arrives with the install, so it doesn't depend on the
+    claimed `origin`.
+
+  This needs two things Graft lacks:
+  - a way to pass a signature with an install (an install option that
+    reaches the payload, like `origin`);
+  - ed25519 verification inside the sandbox: a built-in, or plain JS. Plain
+    JS is slow but needs no new capability.
+
+  It removes the import step, and a leaked list can't be extended.
+- Installs on Graft's own surface (the extensions themselves) aren't audit
+  entries; only the app's are. The host installs extensions in its own
+  code, so its own logs see them.
 - Give-back formatters and developer-mode sample data aren't seams yet.
 - One user per Graft surface. A team of admins shares that identity.
 
@@ -504,14 +565,161 @@ are installed, sandboxed, granted, limited and audited as any feature.
 needs, grants and audit, and nothing in Graft's own tooling needed a special
 case.
 
-#### Phase 9: Remote surfaces and versioning
+**Verdict (2026-12-17): holds.** Two seams ship as ordinary features:
+- install checks: Install guard and Install gate;
+- audit exporters: Audit export and Failing feature alerts.
 
-- **Remote surfaces:** the same contract over HTTP, and features that run
-  outside the host process. Developer mode is already an MCP server
-  (`graft mcp`); the real app over MCP, with a person's sign-in, is the rest.
-- **Versioning:** surfaces declare versions and deprecations. `graft migrate`
-  asks an agent to update a feature to a new surface version, then re-runs its
-  checks.
+All four are installed, granted, limited and audited like any feature, and
+`verify.js` checks each on the real budget. The app reaches them only
+through `before()` and `emit()`, the same public calls any host makes. Two
+pieces of Graft code touch the extensions, and neither is a special case:
+- the install entries go through the same `#record` as every call;
+- the developer-mode observer (`_onExtensions`) only reports to
+  `graft try`.
+
+#### Phase 9: Surface versioning, then remote surfaces (DRAFT, for the owner to review)
+
+> Drafted 2026-12-17. Nothing here has started; no work begins until the
+> owner approves or changes it. The questions at the end are the owner's.
+
+The old phase 9 named two separate projects: remote surfaces and versioning.
+I recommend doing them in order, as 9a and 9b, each with its own
+done-when.
+- **Versioning comes first.** VISION.md lists breaking changes as a risk
+  that "must be solved early". SHARING.md's update and rollback need it.
+  It is local, and it can be proven on Actual the way every phase so far
+  has been.
+- **Remote surfaces come second.** They are larger and mostly a security
+  problem (sign-in, transport, who may call what). They are also better
+  designed once the contract can say what version it is.
+
+**9a. Surface versioning and `graft migrate`.**
+
+*Goal:* a host can change its surface without silently breaking installed
+features. An agent can move a feature to the new version from a brief, and
+prove it still works.
+
+What is new, with the smallest addition to each noun:
+1. **The host records the surface version at install.** Each install
+   already records `hash` and `origin`, and also records the contract's
+   `version` (`surfaceVersion`). It shows in `features()`, in
+   `features.list` and in audit entries. Authors declare nothing new.
+2. **Deprecations in the contract.** A capability, event or before hook may
+   say `deprecated: "Use transactions.create; this goes in 2.0"`. GRAFT.md
+   marks it. A call still works, and its audit entry carries
+   `deprecated: true`, so the owner, or an exporter, can see who still
+   depends on it.
+3. **A major version bump is checked at `restore()` and install.** If a
+   feature was installed under 1.x and the surface is now 2.x, Graft checks
+   it against the new contract:
+   - needs, events, hooks and input shapes it uses must still exist;
+   - if they do, it runs, and the record moves to the new version;
+   - if they don't, it is kept but not run, with an error that names what
+     is gone and says to run `graft migrate`.
+
+   This follows `restore()`'s rule for failed checks: kept, tried again,
+   never silently dropped.
+4. **Old contracts are files.** The host commits each released contract
+   (`graft contract > contracts/1.4.0.json`, a new CLI verb). Graft reads
+   them to compute what changed. Nothing new is passed to `surface()`.
+5. **`graft migrate <feature.js>`** (both CLIs, and an MCP tool) writes a
+   migration brief for an agent. It contains:
+   - the feature's code;
+   - the version it was built for;
+   - the differences between that contract and the current one, with
+     deprecation notes;
+   - the `graft try` steps saved with its install request.
+
+   The agent edits the feature and runs `graft try` as usual. Then
+   `request_install` asks for the new grant. A person approves it, and the
+   update keeps the feature's `name`, so its storage carries over.
+   `graft migrate` installs nothing.
+6. **Spec:** a new section 12, "Versions", and cases for each of:
+   - recording the version;
+   - deprecated calls;
+   - restore after a major bump, both kept and moved;
+   - the migrate brief's contents;
+   - the reserved `deprecated` field.
+
+   Each case must fail on broken copies in both SDKs, as always.
+
+*Proof on Actual:*
+- cut Actual's surface 2.0, with one capability renamed and one input
+  shape changed, for example `transactions.add` → `transactions.create`
+  with `amount` in cents;
+- a fresh agent, with only `graft mcp` (with `migrate`), migrates two
+  installed features that use them;
+- `verify.js` runs the migrated features on the real budget;
+- `verify.js` checks that the unmigrated ones are kept, not run, and name
+  `graft migrate`.
+
+*Done when:*
+- a 1.x feature that no longer fits 2.0 is kept and refused at restore,
+  naming the fix;
+- one that still fits moves to 2.0 untouched;
+- a fresh agent migrates two Actual features from the brief alone, and
+  `verify.js` passes on them;
+- the ten-line example is no longer than before.
+
+**9b. Remote surfaces: the real app over MCP, with a person's sign-in.**
+
+*Goal:* an agent that isn't on the host's machine can do, for a person, what
+`graft mcp` does on sample data:
+- read the guide;
+- try a feature (still on sample data);
+- request an install that the person approves;
+- run the person's installed features' commands;
+- see their waiting approvals.
+
+What is new:
+1. **`graft serve`** runs the MCP tools of section 10 over Streamable HTTP,
+   plus `features`, `run` and `approvals`, for one signed-in user.
+2. **Sign-in is the host's.** `surface({ authenticate })` takes the
+   request's headers and returns a user or nothing. Graft refuses
+   everything without a user, and never sees a password. There is no
+   default: without `authenticate`, `graft serve` doesn't start, and the
+   error names the option.
+3. **Installing stays a person's act.** Over HTTP, `request_install` still
+   only saves a request. Approving one is the host's UI, or a command the
+   person runs. An agent's token can never grant.
+4. **Features still run in the host's process**, in the same sandbox.
+   Features that run outside the host (the old phase 9's second half) wait
+   for a real host that asks. They would need the whole capability-call
+   path to cross a network, which is a design of its own.
+5. **Spec:** a section "Serving a surface". Cases for:
+   - no `authenticate`, no server;
+   - a missing or wrong token gets nothing;
+   - one user can't see or run another's features;
+   - `request_install` never installs;
+   - approvals answered only by the host.
+
+*Proof on Actual:*
+- `examples/actual-budget/serve.js` with a sample token;
+- a fresh agent, given only the URL and the token, builds a feature;
+- the agent requests its install, and the owner approves it in a script
+  standing in for Actual's UI;
+- the agent runs the feature's command on the real budget;
+- `verify.js` checks what changed.
+
+*Done when:*
+- that run works end to end;
+- every case above fails against a broken copy in both SDKs;
+- a security review of `graft serve` (auth, cross-user access, request
+  size limits) finds nothing open.
+
+**Questions for the owner:**
+1. **Order.** 9a then 9b (recommended), or 9b first because a remote surface
+   is what a second host would ask for?
+2. **Who declares the version.** The host records it at install
+   (recommended: authors write nothing new), or features declare
+   `builtFor`? The latter catches a feature written against a future
+   contract, but it adds an export.
+3. **Where old contracts live.** Committed files under `contracts/`
+   (recommended), or passed to `surface()`?
+4. **9b's scope.** Is "features run in the host's process" right for now, or
+   do you want features that run outside the host in 9b too?
+5. **Signed hashes (from phase 8).** Do they fit in 9a, since an update is
+   where provenance matters most, or stay on the list?
 
 #### Phase 10: UI slots
 
