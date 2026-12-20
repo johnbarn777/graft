@@ -1,3 +1,8 @@
+/** The first one a new feature should use: one that isn't deprecated, if there is any. */
+export const current = (list) => list.find((x) => !x.deprecated) ?? list[0];
+
+const note = (x) => (x.deprecated ? ` **Deprecated:** ${x.deprecated}` : "");
+
 /** Render a surface's contract as GRAFT.md: the whole API, for people and coding agents. */
 export function renderGuide(contract, renderShape, extend = null) {
   const extending = extend?.name ?? null;
@@ -5,7 +10,9 @@ export function renderGuide(contract, renderShape, extend = null) {
   const appNetwork = extend?.network ?? [];
   const appSecrets = extend?.secrets ?? [];
   const { name, about, version, spec, capabilities, events, builtins, network, secrets = [], before = [], limits = null } = contract;
-  const example = capabilities[0];
+  const example = current(capabilities);
+  const exampleEvent = current(events.filter((e) => !e.name.startsWith("every.")));
+  const anyDeprecated = [...capabilities, ...events, ...before].some((x) => x.deprecated);
   const exampleCall = example ? `await graft.${example.name}(${Object.keys(example.input).length ? "{ /* … */ }" : ""})` : "null";
   const exampleScopes = example ? [example.scope] : [];
   const hostEvents = events.filter((e) => !e.name.startsWith("every."));
@@ -43,7 +50,7 @@ export const commands = {
 };
 
 // Event handlers run when something happens in ${name}.
-export const on = {${hostEvents[0] ? `\n  "${hostEvents[0].name}": async (payload) => {\n    console.log("got", payload);\n  },\n` : ""}};
+export const on = {${exampleEvent ? `\n  "${exampleEvent.name}": async (payload) => {\n    console.log("got", payload);\n  },\n` : ""}};
 \`\`\`
 
 ## Rules
@@ -60,13 +67,13 @@ export const on = {${hostEvents[0] ? `\n  "${hostEvents[0].name}": async (payloa
 - \`console.log\` works; output goes to the feature's log.
 - ${limits ? `Each command or event handler may run ${limits.ms / 1000} s, use ${limits.memoryMB} MB and make ${limits.calls} calls (${name} may set other limits for a feature).` : "Each command or event handler has a time and memory limit."} Keep work small.
 - Your feature acts as the user who installed it, and sees only what they can see.
-- When several features handle the same event, they run one at a time, in install order.
+- When several features handle the same event, they run one at a time, in install order.${anyDeprecated ? `\n- Don't use anything marked **Deprecated** below: it still works, but goes away in a later version. Use what its note says.` : ""}
 
 ## Capabilities
 
 | Call | What it does | Input | Scope |
 | --- | --- | --- | --- |
-${capabilities.map((c) => `| \`graft.${c.name}\` | ${c.does}${c.approval ? " **Needs the user's approval each time.**" : ""} | ${renderShape(c.input)} | \`${c.scope}\` |`).join("\n") || "| — | This surface has no capabilities yet. | | |"}
+${capabilities.map((c) => `| \`graft.${c.name}\` | ${c.does}${note(c)}${c.approval ? " **Needs the user's approval each time.**" : ""} | ${renderShape(c.input)} | \`${c.scope}\` |`).join("\n") || "| — | This surface has no capabilities yet. | | |"}
 
 Input types: \`string\`, \`number\`, \`boolean\`, \`object\`, \`array\`, \`any\`. A \`?\` marks an optional field. Unknown fields are rejected.
 ${approved.length ? `
@@ -82,7 +89,7 @@ ${builtins.map(row).join("\n")}
 ${hasNet ? `\n**Network:** ${name} allows ${network.map((d) => `\`${d}\``).join(", ")}. Only HTTPS on the default port. Cookies are never sent, responses are capped at 1 MB, and redirects are returned rather than followed. Network access is never granted by "*": the user grants each domain.\n` : ""}${secrets.length ? `\n**Secrets:** keys the user stores with ${name}. List the ones you use in \`secrets\`, and pass \`secret: "<name>"\` to \`graft.net.fetch\`: ${name} adds the key to that request, in the header below, and only for the secret's own domain. Don't set that header yourself. Your feature never sees the key: if a response repeats it, it reads \`[secret]\`. If the user hasn't stored it yet, \`graft.net.fetch\` throws an error that says so, and nothing is sent. The user grants each secret as \`"secret:<name>"\`, never by "*".\n\n| Secret | What it is | Sent only to | Header |\n| --- | --- | --- | --- |\n${secrets.map((s) => `| \`${s.name}\` | ${s.does} | \`${s.domain}\` | \`${s.header}\` |`).join("\n")}\n` : ""}
 ## Events
 
-${hostEvents.length ? `| Event | What it means |\n| --- | --- |\n${hostEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}` : "This surface has no app events yet."}
+${hostEvents.length ? `| Event | What it means |\n| --- | --- |\n${hostEvents.map((e) => `| \`${e.name}\` | ${e.means}${note(e)} |`).join("\n")}` : "This surface has no app events yet."}
 ${timeEvents.length ? `\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires once, not once per missed period: compare \`previous\` with the current period to catch up. Delivery is at most once: a handler that fails is not retried, so keep track of finished work in \`graft.storage\`.\n\n| Event | When |\n| --- | --- |\n${timeEvents.map((e) => `| \`${e.name}\` | ${e.means} |`).join("\n")}\n` : ""}${before.length ? `
 ## Before hooks
 
@@ -90,7 +97,7 @@ These run before ${name} does something, and can stop it or change it. Add a han
 
 | Handler | What is about to happen | Can change | Scope |
 | --- | --- | --- | --- |
-${before.map((h) => `| \`before.${h.name}\` | ${h.means} | ${h.changes ? renderShape(h.changes) : "nothing (veto only)"} | \`${h.scope}\` |`).join("\n")}
+${before.map((h) => `| \`before.${h.name}\` | ${h.means}${note(h)} | ${h.changes ? renderShape(h.changes) : "nothing (veto only)"} | \`${h.scope}\` |`).join("\n")}
 ` : ""}${appCapabilities.length ? `
 ## Capabilities in ${extending}
 
@@ -100,7 +107,7 @@ ${appNetwork.length ? `Features in ${extending} may use these network domains, g
 
 | Capability | Does | Scope | Effect | Input |
 | --- | --- | --- | --- | --- |
-${appCapabilities.map((c) => `| \`${c.name}\` | ${c.does} | \`${c.scope}\` | ${c.effect} | ${renderShape(c.input)} |`).join("\n")}
+${appCapabilities.map((c) => `| \`${c.name}\` | ${c.does}${note(c)} | \`${c.scope}\` | ${c.effect} | ${renderShape(c.input)} |`).join("\n")}
 ` : ""}${contract.devMode ? `
 ## Trying a feature
 

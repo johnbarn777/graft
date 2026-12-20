@@ -1,21 +1,25 @@
 """graft mcp: the host's developer mode as an MCP server, so an agent reaches a surface without being handed a
-file. Three tools: guide (GRAFT.md), try (graft try on sample data) and request_install, which saves a request for
-a person to approve and never installs anything. JSON-RPC 2.0, one message per line, over stdio
+file. Four tools: guide (GRAFT.md), try (graft try on sample data), migrate (the brief for moving a feature to the
+surface's version now) and request_install, which saves a request for a person to approve and never installs anything. JSON-RPC 2.0, one message per line, over stdio
 (`python -m graft mcp`); conformance runners call handle() directly. The same rules and answers as src/mcp.js."""
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import sys
 
 from ._builtins import maybe_await
+from ._describe import current
 from ._devmode import open_dev_mode, render_report, try_feature
 from ._surface import SPEC
+from ._versions import migration_brief, tried_line
 
 PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-TOOLS = ["guide", "try", "request_install"]
+TOOLS = ["guide", "try", "migrate", "request_install"]
+TRIED_KEEP = 20
 
 
 def _clip(text: str, limit: int) -> str:
@@ -118,8 +122,8 @@ def _scopes_used(contract: dict, feature) -> list[str]:
 
 
 def render_request(contract: dict, request: dict, slug: str, where: str | None = None) -> str:
-    where = where or contract["name"]
     """The request as Markdown, for the person who decides."""
+    where = where or contract["name"]
     caps = {c["name"]: c for c in contract["capabilities"]}
     hooks = {h["name"]: h for h in contract["before"]}
     secrets = {s["name"]: s for s in contract["secrets"]}
@@ -152,14 +156,19 @@ def render_request(contract: dict, request: dict, slug: str, where: str | None =
         f"- Commands: {', '.join(json.dumps(c, ensure_ascii=False) for c in request['commands']) or 'none'}",
         f"- Listens for: {', '.join(request['events']) or 'nothing'}",
         f"- Code: {request['file']} ({request['hash']})",
+        f"- Written for: {contract['name']} {request['surfaceVersion']}",
+        "- Tried with: " + (f"`{tried_line(request['file'], request['tried'])}`" if request["tried"]
+                            else "nothing but installing it"),
         "",
-        f"To approve, install {request['file']} in {where} for yourself, granting exactly these scopes. "
-        f"To refuse, delete {request['file']} and {slug}.md.",
+        f"To approve, install {request['file']} in {where} for yourself, named "
+        f"{json.dumps(request['name'], ensure_ascii=False)} so its saved data carries over to later versions, "
+        "granting exactly these scopes. If an older version of it is installed, uninstall that one. "
+        f"To refuse, delete {slug}.js, {slug}.json and {slug}.md.",
     ]
     return "\n".join(out) + "\n"
 
 
-async def request_of(host, source: str, grant=None, why=None) -> dict:
+async def request_of(host, source: str, grant=None, why=None, tried=None) -> dict:
     """Check a feature on the host's sample data and build the request to install it. Never installs it anywhere
     else. Raises an error naming the fix."""
     if not source.strip():
@@ -185,6 +194,8 @@ async def request_of(host, source: str, grant=None, why=None) -> dict:
             "network": list(feature.network),
             "secrets": list(feature.secrets),
             "why": None if not why else _clip(why, 2000),
+            "surfaceVersion": host.version,
+            "tried": tried,
         }
         return {"slug": slug, "source": source, "request": request,
                 "markdown": render_request(contract, request, slug, f"Graft's own surface on {host._extending.name}, as an extension"
@@ -199,8 +210,7 @@ async def request_of(host, source: str, grant=None, why=None) -> dict:
 
 def _tool_list(host) -> list[dict]:
     app = host.name
-    caps = host.contract["capabilities"]
-    first = caps[0]["name"] if caps else None
+    first = (current(host.contract["capabilities"]) or {}).get("name")
     example = f', "--call", "{first}"' if first else ""
     extending = getattr(host, "_extending", None)
     for_extensions = (f" This server is Graft's own surface on {extending.name}, for extensions: it already does what "
@@ -232,6 +242,21 @@ def _tool_list(host) -> list[dict]:
             "annotations": {"readOnlyHint": True},
         },
         {
+            "name": "migrate",
+            "title": f"Move a feature to {app} {host.version}",
+            "description": f"What an agent needs to move a feature to {app} {host.version}, when it was written for "
+                           "an older version: what it uses that changed, what's new, the steps it was tried with, "
+                           "and what to do. code is the feature's source as it is now. Changes and installs nothing: "
+                           "edit the code, try it, then call request_install.",
+            "inputSchema": _object({
+                "code": {"type": "string", "description": "The feature's source code, unchanged."},
+                "from": {"type": "string", "description": f"The version of {app}'s surface it was written for, like "
+                                                          '"1.0.0". Default: the one its install request names, or '
+                                                          "the newest before a breaking change."},
+            }, ["code"]),
+            "annotations": {"readOnlyHint": True},
+        },
+        {
             "name": "request_install",
             "title": f"Ask a person to install a feature in {app}",
             "description": f"Ask a person to install a feature in {app}. This never installs it: it checks the "
@@ -249,6 +274,10 @@ def _tool_list(host) -> list[dict]:
     ]
 
 
+def _hash_of(source: str) -> str:
+    return f"sha256:{hashlib.sha256(source.encode('utf-8')).hexdigest()}"
+
+
 def _no_constants(name):
     raise ValueError(name)
 
@@ -256,11 +285,15 @@ def _no_constants(name):
 class McpServer:
     """An MCP server over the host's developer mode. `handle(line)` takes one JSON-RPC message, as text, and
     returns the response, or None when there's nothing to answer (a notification). `save(made)` keeps a request
-    for a person, made of slug, source, request and markdown, and returns where it went."""
+    for a person, made of slug, source, request and markdown, and returns where it went. For migrate, `contracts()` gives the contracts the host
+    saved, and `requests()` the requests saved before."""
 
-    def __init__(self, host, save):
+    def __init__(self, host, save, contracts=lambda: [], requests=lambda: []):
         self.host = host
         self.save = save
+        self.contracts = contracts
+        self.requests = requests
+        self._passed: dict[str, list] = {}
 
     async def _guide(self, args):
         _arguments_of("guide", args, {})
@@ -268,15 +301,32 @@ class McpServer:
 
     async def _try(self, args):
         args = _arguments_of("try", args, {"code": "string", "args": "strings"})
-        report = clip_report(await try_feature(self.host, args.get("code"), args.get("args") or []))
+        code, rest = args.get("code"), args.get("args") or []
+        report = clip_report(await try_feature(self.host, code, rest))
+        if code is not None and report["ok"] and report["steps"]:
+            hash = _hash_of(code)
+            self._passed.pop(hash, None)
+            self._passed[hash] = rest
+            if len(self._passed) > TRIED_KEEP:
+                del self._passed[next(iter(self._passed))]
         return {"content": [{"type": "text", "text": render_report(report)}], "structuredContent": report,
                 "isError": not report["ok"]}
+
+    async def _migrate(self, args):
+        args = _arguments_of("migrate", args, {"code": "string", "from": "string"})
+        if "code" not in args:
+            raise ValueError("migrate needs the feature's code in code")
+        brief = await migration_brief(self.host, args["code"], asked=args.get("from"),
+                                      contracts=await maybe_await(self.contracts()),
+                                      requests=await maybe_await(self.requests()))
+        return {"content": [{"type": "text", "text": brief["markdown"]}], "structuredContent": brief}
 
     async def _request_install(self, args):
         args = _arguments_of("request_install", args, {"code": "string", "grant": "strings", "why": "string"})
         if "code" not in args:
             raise ValueError("request_install needs the feature's code in code")
-        made = await request_of(self.host, args["code"], args.get("grant"), args.get("why"))
+        made = await request_of(self.host, args["code"], args.get("grant"), args.get("why"),
+                                self._passed.get(_hash_of(args["code"])))
         where = await maybe_await(self.save(made))
         name, scopes = made["request"]["name"], made["request"]["grant"]
         return {
@@ -340,13 +390,13 @@ class McpServer:
                                 "tools/list and tools/call")
 
 
-def mcp_server(host, save) -> McpServer:
-    return McpServer(host, save)
+def mcp_server(host, save, contracts=lambda: [], requests=lambda: []) -> McpServer:
+    return McpServer(host, save, contracts, requests)
 
 
-async def serve_stdio(host, save, input=None, output=None) -> None:
+async def serve_stdio(host, save, contracts=lambda: [], requests=lambda: [], input=None, output=None) -> None:
     """Serve over stdio: one JSON-RPC message per line in, one per line out, answered in order."""
-    server = McpServer(host, save)
+    server = McpServer(host, save, contracts, requests)
     input = input or sys.stdin
     output = output or sys.stdout
     loop = asyncio.get_running_loop()

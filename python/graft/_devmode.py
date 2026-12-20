@@ -49,7 +49,12 @@ Exit code 1 if anything failed: install, a step, or the app's own check of its s
 graft try                      list the app's own steps and its sample data
 graft new <feature.js>         write GRAFT.md's feature template to a new file, ready to try
 graft guide                    print the app's GRAFT.md
-graft mcp                      serve guide, try and request_install to an agent over MCP (stdio)
+graft mcp                      serve guide, try, migrate and request_install to an agent over MCP (stdio)
+graft contract                 print the app's contract as JSON: save one for each version you release,
+                               graft contract > contracts/1.0.0.json, next to the app's graft.dev.js
+graft migrate <feature.js>     print what an agent needs to move a feature to the app's version now:
+                               what changed since the contract it was written for (--from 1.0.0,
+                               or the one its install request names), and how it was tried
 
 Add --extensions to any of these to work on Graft's own surface on the app, for extensions:
 its guide, its template, and --install and --app-run steps that show what reaches them."""
@@ -320,6 +325,7 @@ async def try_feature(host, source: str | None, args=()) -> dict:
                 report["ok"] = False
         report["log"] = [f"{entry['level']}: {entry['text']}" for entry in feature.logs]
         report["calls"] = [{"capability": e["capability"], "ok": e["ok"], "ms": e["ms"],
+                            **({"deprecated": s.capabilities[e["capability"]]["deprecated"]} if e.get("deprecated") else {}),
                             **({"error": e["error"]} if e.get("error") else {})} for e in s.audit_log[first_call:]]
         if options["give_back"] is not None:
             report["giveBack"] = feature.give_back(why=options["give_back"] or None, request=options["request"])
@@ -410,6 +416,7 @@ def render_report(report: dict) -> str:
     if report["calls"]:
         section("Capability calls", "\n".join(
             f"{'ok  ' if e['ok'] else 'FAIL'} {e['capability']} ({e['ms']}ms)" + (f" — {e['error']}" if e.get("error") else "")
+            + (f" — deprecated: {e['deprecated']}" if e.get("deprecated") else "")
             for e in report["calls"]))
     if "giveBack" in report:
         section("Give back", report["giveBack"])

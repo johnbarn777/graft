@@ -103,7 +103,7 @@
       "spec": "10, Over MCP"
     },
     {
-      "name": "tools/list offers exactly guide, try and request_install, each with an input schema",
+      "name": "tools/list offers exactly guide, try, migrate and request_install, each with an input schema",
       "steps": [
         {
           "mcp": {
@@ -134,6 +134,23 @@
                           "type": "array"
                         }
                       }
+                    }
+                  },
+                  {
+                    "name": "migrate",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ]
                     }
                   },
                   {

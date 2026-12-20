@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -41,7 +41,7 @@ test("graft mcp answers in order over stdio, and saves a request next to graft.d
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.answers.map((a) => a.id), [1, 2, 3, 4, null]);
     assert.equal(r.answers[0].result.serverInfo.title, "Notes (Graft developer mode)");
-    assert.deepEqual(r.answers[1].result.tools.map((t) => t.name), ["guide", "try", "request_install"]);
+    assert.deepEqual(r.answers[1].result.tools.map((t) => t.name), ["guide", "try", "migrate", "request_install"]);
     assert.equal(r.answers[2].result.isError, false);
     assert.match(r.answers[2].result.content[0].text, /OK: every step worked\.\n$/);
     const asked = r.answers[3].result.structuredContent;
@@ -52,6 +52,8 @@ test("graft mcp answers in order over stdio, and saves a request next to graft.d
     assert.match(md, /^# Install request: TODO tagger\n/);
     assert.match(md, /- `notes:write`, so that it:\n  - calls notes\.update \(write\)/);
     assert.match(md, /Why: Lists my TODOs\./);
+    const kept = JSON.parse(readFileSync(join(dir, "graft-requests", "todo-tagger.json"), "utf8"));
+    assert.deepEqual(kept, { ...asked.request, tried: ["Show my TODOs"], surfaceVersion: "1.0.0" });
     assert.equal(r.answers[4].error.code, -32700);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -82,6 +84,39 @@ test("graft mcp refuses to start without a developer mode, or with extra argumen
     assert.equal(extra.status, 1);
     assert.match(extra.stderr, /graft mcp takes no arguments but --host and --extensions; remove --frob/);
     assert.equal(existsSync(join(dir, "graft-requests")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("graft contract prints the contract to save, and graft migrate compares a feature's code with a saved one", () => {
+  const dir = notesHost();
+  const graft = (...args) => spawnSync(process.execPath, [join(root, "bin/graft.js"), ...args], { cwd: dir, encoding: "utf8" });
+  try {
+    writeFileSync(join(dir, "tagger.js"), tagger);
+    const none = graft("migrate", "tagger.js");
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no saved contract of Notes.*graft contract > contracts\/<version>\.json/);
+
+    const now = graft("contract");
+    assert.equal(now.status, 0, now.stderr);
+    const old = JSON.parse(now.stdout);
+    assert.equal(old.version, "1.0.0");
+    old.version = "0.9.0";
+    old.capabilities.find((c) => c.name === "notes.update").input.reason = "string";
+    mkdirSync(join(dir, "contracts"));
+    writeFileSync(join(dir, "contracts", "0.9.0.json"), JSON.stringify(old));
+
+    const made = graft("migrate", "tagger.js");
+    assert.equal(made.status, 0, made.stderr);
+    assert.match(made.stdout, /^# Migrate "TODO tagger" to Notes 1\.0\.0\n/);
+    assert.match(made.stdout, /"notes\.update" takes different input: "reason" is gone/);
+    assert.ok(made.stdout.includes(tagger.trimEnd()));
+    assert.match(graft("migrate", "tagger.js", "--from", "0.8.0").stderr, /no saved contract of Notes 0\.8\.0\. Saved: 0\.9\.0/);
+    assert.match(graft("migrate").stderr, /graft migrate takes the feature's file/);
+    assert.match(graft("migrate", "tagger.js", "--from").stderr, /--from needs the version/);
+    writeFileSync(join(dir, "contracts", "bad.json"), "{");
+    assert.match(graft("migrate", "tagger.js").stderr, /bad\.json can't be read as JSON.*graft contract/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -16,6 +16,15 @@ def _num(n) -> str:
     return str(int(n)) if float(n).is_integer() else repr(float(n))
 
 
+def current(items: list):
+    """The first one a new feature should use: one that isn't deprecated, if there is any."""
+    return next((x for x in items if not x.get("deprecated")), items[0] if items else None)
+
+
+def _note(x: dict) -> str:
+    return f" **Deprecated:** {x['deprecated']}" if x.get("deprecated") else ""
+
+
 def render_guide(contract: dict, extend: dict | None = None) -> str:
     extending = extend["name"] if extend else None
     app_capabilities = extend["capabilities"] if extend else []
@@ -43,7 +52,7 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
         "ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and "
         f"each sees the changes made before it. Keep them quick: {name} is waiting.\n\n"
         "| Handler | What is about to happen | Can change | Scope |\n| --- | --- | --- | --- |\n"
-        + "\n".join(f"| `before.{h['name']}` | {h['means']} | "
+        + "\n".join(f"| `before.{h['name']}` | {h['means']}{_note(h)} | "
                     f"{render_shape(h['changes']) if h['changes'] else 'nothing (veto only)'} | `{h['scope']}` |"
                     for h in hooks) + "\n"
         if hooks else ""
@@ -117,11 +126,11 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
            + "." if app_secrets else "")
         + f" {extending} refuses a feature that asks for others before your check sees it."
         + "\n\n| Capability | Does | Scope | Effect | Input |\n| --- | --- | --- | --- | --- |\n"
-        + "\n".join(f"| `{c['name']}` | {c['does']} | `{c['scope']}` | {c['effect']} | {render_shape(c['input'])} |"
+        + "\n".join(f"| `{c['name']}` | {c['does']}{_note(c)} | `{c['scope']}` | {c['effect']} | {render_shape(c['input'])} |"
                     for c in app_capabilities) + "\n"
         if app_capabilities else ""
     )
-    example = capabilities[0] if capabilities else None
+    example = current(capabilities)
     if example:
         example_call = f"await graft.{example['name']}({'{ /* … */ }' if example['input'] else ''})"
     else:
@@ -142,8 +151,12 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
         f'// The user must grant each one as "secret:<name>". Remove this line if you use none.\n'
         f'export const secrets = ["{secrets[0]["name"]}"];\n' if secrets else ""
     )
+    example_event = current(host_events)
+    deprecated_rule = (
+        "\n- Don't use anything marked **Deprecated** below: it still works, but goes away in a later version. "
+        "Use what its note says." if any(x.get("deprecated") for x in [*capabilities, *events, *hooks]) else "")
     first_event = (
-        f'\n  "{host_events[0]["name"]}": async (payload) => {{\n    console.log("got", payload);\n  }},\n'
+        f'\n  "{example_event["name"]}": async (payload) => {{\n    console.log("got", payload);\n  }},\n'
         if host_events else ""
     )
     network_rule = (
@@ -152,7 +165,7 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
     )
     approval_mark = " **Needs the user's approval each time.**"
     cap_rows = "\n".join(
-        f"| `graft.{c['name']}` | {c['does']}{approval_mark if c.get('approval') else ''}"
+        f"| `graft.{c['name']}` | {c['does']}{_note(c)}{approval_mark if c.get('approval') else ''}"
         f" | {render_shape(c['input'])} | `{c['scope']}` |" for c in capabilities
     ) or "| — | This surface has no capabilities yet. | | |"
     approved = ", ".join(f"`graft.{c['name']}`" for c in capabilities if c.get("approval"))
@@ -184,7 +197,7 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
     )
     if host_events:
         event_table = "| Event | What it means |\n| --- | --- |\n" + "\n".join(
-            f"| `{e['name']}` | {e['means']} |" for e in host_events)
+            f"| `{e['name']}` | {e['means']}{_note(e)} |" for e in host_events)
     else:
         event_table = "This surface has no app events yet."
     schedule_note = (
@@ -243,7 +256,7 @@ export const on = {{{first_event}}};
 - `console.log` works; output goes to the feature's log.
 - {limits_rule} Keep work small.
 - Your feature acts as the user who installed it, and sees only what they can see.
-- When several features handle the same event, they run one at a time, in install order.
+- When several features handle the same event, they run one at a time, in install order.{deprecated_rule}
 
 ## Capabilities
 

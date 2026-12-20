@@ -75,8 +75,14 @@ command or event handler (section 4); a host may set others per feature.
   Feature commands declare their input with the same shapes (section 3).
 - **Dev mode:** `true` when the host has a developer mode (section 10).
   `GRAFT.md` MUST then say how to try a feature there.
-- **Version:** follows semver. Removing or narrowing a capability is a major
-  change.
+- **Version:** three numbers, like `1.4.0` (semver); anything else MUST be
+  refused when the surface is created. Removing or narrowing a capability is
+  a major change (section 12).
+- **Deprecated:** a capability, event or before hook MAY say
+  `deprecated: "Use transactions.create; this goes in 2.0"`: what to use
+  instead, and when it goes. Anything but a non-empty string MUST be refused.
+  The contract carries it only where it's set, and `GRAFT.md` MUST mark it
+  (section 12).
 
 `GRAFT.md` MUST contain the full contract, the sandbox rules (section 4) and a
 feature template. It is written for coding agents: it must be enough to write a
@@ -199,8 +205,9 @@ Both are kept with the feature.
 ### Restarts
 
 Installed features MUST survive a host restart. The host saves each install
-(id, user, name, origin, hash, the grants as resolved, limits, source and
-install time) in its store, before the install succeeds: if it can't be saved,
+(id, user, name, origin, hash, the grants as resolved, limits, source,
+install time, surface version and what it uses of the contract, section 12)
+in its store, before the install succeeds: if it can't be saved,
 the install fails and nothing is installed. Uninstalling removes it.
 
 - After a restart, `restore()` runs each saved install again with the same id,
@@ -208,6 +215,8 @@ the install fails and nothing is installed. Uninstalling removes it.
 - Every check of install runs again, the policy included, against the surface
   as it is now. One that fails is kept, not run, and tried again at the next
   `restore()`, until the host uninstalls it by id.
+- After a breaking surface version, a feature that no longer fits is kept the
+  same way, and one that fits moves to the new version (section 12).
 - Saved code whose SHA-256 doesn't match its saved `hash` MUST NOT be run.
 - Grants are saved as resolved: `"*"` is saved as the scopes it covered, so a
   scope added to the surface later is never granted by a restore.
@@ -255,9 +264,10 @@ JSON: Node writes them as `null`, as `JSON.stringify` does, and Python refuses
 them as an internal error. Capabilities SHOULD NOT return them.
 
 **Audit.** Every call, including refused ones, produces an entry:
-`{ at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }`,
+`{ at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, detail?, approval? }`,
 where `featureHash` is the feature's `hash`, so every entry says which code
-ran, and `approval` names the approval a call asked for or used. `at` is the
+ran, `surfaceVersion` is the surface version it was installed for, `deprecated`
+is `true` when the capability is deprecated (section 12), and `approval` names the approval a call asked for or used. `at` is the
 surface's clock (`now`), the same one features read. Field sizes MUST be
 bounded.
 
@@ -513,9 +523,18 @@ these mistakes, introduced on purpose, fails at least one case:
   uninstalls that aren't audit entries, or are when there's no Graft's own
   surface, on `restore()`, or for an install that failed section 5's own
   checks; install entries without each check's answer, with a refusal
-  counted as ok, or whose grant drops `"*"`; a capability named `graft.…`.
+  counted as ok, or whose grant drops `"*"`; a capability named `graft.…`;
+- versions (section 12) that `restore()` never compares, or compares by the
+  first number before 1.0; a feature that no longer fits but runs, an error
+  that doesn't name `graft migrate`, or one that fits and isn't moved; an
+  input or a hook's changes that narrowed and count as fitting, or only
+  widened and don't; deprecated calls refused, or not marked in the contract,
+  `GRAFT.md`, the audit log or `graft try`; a template that uses a
+  deprecated capability; a brief against another app's contract, the wrong
+  version, or without its deprecation notes or what's new; a request without
+  its version, or with steps from a run that failed.
 
-The Python SDK keeps 138 such broken copies as a standing test
+The Python SDK keeps 172 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -626,7 +645,7 @@ The server MUST:
   supports it (otherwise the latest it supports; at least `2025-06-18`),
   `capabilities: { tools: {} }` and `serverInfo.name` `"graft"`; answer `ping`
   with `{}`; never answer a notification, nor act on one;
-- list exactly three tools in `tools/list`, each with an input schema:
+- list exactly four tools in `tools/list`, each with an input schema:
   - `guide` `{}`: the host's `GRAFT.md`, as text;
   - `try` `{ code?, args? }`: `graft try` with `code` as the feature's source
     and `args` as what follows the file on the command line. The result is the
@@ -638,6 +657,8 @@ The server MUST:
     whole and ends with a note of how many more there are; anything else
     becomes the start of its JSON text. Either way, the note says how to ask
     for less;
+  - `migrate` `{ code, from? }`: the migration brief for the feature's code
+    (section 12), as text and as `structuredContent`. It changes nothing;
   - `request_install` `{ code, grant?, why? }`: install the feature on a
     developer-mode surface for the sample user with `grant` (default `["*"]`)
     to check it, then hand the host's `save` the request below. It MUST NOT
@@ -664,15 +685,21 @@ tried with:
   "events": ["note.saved"],
   "network": [],
   "secrets": [],
-  "why": "Lists my TODOs."
+  "why": "Lists my TODOs.",
+  "surfaceVersion": "1.0.0",
+  "tried": ["Show my TODOs"]
 }
 ```
 
-`file` is the feature's name in lowercase words joined by dashes. The request
+`file` is the feature's name in lowercase words joined by dashes.
+`surfaceVersion` is the version it was checked on, and `tried` the `args` of
+the last `try` of exactly this code, in this server's life, that ran steps and
+passed (`null` if none did); both are for migrating it later. The request
 also comes as Markdown for the person: each scope with the calls it allows,
 their effect and whether each asks first, what the feature adds, and the
-code's hash. The command line saves both, with the code, in `graft-requests/`
-next to the host's `graft.dev.js`, replacing an earlier request for the same
+code's hash, version and steps. It tells the person to install it under its
+name, so its storage carries over to later versions. The command line saves
+both, with the code, in `graft-requests/` next to the host's `graft.dev.js`, replacing an earlier request for the same
 feature, and the person installs it the host's usual way, or deletes it.
 
 ## 11. Graft's own surface
@@ -698,7 +725,8 @@ its `install`, as `user`.
 The surface MUST be named `Graft`, and offer:
 - `features.list` `{ user: string }`, scope `features:read`, effect `read`:
   the features installed on the app for that user, oldest first, each
-  `{ id, name, hash, origin, grant, installedAt }`, `grant` sorted;
+  `{ id, name, hash, origin, surfaceVersion, grant, installedAt }`, `grant`
+  sorted;
 - the before hook `feature.install`, scope `features:check`, with no
   `changes`;
 - the event `audit.written`.
@@ -762,8 +790,8 @@ queued for `audit.written` like any other, when:
   `outcome` `uninstalled`, `ok` true).
 
 Besides the usual `at` (the surface's clock), `user`, `feature` (its name;
-`null` for a kept install that had no name), `featureId`, `featureHash` and
-`ms`, each carries `origin` as the person installing it gave it (unchecked)
+`null` for a kept install that had no name), `featureId`, `featureHash`,
+`surfaceVersion` and `ms`, each carries `origin` as the person installing it gave it (unchecked)
 or `null`, and `grant`, sorted, as in the check's payload (`"*"` first when
 granted). An install or refusal also carries `checks`: each check's answer,
 in order, as `{ feature, ok, veto?, error? }`, so a refusal shows every
@@ -779,6 +807,7 @@ For example:
   "feature": "Loan reconcile",
   "featureId": null,
   "featureHash": "sha256:…",
+  "surfaceVersion": "1.0.0",
   "capability": "graft.install",
   "ok": false,
   "ms": 4,
@@ -824,6 +853,102 @@ them in `needs` and audit entries name them, and a feature installed with
 since the app refuses others before any check runs. Over MCP, the tool descriptions say the server is
 already on Graft's surface, and `request_install`'s Markdown says the
 feature goes in "Graft's own surface on <app>, as an extension".
+
+## 12. Versions
+
+A host changes its surface without silently breaking the features its users
+installed. The host does the bookkeeping: a feature declares nothing about
+versions.
+
+**The breaking part** of a version is its first number, or its first two
+before 1.0 (`0.3` of `0.3.2`), as in semver. Two versions whose breaking
+parts differ are a breaking change, in either direction.
+
+### What an install records
+
+Each install records the surface's `version` as `surfaceVersion`, and what
+the feature uses of the contract: the scope and input shape of each capability
+in its `needs`, and the scope and `changes` of each before hook it handles.
+`surfaceVersion` shows on the installed feature, in `features.list`
+(section 11) and in every audit entry (section 6).
+
+### Deprecations
+
+A deprecated capability, event or before hook works as before. `GRAFT.md` MUST
+mark it with its note and tell authors not to use it, and the feature
+template MUST use one that isn't deprecated when there is one. An audit entry
+for a call to a deprecated capability carries `deprecated: true`, so the
+owner sees who still depends on it; `graft try`'s report gives the note.
+
+### After a breaking version
+
+`restore()` compares each install's `surfaceVersion` with the surface's. When
+the breaking part differs, the host MUST check that the feature still fits,
+before section 5's own checks:
+- each capability, event, before hook, network domain and secret it uses
+  still exists;
+- each capability takes any input that fit the recorded shape: no field gone,
+  none of another type (`any` takes every type), none newly required;
+- each before hook still lets it change every field it could, with the same
+  type;
+- each scope is the recorded one, or one the install was already granted.
+
+If it fits, it runs, and its record moves to the new version and what it uses
+of that. If it doesn't, it MUST be kept and not run, as for any failed check,
+with an error that names both versions, everything that is gone or changed,
+and `graft migrate`. Its record stays as it was, so it runs again if the host
+goes back.
+
+Otherwise nothing is compared: section 5's checks apply, and the recorded
+version stays the one the feature was installed for. A record with no
+`surfaceVersion`, from a host that didn't save it, passes section 5's checks
+and is then given the current one. A new install has nothing recorded to
+compare with, so it gets section 5's checks only.
+
+The check reads the code's declarations, not its calls: a feature that never
+passes a removed optional field is refused too. Its brief says that code whose
+calls already fit can stay the same: installing it again records the new
+version. The host can't see a change of meaning: a field that keeps its
+name and type, and now holds cents instead of dollars, passes. Such a change
+SHOULD rename the capability or the field.
+
+### Migrating a feature
+
+The host saves its contract for each version it releases, as the JSON of
+section 2. The command line prints it (`graft contract >
+contracts/1.4.0.json`) and reads every JSON file in `contracts/`, next to the
+host's `graft.dev.js`.
+
+`graft migrate <feature.js> [--from 1.4.0]` (over MCP, `migrate`) writes a
+**brief** for an agent. It MUST NOT install or change anything. It compares
+two contracts of this surface (by name): the current one, and the one the
+feature was written for, which is, in order:
+1. the version given with `--from`;
+2. the `surfaceVersion` of the saved install request with the same hash;
+3. the newest saved version with another breaking part, and older than the
+   current one;
+4. the newest saved older version.
+
+With no such contract, or code that doesn't load, it fails, naming the fix.
+The brief is Markdown, and as JSON
+`{ name, hash, from, to, fits, problems, changed, tried, markdown }`. It MUST
+say:
+- both versions, why it compares with that one, and whether the feature still
+  fits, with the problems as `restore()` words them;
+- each thing the feature uses that is gone, changed or newly deprecated, as it
+  was and as it is, with its deprecation note;
+- what's new in the current version, and that other things changed;
+- what to do: change only what's needed, or nothing if its calls already fit;
+  keep the feature's `name`, its
+  commands and what it stores; look for changed units; try it; ask a person
+  to install it;
+- the steps saved with its install request (`tried`), if any, as a
+  `graft try` line, and its commands and events;
+- its code, and the code's hash.
+
+The agent then edits the code, runs `graft try`, and requests an install
+(section 10). A person approves it, installs it under the same name, and
+uninstalls the old one.
 
 ## Changes in 0.3
 
@@ -888,6 +1013,12 @@ starts from GRAFT.md alone has built an Actual feature on each.
   refused installs and uninstalls are audit entries too (`graft.install`,
   `graft.uninstall`, with origin, grant, outcome and each check's answer),
   and capability names starting with `graft.` are reserved.
+- **Versions:** installs record the surface's version and what they use of it;
+  capabilities, events and before hooks may be `deprecated`; after a breaking
+  version `restore()` runs the features that still fit and keeps the rest,
+  naming `graft migrate`, which briefs an agent from saved contracts
+  (section 12). A surface's `version` must now be three numbers. `graft mcp`
+  gained `migrate`, and install requests `surfaceVersion` and `tried`.
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -921,8 +1052,12 @@ run one at a time in install order.
 
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.
-- Surface versioning and deprecation in the contract, plus automated feature
-  migration.
+- **Updating an installed feature:** a person installs the new version under
+  the same name and uninstalls the old one by hand. One step for both, with a
+  way back, is SHARING.md's update. Until then both can run at once, on the
+  same storage.
+- **Running a migration unattended:** `graft migrate` writes the brief; a host
+  or person hands it to an agent.
 - Remote surfaces: the contract served over HTTP, and features that run
   outside the host's process. Developer mode is already served over MCP
   (section 10).

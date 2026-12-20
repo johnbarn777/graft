@@ -113,6 +113,11 @@ person approves it or deletes it.
   with the hash of the code that made it.
 - **Still there after a restart.** Installs are saved in your store; call
   `await s.restore()` at startup and each runs again, its grants checked again.
+- **Change your API without breaking them.** Mark something `deprecated` and
+  the audit log shows who still uses it. After a breaking `version`,
+  `restore()` runs the features that still fit and keeps the rest, unrun.
+  Save each version's contract (`npx graft contract > contracts/1.0.0.json`),
+  and `npx graft migrate feature.js` writes what an agent needs to update one.
 - **Extensible the same way.** Pass `extensions: { user: "admin" }` and
   `s.extensions` is Graft's own surface: install features there that check
   every install before it happens or ship the audit log (installs, refusals

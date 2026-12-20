@@ -48,6 +48,7 @@
               "user": "u",
               "hash": "sha256:09ae05dde79979078ffddf5a7978b8208f0065f82bac07f7fda49042ab1b8a95",
               "origin": "https://example.com/add.js",
+              "surfaceVersion": "0.1.0",
               "grant": [
                 "notes"
               ]

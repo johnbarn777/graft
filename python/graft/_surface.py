@@ -23,6 +23,7 @@ from ._sandbox import Sandbox
 from ._shape import (
     check_shape, command_input_problem, command_problem, forbidden_key, parse_input, render_shape, validate_shape,
 )
+from ._versions import breaking_part, unfit, uses_of, version_problem
 
 SPEC = "graft/0.3"
 DEFAULT_LIMITS = {"ms": 5000, "memory_mb": 32, "calls": 1000}
@@ -61,9 +62,12 @@ def surface(**spec) -> "Surface":
     surface(
         name="Notes",                      # your app's name
         about="...",                       # a sentence or two for feature authors
-        version="1.0.0",
+        version="1.0.0",                   # semver. Change the first number when you remove or narrow something:
+                                           # restore() then runs only the features that still fit, keeps the rest
         capabilities={"notes.list": {"does": "...", "scope": "notes:read", "input": {...}, "run": fn,
                                      "effect": "read"}},   # read, write (the default) or destructive
+                                             # "deprecated": "Use ... instead" on a capability, event or hook:
+                                             # it still works, and GRAFT.md and the audit log say so
         events={"note.saved": "A note was saved. Payload: { id }"},
         before={"note.delete": {"means": "...", "scope": "notes:write", "changes": {...}}},
                                              # actions features may stop or change first: call before() and
@@ -123,6 +127,9 @@ class Surface:
         self.time_zone = time_zone
         if not name:
             raise GraftError("A surface needs a name: surface(name=\"My app\", ...)")
+        unversioned = version_problem(version)
+        if unversioned:
+            raise GraftError(f"{name}'s {unversioned}")
         capabilities = dict(capabilities or {})
         events = dict(events or {})
         network = list(network or [])
@@ -140,6 +147,7 @@ class Surface:
                 raise GraftError(f'Capability "{key}" needs a one-sentence "does" description')
             if cap.get("effect") is not None and cap["effect"] not in EFFECTS:
                 raise GraftError(f'Capability "{key}" effect should be "read", "write" or "destructive"')
+            _check_deprecated(f'Capability "{key}"', cap)
             try:
                 validate_shape(cap.get("input") or {}, f'Capability "{key}"')
             except ValueError as error:
@@ -150,11 +158,18 @@ class Surface:
         self.approval_effects = list(dict.fromkeys(approve))
         self._approvals: dict[str, dict] = {}
         self._next_approval = 1
-        for event in events:
+        self._event_notes = {}
+        for event, means in list(events.items()):
             if event.startswith(RESERVED_EVENT_PREFIX):
                 raise GraftError(f'"{RESERVED_EVENT_PREFIX}" events are built in; rename event "{event}"')
             if event.startswith(BEFORE_PREFIX):
                 raise GraftError(f'"{BEFORE_PREFIX}" names are for hooks; declare "{event[len(BEFORE_PREFIX):]}" in before, not events')
+            if isinstance(means, dict):
+                if not isinstance(means.get("means"), str) or not means["means"]:
+                    raise GraftError(f'Event "{event}" needs a "means" sentence: what happened, and its payload')
+                _check_deprecated(f'Event "{event}"', means)
+                events[event] = means["means"]
+                self._event_notes[event] = means.get("deprecated")
         self.hooks = {}
         for key, hook in dict(before or {}).items():
             if not isinstance(key, str) or not _NAME.fullmatch(key):
@@ -163,13 +178,15 @@ class Surface:
                 raise GraftError(f'Before hook "{key}" needs a "means" sentence: what is about to happen, and its payload')
             if hook.get("scope") is not None and (not isinstance(hook["scope"], str) or not hook["scope"]):
                 raise GraftError(f'Before hook "{key}" scope should be a string, like "transactions:write"')
+            _check_deprecated(f'Before hook "{key}"', hook)
             if hook.get("changes") is not None:
                 try:
                     validate_shape(hook["changes"], f'Before hook "{key}" changes')
                 except ValueError as error:
                     raise GraftError(str(error)) from None
             self.hooks[key] = {"means": hook["means"], "scope": hook.get("scope") or f"{BEFORE_PREFIX}{key}",
-                               "changes": dict(hook["changes"]) if hook.get("changes") else None}
+                               "changes": dict(hook["changes"]) if hook.get("changes") else None,
+                               **_deprecation(hook)}
         for pattern in network:
             if not is_host_pattern(pattern):
                 raise GraftError(f'network entry "{pattern}" should be a domain like "api.example.com" or "*.example.com"')
@@ -247,11 +264,13 @@ class Surface:
             "version": self.version,
             "capabilities": [
                 {"name": k, "does": c["does"], "scope": _scope_of(k, c), "input": c.get("input") or {},
-                 "effect": _effect_of(c), "approval": _effect_of(c) in self.approval_effects}
+                 "effect": _effect_of(c), "approval": _effect_of(c) in self.approval_effects,
+                 **_deprecation(c)}
                 for k, c in self.capabilities.items()
             ],
-            "events": [{"name": k, "means": v} for k, v in self.all_events.items()],
-            "before": [{"name": k, "means": h["means"], "scope": h["scope"], "changes": h["changes"]}
+            "events": [{"name": k, "means": v, **_deprecation({"deprecated": self._event_notes.get(k)})}
+                       for k, v in self.all_events.items()],
+            "before": [{"name": k, "means": h["means"], "scope": h["scope"], "changes": h["changes"], **_deprecation(h)}
                        for k, h in self.hooks.items()],
             "builtins": [{"name": k, "does": b["does"], "input": b["input"]} for k, b in self.builtins.items()],
             "network": list(self.network),
@@ -376,7 +395,9 @@ class Surface:
         """Run again every feature installed before the host restarted, with the same id, code and
         grants. Call it once at startup, after creating the surface. Each one goes through install's
         checks again, the policy included: one that fails is kept and tried again at the next
-        restore, until you uninstall(id) it.
+        restore, until you uninstall(id) it. After a breaking surface version, so is one that no
+        longer fits: its error says what changed and to run `graft migrate`. One that still fits
+        moves to the new version.
 
         Returns [{"id", "name", "user", "ok", "error"?}]."""
         records = []
@@ -423,8 +444,8 @@ class Surface:
         elif gone:
             r = gone[0]
             self._audit_install("uninstall", started, user=r.get("user"), name=r.get("name"), id=id,
-                                hash=r.get("hash"), origin=r.get("origin"), grant=sorted(r.get("grant") or []),
-                                outcome="uninstalled")
+                                hash=r.get("hash"), version=r.get("surfaceVersion"), origin=r.get("origin"),
+                                grant=sorted(r.get("grant") or []), outcome="uninstalled")
 
     async def install(self, source: str, *, user: str, grant=(), name: str | None = None, origin: str | None = None,
                       limits=None) -> "Feature":
@@ -482,8 +503,17 @@ class Surface:
             raise GraftError(str(error)) from None
 
         shape = None
+        installed_for = (record or {}).get("surfaceVersion")
+        moved = record is not None and (not installed_for or breaking_part(installed_for) != breaking_part(self.version))
         try:
             shape = sandbox.describe()
+            if moved and installed_for:
+                gone = unfit(shape, record.get("uses") or {}, self.contract, granted)
+                if gone:
+                    raise GraftError(f"was installed for {self.name} {installed_for}, and {self.version} changed what "
+                                     f"it uses: {'; '.join(gone)}. It's kept, but not running. Run graft migrate on "
+                                     "its code for what an agent needs to update it, install the new version, and "
+                                     f'remove this one with uninstall("{record["id"]}")')
             for need in shape["needs"]:
                 cap = self.capabilities.get(need)
                 if cap is None:
@@ -554,10 +584,11 @@ class Surface:
             if vetoed:
                 sandbox.dispose()
                 error = f'{label} wasn\'t installed: the "{vetoed["feature"]}" extension refused it: {vetoed["reason"]}'
-                self._audit_install("install", started, user=user, name=label, id=None, hash=hash, origin=kept,
-                                    grant=payload["grant"], outcome="refused", checks=checks, error=error)
+                self._audit_install("install", started, user=user, name=label, id=None, hash=hash,
+                                    version=self.version, origin=kept, grant=payload["grant"], outcome="refused", checks=checks, error=error)
                 raise GraftError(error)
         installed_at = (record or {}).get("at") or _now_iso()
+        made = {"surfaceVersion": self.version, "uses": uses_of(self.contract, shape)}
         if record is None:
             ids = []
 
@@ -566,7 +597,7 @@ class Surface:
                 ids.append(f"f{highest + 1}")
                 self._next_id = highest + 2
                 return [*records, {"id": ids[0], "user": user, "name": name, "origin": kept, "hash": hash,
-                                   "grant": list(granted), "limits": limits, "source": source, "at": installed_at}]
+                                   "grant": list(granted), "limits": limits, "source": source, "at": installed_at, **made}]
 
             try:
                 await self._update_installs(add)
@@ -578,14 +609,24 @@ class Surface:
         else:
             id = record["id"]
             self._next_id = max(self._next_id, _id_number(id) + 1)
+            if moved:
+                try:
+                    await self._update_installs(lambda records: [{**r, **made} if r.get("id") == id else r
+                                                                 for r in records])
+                except Exception as error:
+                    sandbox.dispose()
+                    label = name or shape.get("name") or "Feature"
+                    raise GraftError(f"{label} fits {self.name} {self.version}, but that couldn't be saved, so it "
+                                     f"isn't running: {error}") from None
+        surface_version = self.version if moved or record is None else installed_for
         feature = Feature(surface=self, sandbox=sandbox, user=user, grant=granted, shape=shape, name=name,
                           source=source, storage_key=storage_key, id=id, hash=hash, origin=kept,
-                          installed_at=installed_at)
+                          installed_at=installed_at, surface_version=surface_version)
         holder.append(feature)
         self._features.append(feature)
         if record is None:
-            self._audit_install("install", started, user=user, name=feature.name, id=id, hash=hash, origin=kept,
-                                grant=sorted([*(["*"] if "*" in grant else []), *granted]), outcome="installed",
+            self._audit_install("install", started, user=user, name=feature.name, id=id, hash=hash,
+                                version=surface_version, origin=kept, grant=sorted([*(["*"] if "*" in grant else []), *granted]), outcome="installed",
                                 checks=checks or [])
         scheduled = any(event in TIME_EVENTS for event in feature.on)
         _, periods = clock_of(self.now(), await self._zone_of(user)) if scheduled else (None, None)
@@ -855,7 +896,7 @@ class Surface:
     async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None) -> str:
         started = time.perf_counter()
         entry = {"at": iso_utc(self.now()), "user": feature.user, "feature": feature.name, "feature_id": feature.id,
-                 "feature_hash": feature.hash,
+                 "feature_hash": feature.hash, "surface_version": feature.surface_version,
                  "capability": _clip(capability, 100), "ok": False, "ms": 0}
         try:
             if refusal:
@@ -869,6 +910,8 @@ class Surface:
                 raise Refusal(f'{self.name} has no capability "{_clip(capability, 100)}"')
             if capability not in feature.needs:
                 raise Refusal(f'Add "{capability}" to this feature\'s needs to use it')
+            if cap.get("deprecated"):
+                entry["deprecated"] = True
             scope = _scope_of(capability, cap)
             if scope not in feature.grant:
                 raise Refusal(f'"{capability}" requires the "{scope}" scope, which wasn\'t granted')
@@ -910,7 +953,7 @@ class Surface:
                 pass
         self._export_audit(entry)
 
-    def _audit_install(self, action, started, *, user, name, id, hash, origin, grant, outcome, checks=None,
+    def _audit_install(self, action, started, *, user, name, id, hash, version, origin, grant, outcome, checks=None,
                        error=None):
         """With Graft's own surface, installs, refused installs and uninstalls are audit entries too, so they
         reach the host's audit log and the extensions that export it. `capability` is graft.install or
@@ -918,7 +961,7 @@ class Surface:
         if self.extensions is None:
             return
         entry = {"at": iso_utc(self.now()), "user": user, "feature": name, "feature_id": id, "feature_hash": hash,
-                 "capability": f"graft.{action}", "ok": outcome != "refused",
+                 "surface_version": version, "capability": f"graft.{action}", "ok": outcome != "refused",
                  "ms": round((time.perf_counter() - started) * 1000), "outcome": outcome, "origin": origin,
                  "grant": grant}
         if checks is not None:
@@ -930,7 +973,7 @@ class Surface:
 
     def _audit_uninstall(self, feature: "Feature", started):
         self._audit_install("uninstall", started, user=feature.user, name=feature.name, id=feature.id,
-                            hash=feature.hash, origin=feature.origin, grant=sorted(feature.grant),
+                            hash=feature.hash, version=feature.surface_version, origin=feature.origin, grant=sorted(feature.grant),
                             outcome="uninstalled")
 
     async def _builtin(self, feature: "Feature", name: str, value, entry: dict):
@@ -979,10 +1022,12 @@ class Surface:
 
 class Feature:
     def __init__(self, *, surface, sandbox, user, grant, shape, name, source, storage_key, id, hash, origin,
-                 installed_at=None):
+                 installed_at=None, surface_version=None):
         self._source = source
         self.hash = hash  # "sha256:<hex>" of the source: which code this is
         self.origin = origin  # where the code came from, as the host recorded it at install, or None
+        # The surface version it was installed for, or moved to by restore() because it still fits.
+        self.surface_version = surface_version
         self.surface = surface
         self.sandbox = sandbox
         self.storage_key = storage_key
@@ -1162,6 +1207,17 @@ def _result_json(result) -> str:
 
 def _schedule_key(storage_key: str, event: str) -> str:
     return to_json(["schedule", *json.loads(storage_key), event])
+
+
+def _check_deprecated(label: str, item: dict):
+    note = item.get("deprecated")
+    if note is not None and (not isinstance(note, str) or not note.strip()):
+        raise GraftError(f'{label} deprecated should say what to use instead and when it goes, like '
+                         '"Use transactions.create; this goes in 2.0"')
+
+
+def _deprecation(item: dict) -> dict:
+    return {"deprecated": item["deprecated"]} if item.get("deprecated") else {}
 
 
 def _scope_of(name: str, cap: dict) -> str:

@@ -37,6 +37,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/devmode.json` | Section 10, Developer mode: `graft try` on the surface `devMode` returns, steps in order, the report |
 | `cases/mcp.json` | Section 10, Over MCP: `graft mcp`'s tools, the request `request_install` saves without installing, JSON-RPC errors |
 | `cases/extensions.json` | Section 11, Graft's own surface: extensions that check installs and receive the audit log |
+| `cases/versions.json` | Section 12, Versions: the version each install records, deprecations, `restore()` after a breaking version, the migration brief |
 
 ## A case file
 
@@ -64,7 +65,8 @@ warning, not a failure.
 | Key | Meaning |
 | --- | --- |
 | `name` | Surface name. Default `"Test"`. |
-| `capabilities` | `{ "<name>": { scope, input?, does?, effect?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional. |
+| `version` | The surface version. Default: the SDK's. |
+| `capabilities` | `{ "<name>": { scope, input?, does?, effect?, deprecated?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional. |
 | `events` | `{ "<event>": "description" }` |
 | `before` | `{ "<action>": { means, scope?, changes? } }`, the before hooks, as the SDK takes them. |
 | `network` | The surface's domain allowlist. |
@@ -122,14 +124,14 @@ the alias given in `install`.
 | Step | Meaning |
 | --- | --- |
 | `install: alias, source, user?, grant?, name?, origin?, limits?` | Install a feature. `source` is a string or an array of lines. `user` defaults to `"u"`. |
-| `installed: alias` | The feature as `{ id, name, user, hash, origin }`, with `id` as its alias; check it with `expect.result` or `resultMatches`. Audit entries are matched with the spec's field names (`featureHash`), in every SDK. |
+| `installed: alias` | The feature as `{ id, name, user, hash, origin, surfaceVersion, grant }`, with `id` as its alias; check it with `expect.result` or `resultMatches`. Audit entries are matched with the spec's field names (`featureHash`), in every SDK. |
 | `run: alias, command, input?` | Run a command. |
 | `commands: user` | List the commands the host offers that user, as `{ feature: alias, command, does, input }`. Check them with `expect.result`. |
 | `before: action, user?, payload?` | Ask the user's features before an action. The result is `{ payload, vetoed, deliveries }`, with features named by alias; check it with `expect.result`, `resultMatches` or `error`. `user: null` leaves the user out. |
 | `secret: { user?, name, value }` | Store a user's secret value (`null` removes it). `user` defaults to `"u"`. |
 | `secrets: user` | List the surface's secrets for that user, as `{ name, does, domain, stored }`. |
 | `uninstall: alias` | Uninstall by id on the surface (`uninstall(id)`), so it works on a feature a restore kept but didn't run. |
-| `restore: true` | Call `restore()`. The result is a list of `{ feature, ok, error? }`, with `feature` as the alias given at install; check it with `expect.result` or `resultMatches`. Restored features can then be run by their alias. |
+| `restore: true` | Call `restore()`. The result is a list of `{ feature, ok, error? }`, with `feature` as the alias given at install; check it with `expect.result` or `resultMatches`. `expect.restoreErrors` maps an alias to words its error must contain: the feature must have been kept. Restored features can then be run by their alias. |
 | `approvals: user \| true` | List approvals for that user (`true`: everyone's), in the spec's field names. Ids read `#1`, `#2`… in the order the approvals were asked for, in every SDK, and audit entries' `approval` uses the same names. |
 | `approve: "#n"`, `deny: "#n"` | Answer an approval. The result is the approval as listed. |
 | `emit: event, user?, payload?` | `expect.deliveries` lists the deliveries. |
@@ -147,11 +149,13 @@ the alias given in `install`.
 | `contract: true` | The contract as JSON; check it with `expect.result` or `resultMatches`. |
 | `try: source \| null, args?` | Run `graft try` programmatically on the surface: the SDK's own runner with `args` (what follows the file on the command line). The result is the report (SPEC section 10); check it with `resultMatches`, or `error` when the arguments or `devMode` are wrong. `null` lists the host's steps and sample data. |
 | `new: "file.js"` | Make the feature `graft new file.js` would write, then try it with the arguments graft new suggests. The result is `{ name, args, report }`. |
-| `mcp: message, includes?` | Send one line to the SDK's MCP server for the surface (`graft mcp` without stdio): the message as JSON, or a string sent as it is. In `params.arguments.code`, a list of lines is joined with newlines first. The result is the response, or `null` when there's none. `includes` lists words the text must contain, case-insensitive: the tool result's text, or the error's message. |
+| `mcp: message, includes?` | Send one line to the SDK's MCP server for the surface (`graft mcp` without stdio; one server per surface until a restart, reading the contracts saved by `release` and the requests so far): the message as JSON, or a string sent as it is. In `params.arguments.code`, a list of lines is joined with newlines first. The result is the response, or `null` when there's none. `includes` lists words the text must contain, case-insensitive: the tool result's text, or the error's message. |
+| `release: true` | Save the surface's contract as it is now, as a host does for each version it releases. |
+| `migrate: source, from?, includes?` | The migration brief for this code, from the contracts saved by `release` and the requests so far. The result is the brief; check it with `expect`. `includes` lists words its Markdown must contain. |
 | `requests: true, includes?` | What `request_install` handed the host's `save` so far, in the case: a list of `{ slug, source, request, markdown }`. `includes` lists words the Markdown must contain. |
 | `flush: true` | Wait for `flush()`: every audit entry so far has reached the extensions. |
 
-A step with `extensions: true` acts on Graft's own surface (`app.extensions`) instead of the app's: `install`, `secret`, `mark`, `audit`, `describe`, `contract`, `try` and `mcp`. A feature installed there is then run by its alias like any other.
+A step with `extensions: true` acts on Graft's own surface (`app.extensions`) instead of the app's: `install`, `secret`, `mark`, `audit`, `describe`, `contract`, `try`, `mcp`, `release` and `migrate`. A feature installed there is then run by its alias like any other.
 
 **Expectations**
 

@@ -302,11 +302,29 @@ test("install audit: a feature uninstalling itself, or one kept by restore, is o
   await f.uninstall();
   const uninstalls = () => s.auditLog.filter((e) => e.capability === "graft.uninstall");
   assert.equal(uninstalls().length, 1);
-  assert.deepEqual({ ...uninstalls()[0], at: 0, ms: 0 }, { at: 0, user: "u", feature: "Hi", featureId: f.id, featureHash: f.hash, capability: "graft.uninstall", ok: true, ms: 0, outcome: "uninstalled", origin: null, grant: ["x"] });
+  assert.deepEqual({ ...uninstalls()[0], at: 0, ms: 0 }, { at: 0, user: "u", feature: "Hi", featureId: f.id, featureHash: f.hash, surfaceVersion: "0.1.0", capability: "graft.uninstall", ok: true, ms: 0, outcome: "uninstalled", origin: null, grant: ["x"] });
 
   const g = await s.install('export const needs = ["x.read"]; export const commands = { hi: () => "hi" };', { user: "u", grant: ["x"], name: "Kept" });
   const later = make({ canGrant: () => false });
   assert.equal((await later.restore())[0].ok, false);
   await later.uninstall(g.id);
   assert.deepEqual(later.auditLog.map((e) => [e.capability, e.feature, e.featureId, e.featureHash, e.grant]), [["graft.uninstall", "Kept", g.id, g.hash, ["x"]]]);
+});
+
+test("versions: an install saved by a host that didn't record versions runs if it passes install's checks, and is stamped", async () => {
+  const store = new Map();
+  const make = (version, input) => surface({ name: "Test", version, capabilities: { "x.read": { does: "Reads x.", scope: "x", input, run: () => 1 } }, store });
+  const f = await make("1.0.0", { a: "string?" }).install('export const needs = ["x.read"]; export const commands = { hi: () => graft.x.read({}) };', { user: "u", grant: ["x"] });
+  assert.equal(f.surfaceVersion, "1.0.0");
+  const [key] = [...store.keys()].filter((k) => k.includes("installs"));
+  const strip = (r) => { const { surfaceVersion, uses, ...old } = r; return old; };
+  store.set(key, JSON.stringify(JSON.parse(store.get(key)).map(strip)));
+
+  const two = make("2.0.0", { b: "string?" });
+  assert.deepEqual((await two.restore()).map((r) => r.ok), [true]);
+  assert.equal(two.features("u")[0].surfaceVersion, "2.0.0");
+  const [saved] = JSON.parse(store.get(key));
+  assert.deepEqual([saved.surfaceVersion, saved.uses], ["2.0.0", { capabilities: { "x.read": { scope: "x", input: { b: "string?" } } }, before: {} }]);
+  const [kept] = await make("3.0.0", {}).restore();
+  assert.match(kept.error, /installed for Test 2\.0\.0.*"b" is gone.*graft migrate.*uninstall\("f1"\)/);
 });

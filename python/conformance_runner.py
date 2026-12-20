@@ -68,7 +68,8 @@ def capability(definition, shared):
         raise Exception(f"conformance runner: unknown behavior {json.dumps(b)}")
 
     return {"does": definition.get("does", "A test capability."), "scope": definition.get("scope"),
-            "input": definition.get("input"), "effect": definition.get("effect"), "run": run}
+            "input": definition.get("input"), "effect": definition.get("effect"), "run": run,
+            **({"deprecated": definition["deprecated"]} if "deprecated" in definition else {})}
 
 
 def policy_check(policy, user, scope):
@@ -267,6 +268,7 @@ async def run_case(c, make_surface=graft.surface):
     def build(own_store=None, own_secret_store=None, dev=True):
         return make_surface(
             name=d.get("name", "Test"),
+            **({"version": d["version"]} if "version" in d else {}),
             capabilities={k: capability(v, shared) for k, v in d.get("capabilities", {}).items()},
             events=d.get("events", {}),
             before=d.get("before", {}),
@@ -336,6 +338,16 @@ async def run_case(c, make_surface=graft.surface):
                          "markdown": made["markdown"]})
         return f"graft-requests/{made['slug']}.md"
 
+    contracts = []
+    servers = {}
+
+    def server_for(host):
+        """One server per surface, as one graft mcp process serves one, so it remembers what it tried."""
+        if id(host) not in servers:
+            mcp = importlib.import_module(package + "._mcp")
+            servers[id(host)] = mcp.mcp_server(host, save, lambda: contracts, lambda: [r["request"] for r in requests])
+        return servers[id(host)]
+
     def mcp_line(message):
         if isinstance(message, str):
             return message
@@ -373,7 +385,7 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "installed":
                 f = features.get(step["installed"])
                 value = f and {"id": alias(f.id), "name": f.name, "user": f.user, "hash": f.hash, "origin": f.origin,
-                               "grant": sorted(f.grant)}
+                               "surfaceVersion": f.surface_version, "grant": sorted(f.grant)}
                 problem = check_outcome(expect, {"value": value})
             elif kind == "run":
                 problem = check_outcome(expect, await attempt(lambda: features[step["run"]].run(step["command"], step.get("input", {}))))
@@ -406,7 +418,12 @@ async def run_case(c, make_surface=graft.surface):
                             features[alias(r["id"])] = found
                     return [{"feature": alias(r["id"]), "ok": r["ok"], **({"error": r["error"]} if r.get("error") else {})}
                             for r in results]
-                problem = check_outcome(expect, await attempt(restore))
+                outcome = await attempt(restore)
+                problem = check_outcome(expect, outcome)
+                for f, words in ((expect or {}).get("restoreErrors") or {}).items():
+                    error = next((r["error"] for r in outcome.get("value") or [] if r["feature"] == f and not r["ok"]), None)
+                    problem = problem or (missing_text(words, error) if error is not None else
+                                          f'"{f}" should have been kept with an error: {_show(outcome.get("value"))}')
             elif kind == "emit":
                 async def emit():
                     return deliveries(await s.emit(step["emit"], step.get("payload", {}), user=step.get("user")))
@@ -498,9 +515,17 @@ async def run_case(c, make_surface=graft.surface):
                     return {"name": m["name"], "args": m["args"], "report": await devmode.try_feature(s, m["source"], m["args"])}
                 problem = check_outcome(step.get("expect"), await attempt(made))
             elif kind == "mcp":
-                mcp = importlib.import_module(package + "._mcp")
-                outcome = await attempt(lambda: mcp.mcp_server(at, save).handle(mcp_line(step["mcp"])))
+                outcome = await attempt(lambda: server_for(at).handle(mcp_line(step["mcp"])))
                 problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text_of(outcome.get("value")))
+            elif kind == "release":
+                contracts.append(json.loads(json.dumps(at.contract)))
+            elif kind == "migrate":
+                versions = importlib.import_module(package + "._versions")
+                outcome = await attempt(lambda: versions.migration_brief(
+                    at, step["migrate"], asked=step.get("from"), contracts=contracts,
+                    requests=[r["request"] for r in requests]))
+                problem = check_outcome(expect, outcome) or missing_text(
+                    step.get("includes"), (outcome.get("value") or {}).get("markdown", ""))
             elif kind == "requests":
                 problem = check_outcome(expect, {"value": requests}) or missing_text(
                     step.get("includes"), "\n".join(r["markdown"] for r in requests))

@@ -37,7 +37,12 @@ Exit code 1 if anything failed: install, a step, or the app's own check of its s
 graft try                      list the app's own steps and its sample data
 graft new <feature.js>         write GRAFT.md's feature template to a new file, ready to try
 graft guide                    print the app's GRAFT.md
-graft mcp                      serve guide, try and request_install to an agent over MCP (stdio)
+graft mcp                      serve guide, try, migrate and request_install to an agent over MCP (stdio)
+graft contract                 print the app's contract as JSON: save one for each version you release,
+                               graft contract > contracts/1.0.0.json, next to the app's graft.dev.js
+graft migrate <feature.js>     print what an agent needs to move a feature to the app's version now:
+                               what changed since the contract it was written for (--from 1.0.0,
+                               or the one its install request names), and how it was tried
 
 Add --extensions to any of these to work on Graft's own surface on the app, for extensions:
 its guide, its template, and --install and --app-run steps that show what reaches them.`;
@@ -284,7 +289,7 @@ export async function tryFeature(host, source, args = []) {
       if (!shown.ok) fail();
     }
     report.log = feature.logs.map((l) => `${l.level}: ${l.text}`);
-    report.calls = s.auditLog.slice(firstCall).map((e) => ({ capability: e.capability, ok: e.ok, ms: e.ms, ...(e.error && { error: e.error }) }));
+    report.calls = s.auditLog.slice(firstCall).map((e) => ({ capability: e.capability, ok: e.ok, ms: e.ms, ...(e.deprecated && { deprecated: s.capabilities[e.capability].deprecated }), ...(e.error && { error: e.error }) }));
     if (options.giveBack !== null) report.giveBack = feature.giveBack({ why: options.giveBack || undefined, request: options.request ?? undefined });
     return report;
   } finally {
@@ -340,7 +345,7 @@ export function renderReport(report) {
   }
   if (report.sample) section("Sample data after the run", sections(report.sample));
   if (report.log.length) section("Feature log", report.log.join("\n"));
-  if (report.calls.length) section("Capability calls", report.calls.map((e) => `${e.ok ? "ok  " : "FAIL"} ${e.capability} (${e.ms}ms)${e.error ? " — " + e.error : ""}`).join("\n"));
+  if (report.calls.length) section("Capability calls", report.calls.map((e) => `${e.ok ? "ok  " : "FAIL"} ${e.capability} (${e.ms}ms)${e.error ? " — " + e.error : ""}${e.deprecated ? ` — deprecated: ${e.deprecated}` : ""}`).join("\n"));
   if (report.giveBack !== undefined) section("Give back", report.giveBack);
   if (!report.ok && !failed.length) failed.push("the app's check of its sample data");
   out.push(report.ok ? "\nOK: every step worked." : `\nFAILED: ${failed.join(", ")}.`);

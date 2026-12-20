@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts and approval; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 305 tests, 250 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 250 of 250; `python -m unittest discover -s python/tests`: 31 tests |
-| Spec | `graft/0.3` draft, sections 1–11; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11 | [SPEC.md](SPEC.md) |
-| Conformance suite | 250 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 250, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 218 of 218 for Node (ad hoc), 138 of 138 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 335 tests, 278 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 278 of 278; `python -m unittest discover -s python/tests`: 34 tests |
+| Spec | `graft/0.3` draft, sections 1–12; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12 | [SPEC.md](SPEC.md) |
+| Conformance suite | 278 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 278, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 254 of 254 for Node (ad hoc), 172 of 172 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check | `node examples/actual-budget/verify.js`: 21 of 21 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -55,7 +55,8 @@ Commits so far, oldest first:
 - `graft try --extensions`: Graft's own surface gets the app's developer mode, with `--install` and `--app-run`;
 - a fresh agent writes an extension over `graft mcp --extensions`, and the fixes it led to;
 - a fresh agent writes an install check, and the fixes it led to;
-- installs, refusals and uninstalls in the audit log, and reviewed hashes for Install gate (phase 8 done).
+- installs, refusals and uninstalls in the audit log, and reviewed hashes for Install gate (phase 8 done);
+- surface versions: deprecations, what `restore()` does after a breaking version, `graft contract` and `graft migrate` (phase 9a's code).
 
 ## 2. Code map
 
@@ -68,19 +69,20 @@ src/
   shape.js       input shape checks; forbidden prototype keys; command declarations
   describe.js    renders GRAFT.md, the agent contract
   devmode.js     graft try: opens the host's devMode, parses steps, runs them, builds and prints the report
-  mcp.js         graft mcp: guide, try and request_install as an MCP server over stdio; the install request
+  versions.js    what a feature uses of a contract, whether it still fits a newer one, and the graft migrate brief
+  mcp.js         graft mcp: guide, try, migrate and request_install as an MCP server over stdio; the install request
   extensions.js  Graft's own surface on an app: its definition, and what before.feature.install sees
-bin/graft.js     the graft command: try, new, guide (--extensions) and mcp; finds the host through graft.dev.js
+bin/graft.js     the graft command: try, new, guide (--extensions), contract, migrate and mcp; finds the host through graft.dev.js
 test/            node:test suites; conformance.test.js runs conformance/cases
 conformance/     language-neutral cases (JSON), Node runner, format docs
 python/
   graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
   graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
   graft/_surface.py      Surface and Feature, line for line with surface.js
-  graft/_builtins.py, _shape.py, _describe.py, _devmode.py, _mcp.py, _extensions.py   as in src/
+  graft/_builtins.py, _shape.py, _describe.py, _devmode.py, _mcp.py, _extensions.py, _versions.py   as in src/
   graft/__main__.py      python -m graft: as bin/graft.js, finding graft.dev.py
   conformance_runner.py  the Python runner over conformance/cases
-  tests/                 the suite, Node parity (GRAFT.md, graft.json, wasm hash, graft try and graft mcp), broken-SDK harness
+  tests/                 the suite, Node parity (GRAFT.md, graft.json, wasm hash, graft try, graft mcp and graft migrate), broken-SDK harness
 examples/notes/  smallest end-to-end demo: one helpful feature, one malicious one (demo.js, and demo.py with a Python host);
                  graft.dev.js and graft.dev.py open its developer mode
 examples/actual-budget/
@@ -577,10 +579,11 @@ pieces of Graft code touch the extensions, and neither is a special case:
 - the developer-mode observer (`_onExtensions`) only reports to
   `graft try`.
 
-#### Phase 9: Surface versioning, then remote surfaces (DRAFT, for the owner to review)
+#### Phase 9: Surface versioning, then remote surfaces
 
-> Drafted 2026-12-17. Nothing here has started; no work begins until the
-> owner approves or changes it. The questions at the end are the owner's.
+> Drafted 2026-12-17, approved as written by the owner 2026-12-19. 9a's code,
+> spec and cases are done; its proof on Actual is next. 9b hasn't started.
+> The answers to the five questions are at the end.
 
 The old phase 9 named two separate projects: remote surfaces and versioning.
 I recommend doing them in order, as 9a and 9b, each with its own
@@ -707,19 +710,37 @@ What is new:
 - a security review of `graft serve` (auth, cross-user access, request
   size limits) finds nothing open.
 
-**Questions for the owner:**
-1. **Order.** 9a then 9b (recommended), or 9b first because a remote surface
-   is what a second host would ask for?
-2. **Who declares the version.** The host records it at install
-   (recommended: authors write nothing new), or features declare
-   `builtFor`? The latter catches a feature written against a future
-   contract, but it adds an export.
-3. **Where old contracts live.** Committed files under `contracts/`
-   (recommended), or passed to `surface()`?
-4. **9b's scope.** Is "features run in the host's process" right for now, or
-   do you want features that run outside the host in 9b too?
-5. **Signed hashes (from phase 8).** Do they fit in 9a, since an update is
-   where provenance matters most, or stay on the list?
+**The five questions, answered (2026-12-19):**
+1. **Order:** 9a, then 9b (owner).
+2. **Who declares the version:** the host records it at install; authors write
+   nothing new (owner).
+3. **Where old contracts live:** committed files under `contracts/` (owner).
+4. **9b's scope:** features keep running in the host's process. Running them
+   outside waits for a real host that asks: every capability call would cross
+   a network, with its own failures, latency and trust questions, and nothing
+   in 9b's goal needs it.
+5. **Signed hashes:** they stay on the list. Install gate already catches an
+   updated feature, since its hash changes, and refuses it until the owner
+   imports the new hash. Signing saves only that import, and needs keys,
+   rotation and a signing step in someone's repository. Revisit when importing
+   by hand becomes a nuisance, or a second person reviews code.
+
+**How 9a was built, where it differs from the draft:**
+- **An install also records what it uses** (each capability's scope and input
+  shape, each hook's scope and `changes`). `restore()` needs the old shapes
+  to see that one narrowed, and a running host has no `contracts/` to read.
+  The saved contracts are only for `graft migrate`.
+- **Nothing is compared at install,** only at `restore()`: a new install has
+  no earlier version on record.
+- **"Major" means semver's breaking part,** so before 1.0 it's the second
+  number, and a rollback counts too: a kept feature's record isn't touched,
+  so it runs again when the host goes back.
+- **The shape check is strict on purpose.** It reads declarations, not calls,
+  so it refuses a feature whose one lost field it never used. Guessing
+  otherwise would let a feature fail halfway through someone's data.
+  Reinstalling the same code clears it.
+- **`version` must be three numbers,** refused otherwise, since it now decides
+  something.
 
 #### Phase 10: UI slots
 
@@ -765,7 +786,7 @@ order above, this is newer.
   - Python (after `python3 -m venv python/.venv` and
     `python/.venv/bin/pip install wasmtime`):
     `python/.venv/bin/python -m unittest discover -s python/tests` runs the
-    suite, the Node-parity checks and the broken-SDK harness (about 20 s);
+    suite, the Node-parity checks and the broken-SDK harness (about 50 s);
     `python/.venv/bin/python python/conformance_runner.py` prints the report.
 - **Both SDKs move together.** A behavior change lands in `src/` and
   `python/graft/` in the same change, with its conformance case and, for a

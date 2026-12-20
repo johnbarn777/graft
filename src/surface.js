@@ -7,6 +7,7 @@ import {
 } from "./builtins.js";
 import { checkShape, renderShape, commandProblem, commandInputProblem, shapeProblem, forbiddenKey, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
+import { breakingPart, unfit, usesOf, versionProblem } from "./versions.js";
 import { EXTENSION_OPTIONS, AUDIT_BATCH, graftDefinition, installPayload } from "./extensions.js";
 
 const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
@@ -26,10 +27,11 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @param {object} spec
  * @param {string} spec.name                 Your app's name.
  * @param {string} [spec.about]              One or two sentences about the app, for feature authors.
- * @param {string} [spec.version]            Surface version, e.g. "1.0.0".
+ * @param {string} [spec.version]            Surface version, e.g. "1.0.0" (semver). Change the first number when you
+ *   remove or narrow something: `restore()` then runs only the installed features that still fit, and keeps the rest.
  * @param {Record<string, Capability>} [spec.capabilities]
- * @param {Record<string, string>} [spec.events]   Event name -> what it means and its payload.
- * @param {Record<string, { means: string, scope?: string, changes?: Record<string, string> }>} [spec.before]
+ * @param {Record<string, string | { means: string, deprecated?: string }>} [spec.events]   Event name -> what it means and its payload.
+ * @param {Record<string, { means: string, scope?: string, changes?: Record<string, string>, deprecated?: string }>} [spec.before]
  *   Actions features may stop or change before you do them, e.g. { "transactions.import": { means: "...",
  *   scope: "transactions:write", changes: { transactions: "array" } } }. Call `before(action, payload, { user })`
  *   first, and do the action only if it wasn't vetoed, with the payload it returns. Features can change only
@@ -73,11 +75,12 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @property {string} [scope]                Permission scope; defaults to the capability's name.
  * @property {"read" | "write" | "destructive"} [effect]  What a call does to the user's data. Default: "write".
  * @property {Record<string, string>} [input] Field -> "string" | "number" | "boolean" | "object" | "array" | "any", "?" suffix for optional.
+ * @property {string} [deprecated]           What to use instead, and when this goes. Calls still work; GRAFT.md and the audit log say so.
  * @property {(input: object, who: { user: string, feature: string, featureId: string }) => any} run
  *   Return JSON-safe data. Throw a plain `new Error(message)` to send that message to the feature;
  *   any other error is reported to the feature as an internal error and kept in the audit log.
  *
- * @typedef {{ at: string, user: string, feature: string, featureId: string, featureHash: string, capability: string, ok: boolean, ms: number, error?: string, detail?: string, approval?: string }} AuditEntry
+ * @typedef {{ at: string, user: string, feature: string, featureId: string, featureHash: string, surfaceVersion: string, capability: string, ok: boolean, ms: number, deprecated?: true, error?: string, detail?: string, approval?: string }} AuditEntry
  * @typedef {{ id: string, user: string, feature: string, featureId: string, featureHash: string, capability: string, does: string, input: any, status: "waiting" | "approved" | "denied", at: string, expiresAt: string }} Approval
  */
 export function surface(spec) {
@@ -120,6 +123,8 @@ class Surface {
     }
     this.timeZone = timeZone;
     if (!name) throw new Error("A surface needs a name");
+    const unversioned = versionProblem(version);
+    if (unversioned) throw new Error(`${name}'s ${unversioned}`);
     for (const [key, cap] of Object.entries(capabilities)) {
       if (!NAME.test(key)) throw new Error(`Capability name "${key}" should look like "notes.list"`);
       if (key === "call" || key.startsWith("call.")) throw new Error(`"call" is reserved; rename capability "${key}"`);
@@ -128,24 +133,32 @@ class Surface {
       if (typeof cap.run !== "function") throw new Error(`Capability "${key}" needs a run(input, who) function`);
       if (!cap.does) throw new Error(`Capability "${key}" needs a one-sentence "does" description`);
       if (cap.effect !== undefined && !EFFECTS.includes(cap.effect)) throw new Error(`Capability "${key}" effect should be "read", "write" or "destructive"`);
+      checkDeprecated(`Capability "${key}"`, cap);
     }
     if (!Array.isArray(approve) || !approve.every((e) => EFFECTS.includes(e))) {
       throw new Error(`approve should list the effects that need the user's approval, from "read", "write" and "destructive", like ["destructive"]`);
     }
     this.approvalEffects = [...new Set(approve)];
-    for (const event of Object.keys(events)) {
+    const eventNotes = Object.create(null);
+    for (const [event, means] of Object.entries(events)) {
       if (event.startsWith(RESERVED_EVENT_PREFIX)) throw new Error(`"${RESERVED_EVENT_PREFIX}" events are built in; rename event "${event}"`);
       if (event.startsWith(BEFORE_PREFIX)) throw new Error(`"${BEFORE_PREFIX}" names are for hooks; declare "${event.slice(BEFORE_PREFIX.length)}" in before, not events`);
+      if (means !== null && typeof means === "object") {
+        if (typeof means.means !== "string" || !means.means) throw new Error(`Event "${event}" needs a "means" sentence: what happened, and its payload`);
+        checkDeprecated(`Event "${event}"`, means);
+        eventNotes[event] = means.deprecated;
+      }
     }
     this.hooks = Object.create(null);
     for (const [key, hook] of Object.entries(before)) {
       if (!NAME.test(key)) throw new Error(`Before hook name "${key}" should look like "transactions.import"`);
       if (!hook || typeof hook.means !== "string" || !hook.means) throw new Error(`Before hook "${key}" needs a "means" sentence: what is about to happen, and its payload`);
       if (hook.scope !== undefined && (typeof hook.scope !== "string" || !hook.scope)) throw new Error(`Before hook "${key}" scope should be a string, like "transactions:write"`);
+      checkDeprecated(`Before hook "${key}"`, hook);
       const problem = hook.changes == null ? null : shapeProblem(hook.changes, `Before hook "${key}" changes`);
       if (problem) throw new Error(problem);
       const changes = hook.changes && Object.keys(hook.changes).length ? { ...hook.changes } : null;
-      this.hooks[key] = { means: hook.means, scope: hook.scope ?? `${BEFORE_PREFIX}${key}`, changes };
+      this.hooks[key] = { means: hook.means, scope: hook.scope ?? `${BEFORE_PREFIX}${key}`, changes, ...(hook.deprecated && { deprecated: hook.deprecated }) };
     }
     for (const pattern of network) {
       if (!isHostPattern(pattern)) throw new Error(`network entry "${pattern}" should be a domain like "api.example.com" or "*.example.com"`);
@@ -156,7 +169,8 @@ class Surface {
     this.about = about;
     this.version = version;
     this.capabilities = Object.assign(Object.create(null), capabilities);
-    this.events = Object.assign(Object.create(null), events);
+    this.events = Object.assign(Object.create(null), Object.fromEntries(Object.entries(events).map(([event, means]) => [event, means?.means ?? means])));
+    this._eventNotes = eventNotes;
     this.canGrant = canGrant;
     this.onAudit = audit;
     this.limits = { ...DEFAULT_LIMITS, ...limits };
@@ -215,9 +229,10 @@ class Surface {
         input: cap.input ?? {},
         effect: effectOf(cap),
         approval: this.approvalEffects.includes(effectOf(cap)),
+        ...(cap.deprecated && { deprecated: cap.deprecated }),
       })),
-      events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means })),
-      before: Object.entries(this.hooks).map(([name, h]) => ({ name, means: h.means, scope: h.scope, changes: h.changes })),
+      events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means, ...(this._eventNotes[name] && { deprecated: this._eventNotes[name] }) })),
+      before: Object.entries(this.hooks).map(([name, h]) => ({ name, means: h.means, scope: h.scope, changes: h.changes, ...(h.deprecated && { deprecated: h.deprecated }) })),
       builtins: Object.entries(this.builtins).map(([name, b]) => ({ name, does: b.does, input: b.input })),
       network: this.network,
       secrets: Object.entries(this.secretSpecs).map(([name, s]) => ({ name, does: s.does, domain: s.domain, header: s.header })),
@@ -356,6 +371,8 @@ class Surface {
    * id, code and grants. Call it once at startup, after creating the surface.
    * Each one goes through install's checks again, the policy included: one that
    * fails is kept and tried again at the next restore, until you uninstall(id) it.
+   * After a breaking surface version, so is one that no longer fits: its error says what
+   * changed and to run `graft migrate`. One that still fits moves to the new version.
    *
    * @returns {Promise<{ id: string, name: string | null, user: string, ok: boolean, error?: string }[]>}
    */
@@ -399,14 +416,14 @@ class Surface {
     if (feature) this.#auditUninstall(feature, started);
     else if (gone) {
       this.#auditInstall("uninstall", started, {
-        user: gone.user, name: gone.name ?? null, id, hash: gone.hash ?? null, origin: gone.origin ?? null, grant: [...(gone.grant ?? [])].sort(), outcome: "uninstalled",
+        user: gone.user, name: gone.name ?? null, id, hash: gone.hash ?? null, version: gone.surfaceVersion ?? null, origin: gone.origin ?? null, grant: [...(gone.grant ?? [])].sort(), outcome: "uninstalled",
       });
     }
   }
 
   #auditUninstall(feature, started) {
     this.#auditInstall("uninstall", started, {
-      user: feature.user, name: feature.name, id: feature.id, hash: feature.hash, origin: feature.origin, grant: [...feature.grant].sort(), outcome: "uninstalled",
+      user: feature.user, name: feature.name, id: feature.id, hash: feature.hash, version: feature.surfaceVersion, origin: feature.origin, grant: [...feature.grant].sort(), outcome: "uninstalled",
     });
   }
 
@@ -441,8 +458,15 @@ class Surface {
     });
 
     let shape;
+    const moved = Boolean(record) && (!record.surfaceVersion || breakingPart(record.surfaceVersion) !== breakingPart(this.version));
     try {
       shape = sandbox.describe();
+      if (moved && record.surfaceVersion) {
+        const gone = unfit(shape, record.uses ?? {}, this.contract, granted);
+        if (gone.length) {
+          throw new Error(`was installed for ${this.name} ${record.surfaceVersion}, and ${this.version} changed what it uses: ${gone.join("; ")}. It's kept, but not running. Run graft migrate on its code for what an agent needs to update it, install the new version, and remove this one with uninstall("${record.id}")`);
+        }
+      }
       for (const need of shape.needs) {
         const cap = own(this.capabilities, need);
         if (!cap) throw new Error(`needs "${clip(need, 100)}", but ${this.name} has no such capability. Available: ${Object.keys(this.capabilities).join(", ")}`);
@@ -496,19 +520,20 @@ class Surface {
       if (vetoed) {
         sandbox.dispose();
         const error = `${label} wasn't installed: the "${vetoed.feature}" extension refused it: ${vetoed.reason}`;
-        this.#auditInstall("install", started, { user, name: label, id: null, hash, origin: kept, grant: payload.grant, outcome: "refused", checks, error });
+        this.#auditInstall("install", started, { user, name: label, id: null, hash, version: this.version, origin: kept, grant: payload.grant, outcome: "refused", checks, error });
         throw new Error(error);
       }
     }
     let id = record?.id;
     const installedAt = record?.at ?? new Date().toISOString();
+    const made = { surfaceVersion: this.version, uses: usesOf(this.contract, shape) };
     if (!record) {
       try {
         await this.#updateInstalls((records) => {
           const highest = Math.max(this.#nextId - 1, ...records.map((r) => Number(String(r.id).slice(1)) || 0));
           id = `f${highest + 1}`;
           this.#nextId = highest + 2;
-          return [...records, { id, user, name: name ?? null, origin: kept, hash, grant: [...granted], limits, source, at: installedAt }];
+          return [...records, { id, user, name: name ?? null, origin: kept, hash, grant: [...granted], limits, source, at: installedAt, ...made }];
         });
       } catch (error) {
         sandbox.dispose();
@@ -516,12 +541,21 @@ class Surface {
       }
     } else {
       this.#nextId = Math.max(this.#nextId, (Number(String(id).slice(1)) || 0) + 1);
+      if (moved) {
+        try {
+          await this.#updateInstalls((records) => records.map((r) => (r.id === id ? { ...r, ...made } : r)));
+        } catch (error) {
+          sandbox.dispose();
+          throw new Error(`${name ?? shape.name ?? "Feature"} fits ${this.name} ${this.version}, but that couldn't be saved, so it isn't running: ${error.message}`);
+        }
+      }
     }
-    feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id, hash, origin: kept, installedAt });
+    const surfaceVersion = moved || !record ? this.version : record.surfaceVersion;
+    feature = new Feature({ surface: this, sandbox, user, grant: granted, shape, name, source, storageKey, id, hash, origin: kept, installedAt, surfaceVersion });
     this.#features.add(feature);
     if (!record) {
       const shown = [...(grant.includes("*") ? ["*"] : []), ...granted].sort();
-      this.#auditInstall("install", started, { user, name: feature.name, id, hash, origin: kept, grant: shown, outcome: "installed", checks: checks ?? [] });
+      this.#auditInstall("install", started, { user, name: feature.name, id, hash, version: surfaceVersion, origin: kept, grant: shown, outcome: "installed", checks: checks ?? [] });
     }
     const { periods } = feature.on.some((event) => event in TIME_EVENTS) ? clockOf(this.now(), await this.#zoneOf(user)) : {};
     for (const event of feature.on) {
@@ -770,7 +804,7 @@ class Surface {
 
   async #call(feature, capability, rawInput, refusal) {
     const started = performance.now();
-    const entry = { at: this.now().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability: clip(capability, 100), ok: false, ms: 0 };
+    const entry = { at: this.now().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, surfaceVersion: feature.surfaceVersion, capability: clip(capability, 100), ok: false, ms: 0 };
     try {
       if (refusal) throw new Refusal(refusal);
       if (NAME.test(capability) && own(this.builtins, capability)) {
@@ -781,6 +815,7 @@ class Surface {
       const cap = NAME.test(capability) ? own(this.capabilities, capability) : undefined;
       if (!cap) throw new Refusal(`${this.name} has no capability "${clip(capability, 100)}"`);
       if (!feature.needs.includes(capability)) throw new Refusal(`Add "${capability}" to this feature's needs to use it`);
+      if (cap.deprecated) entry.deprecated = true;
       const scope = scopeOf(capability, cap);
       if (!feature.grant.has(scope)) throw new Refusal(`"${capability}" requires the "${scope}" scope, which wasn't granted`);
       if (!(await this.#allowed(feature.user, scope))) throw new Refusal(`${feature.user} is no longer allowed to use "${scope}"`);
@@ -815,10 +850,10 @@ class Surface {
    * With Graft's own surface, installs, refused installs and uninstalls are audit entries too, so they reach
    * the host's audit log and the extensions that export it. `capability` is graft.install or graft.uninstall.
    */
-  #auditInstall(action, started, { user, name, id, hash, origin, grant, outcome, checks, error }) {
+  #auditInstall(action, started, { user, name, id, hash, version, origin, grant, outcome, checks, error }) {
     if (!this.extensions) return;
     const entry = {
-      at: this.now().toISOString(), user, feature: name, featureId: id, featureHash: hash, capability: `graft.${action}`,
+      at: this.now().toISOString(), user, feature: name, featureId: id, featureHash: hash, surfaceVersion: version, capability: `graft.${action}`,
       ok: outcome !== "refused", ms: Math.round(performance.now() - started), outcome, origin, grant,
     };
     if (checks) entry.checks = checks.map(({ feature, ok, veto, error }) => ({ feature, ok, ...(veto !== undefined && { veto }), ...(error !== undefined && { error }) }));
@@ -918,13 +953,15 @@ class Feature {
   stats = { installedAt: new Date().toISOString(), runs: 0, failures: 0, lastRunAt: null, byEntry: {} };
   #source;
 
-  constructor({ surface, sandbox, user, grant, shape, name, source, storageKey, id, hash, origin, installedAt }) {
+  constructor({ surface, sandbox, user, grant, shape, name, source, storageKey, id, hash, origin, installedAt, surfaceVersion }) {
     this.#source = source;
     if (installedAt) this.stats.installedAt = installedAt;
     /** "sha256:<hex>" of the source: which code this is. */
     this.hash = hash;
     /** Where the code came from, as the host recorded it at install, or null. */
     this.origin = origin;
+    /** The surface version it was installed for, or moved to by restore() because it still fits. */
+    this.surfaceVersion = surfaceVersion;
     this.storageKey = storageKey;
     this.netSlots = limiter(NET_PER_FEATURE);
     this.id = id;
@@ -1036,6 +1073,12 @@ ${this.#source.trim()}
 
 function own(table, key) {
   return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+function checkDeprecated(label, { deprecated }) {
+  if (deprecated !== undefined && (typeof deprecated !== "string" || !deprecated.trim())) {
+    throw new Error(`${label} deprecated should say what to use instead and when it goes, like "Use transactions.create; this goes in 2.0"`);
+  }
 }
 
 function scopeOf(name, cap) {

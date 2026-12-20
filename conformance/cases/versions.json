@@ -1,0 +1,1947 @@
+{
+  "about": "Section 12, Versions: installs record the surface's version, deprecations, what restore() does after a breaking version, and the brief for migrating a feature.",
+  "surface": {
+    "version": "1.2.0",
+    "capabilities": {
+      "items.list": {
+        "does": "List items.",
+        "scope": "items:read",
+        "effect": "read",
+        "input": {
+          "query": "string?"
+        },
+        "behavior": {
+          "return": [
+            "a"
+          ]
+        }
+      },
+      "items.add": {
+        "does": "Add an item. amount is in dollars.",
+        "scope": "items:write",
+        "input": {
+          "title": "string",
+          "amount": "number",
+          "tag": "string?"
+        },
+        "behavior": {
+          "echo": true
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "an install records the surface's version, and so does every audit entry",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "surfaceVersion": "1.2.0"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "go"
+        },
+        {
+          "audit": {
+            "last": {
+              "capability": "items.add",
+              "ok": true,
+              "surfaceVersion": "1.2.0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a surface's version must be three numbers",
+      "spec": "2",
+      "surface": {
+        "version": "2.0"
+      },
+      "surfaceError": [
+        "version",
+        "1.4.0",
+        "2.0"
+      ]
+    },
+    {
+      "name": "a surface's version can't start with v",
+      "spec": "2",
+      "surface": {
+        "version": "v1.0.0"
+      },
+      "surfaceError": [
+        "version",
+        "1.4.0"
+      ]
+    },
+    {
+      "name": "a capability's deprecated says what to use instead",
+      "spec": "2",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List items.",
+            "scope": "items:read",
+            "effect": "read",
+            "input": {
+              "query": "string?"
+            },
+            "behavior": {
+              "return": [
+                "a"
+              ]
+            }
+          },
+          "items.add": {
+            "does": "Add an item. amount is in dollars.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "amount": "number",
+              "tag": "string?"
+            },
+            "behavior": {
+              "echo": true
+            },
+            "deprecated": true
+          }
+        }
+      },
+      "surfaceError": [
+        "items.add",
+        "deprecated",
+        "instead"
+      ]
+    },
+    {
+      "name": "an event's deprecated says what to use instead",
+      "spec": "2",
+      "surface": {
+        "events": {
+          "item.saved": {
+            "means": "Saved.",
+            "deprecated": " "
+          }
+        }
+      },
+      "surfaceError": [
+        "item.saved",
+        "deprecated",
+        "instead"
+      ]
+    },
+    {
+      "name": "a before hook's deprecated says what to use instead",
+      "spec": "2",
+      "surface": {
+        "before": {
+          "item.save": {
+            "means": "Saving.",
+            "deprecated": ""
+          }
+        }
+      },
+      "surfaceError": [
+        "item.save",
+        "deprecated",
+        "instead"
+      ]
+    },
+    {
+      "name": "the contract and GRAFT.md say what is deprecated, and the template uses what isn't",
+      "spec": "12, Versions",
+      "surface": {
+        "capabilities": {
+          "items.add": {
+            "does": "Add an item. amount is in dollars.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "amount": "number",
+              "tag": "string?"
+            },
+            "behavior": {
+              "echo": true
+            },
+            "deprecated": "Use items.create; this goes in 2.0"
+          },
+          "items.create": {
+            "does": "Create an item. cents is in cents.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "cents": "number"
+            },
+            "behavior": {
+              "echo": true
+            }
+          }
+        },
+        "events": {
+          "item.saved": {
+            "means": "Saved.",
+            "deprecated": "Use item.written"
+          },
+          "item.written": "Written."
+        },
+        "before": {
+          "item.save": {
+            "means": "Saving.",
+            "scope": "items:write",
+            "deprecated": "Use item.write"
+          }
+        }
+      },
+      "steps": [
+        {
+          "contract": true,
+          "expect": {
+            "resultMatches": {
+              "version": "1.2.0",
+              "capabilities": [
+                {
+                  "name": "items.add",
+                  "deprecated": "Use items.create; this goes in 2.0"
+                },
+                {
+                  "name": "items.create"
+                }
+              ],
+              "events": [
+                {
+                  "name": "item.saved",
+                  "means": "Saved.",
+                  "deprecated": "Use item.written"
+                },
+                {
+                  "name": "item.written",
+                  "means": "Written."
+                }
+              ],
+              "before": [
+                {
+                  "name": "item.save",
+                  "deprecated": "Use item.write"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "describe": {
+            "includes": [
+              "**Deprecated:** Use items.create; this goes in 2.0",
+              "**Deprecated:** Use item.written",
+              "**Deprecated:** Use item.write |",
+              "Don't use anything marked **Deprecated**",
+              "export const needs = [\"items.create\"]",
+              "\"item.written\": async"
+            ],
+            "excludes": [
+              "export const needs = [\"items.add\"]",
+              "\"item.saved\": async"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "with nothing deprecated, GRAFT.md doesn't mention it",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "describe": {
+            "excludes": [
+              "eprecated"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a deprecated capability still works, and its audit entries say so",
+      "spec": "12, Versions",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List items.",
+            "scope": "items:read",
+            "effect": "read",
+            "input": {
+              "query": "string?"
+            },
+            "behavior": {
+              "return": [
+                "a"
+              ]
+            }
+          },
+          "items.add": {
+            "does": "Add an item. amount is in dollars.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "amount": "number",
+              "tag": "string?"
+            },
+            "behavior": {
+              "echo": true
+            },
+            "deprecated": "Use items.create"
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "install": "g",
+          "source": "export const name = \"Lister\"; export const needs = [\"items.list\"]; export const commands = { go: () => graft.items.list({}) };",
+          "grant": [
+            "items:read"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "expect": {
+            "resultMatches": {
+              "title": "x"
+            }
+          }
+        },
+        {
+          "run": "g",
+          "command": "go"
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "items.add",
+              "ok": true,
+              "deprecated": true
+            },
+            "count": 1
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "items.list",
+              "deprecated": true
+            },
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "graft try says which calls are deprecated",
+      "spec": "12, Versions",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List items.",
+            "scope": "items:read",
+            "effect": "read",
+            "input": {
+              "query": "string?"
+            },
+            "behavior": {
+              "return": [
+                "a"
+              ]
+            }
+          },
+          "items.add": {
+            "does": "Add an item. amount is in dollars.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "amount": "number",
+              "tag": "string?"
+            },
+            "behavior": {
+              "echo": true
+            },
+            "deprecated": "Use items.create"
+          }
+        },
+        "devMode": {
+          "user": "u"
+        }
+      },
+      "steps": [
+        {
+          "try": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "args": [
+            "go"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "calls": [
+                {
+                  "capability": "items.add",
+                  "ok": true,
+                  "deprecated": "Use items.create"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a new version that breaks nothing leaves features as they were installed",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "1.9.0"
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "surfaceVersion": "1.2.0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "after a breaking version, a feature that still fits runs and moves to it, for good",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Lister\"; export const needs = [\"items.list\"]; export const commands = { go: () => graft.items.list({}) };",
+          "grant": [
+            "items:read"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.create": {
+                "does": "Create an item. cents is in cents.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "cents": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "surfaceVersion": "2.0.0"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "expect": {
+            "result": [
+              "a"
+            ]
+          }
+        },
+        {
+          "audit": {
+            "last": {
+              "capability": "items.list",
+              "surfaceVersion": "2.0.0"
+            }
+          }
+        },
+        {
+          "restart": {
+            "version": "3.0.0",
+            "capabilities": {
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number",
+                  "tag": "string?"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "installed for Test 2.0.0",
+                "3.0.0",
+                "items.list"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "after a breaking version, a feature that lost a capability is kept but not run, and the error says what to do",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.create": {
+                "does": "Create an item. cents is in cents.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "cents": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "Adder",
+                "1.2.0",
+                "2.0.0",
+                "\"items.add\" is gone",
+                "kept",
+                "graft migrate",
+                "uninstall("
+              ]
+            }
+          }
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "graft migrate"
+              ]
+            }
+          }
+        },
+        {
+          "restart": {
+            "version": "1.2.1",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number",
+                  "tag": "string?"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "surfaceVersion": "1.2.0"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "go",
+          "expect": {
+            "resultMatches": {
+              "title": "x"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an input field that is gone breaks a feature that calls the capability",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "1.2.0",
+                "2.0.0",
+                "items.add",
+                "\"tag\" is gone",
+                "graft migrate"
+              ]
+            }
+          }
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "an input field of another type breaks it",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "string",
+                  "tag": "string?"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "1.2.0",
+                "2.0.0",
+                "items.add",
+                "\"amount\" was a number",
+                "string",
+                "graft migrate"
+              ]
+            }
+          }
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "an optional input field that is now required breaks it",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number",
+                  "tag": "string"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "1.2.0",
+                "2.0.0",
+                "items.add",
+                "\"tag\" is now required",
+                "graft migrate"
+              ]
+            }
+          }
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a new required input field breaks it",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number",
+                  "tag": "string?",
+                  "account": "string"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "1.2.0",
+                "2.0.0",
+                "items.add",
+                "\"account\" is new and required",
+                "graft migrate"
+              ]
+            }
+          }
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "input that only widened still fits: new optional fields, required ones made optional, and any",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string?",
+                  "amount": "any",
+                  "tag": "string?",
+                  "note": "string?"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "surfaceVersion": "2.0.0"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "narrower input without a breaking version isn't checked: the version is the host's word",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "1.3.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "before 1.0, the second number is the one that breaks",
+      "spec": "12, Versions",
+      "surface": {
+        "version": "0.3.1"
+      },
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "restart": {
+            "version": "0.3.9",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "installed": "f",
+          "expect": {
+            "resultMatches": {
+              "surfaceVersion": "0.3.1"
+            }
+          }
+        },
+        {
+          "restart": {
+            "version": "0.4.0"
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "0.3.1",
+                "0.4.0",
+                "\"tag\" is gone",
+                "graft migrate"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "events, before hooks, what a hook may change, network domains and secrets that are gone are named together",
+      "spec": "12, Versions",
+      "surface": {
+        "events": {
+          "item.saved": "Saved."
+        },
+        "before": {
+          "item.save": {
+            "means": "Saving.",
+            "scope": "items:write",
+            "changes": {
+              "title": "string",
+              "tag": "string"
+            }
+          },
+          "item.drop": {
+            "means": "Dropping.",
+            "scope": "items:write"
+          }
+        },
+        "network": [
+          "api.example.com",
+          "b.example.com"
+        ],
+        "secrets": {
+          "key": {
+            "domain": "b.example.com",
+            "does": "A key."
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Many\"; export const network = [\"api.example.com\", \"b.example.com\"]; export const secrets = [\"key\"]; export const on = { \"item.saved\": () => {}, \"before.item.save\": () => {}, \"before.item.drop\": () => {} };",
+          "grant": [
+            "items:write",
+            "net:api.example.com",
+            "net:b.example.com",
+            "secret:key"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "events": {},
+            "before": {
+              "item.save": {
+                "means": "Saving.",
+                "scope": "items:write",
+                "changes": {
+                  "title": "string"
+                }
+              }
+            },
+            "network": [
+              "b.example.com"
+            ],
+            "secrets": {}
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "event \"item.saved\" is gone",
+                "before hook \"item.save\" lets you change less",
+                "\"tag\" is gone",
+                "before hook \"item.drop\" is gone",
+                "api.example.com",
+                "secret \"key\" is gone"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a scope that changed needs a new grant, unless the user had granted it",
+      "spec": "12, Versions",
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "grant": [
+            "items:write"
+          ]
+        },
+        {
+          "install": "g",
+          "source": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "name": "G",
+          "grant": [
+            "items:write",
+            "items:add"
+          ]
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:add",
+                "input": {
+                  "title": "string",
+                  "amount": "number",
+                  "tag": "string?"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "f",
+                "ok": false
+              },
+              {
+                "feature": "g",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "\"items:add\" scope instead of \"items:write\"",
+                "graft migrate"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the migration brief says what changed, what's new, what was deprecated, what to keep, and gives the code",
+      "spec": "12, Migrating a feature",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List items.",
+            "scope": "items:read",
+            "effect": "read",
+            "input": {
+              "query": "string?"
+            },
+            "behavior": {
+              "return": [
+                "a"
+              ]
+            }
+          },
+          "items.add": {
+            "does": "Add an item. amount is in dollars.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "amount": "number",
+              "tag": "string?"
+            },
+            "behavior": {
+              "echo": true
+            },
+            "deprecated": "Use items.create; this goes in 2.0"
+          }
+        }
+      },
+      "steps": [
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {},
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.create": {
+                "does": "Create an item. cents is in cents.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "cents": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "expect": {
+            "resultMatches": {
+              "name": "Adder",
+              "from": "1.2.0",
+              "to": "2.0.0",
+              "fits": false,
+              "problems": [
+                "\"items.add\" is gone"
+              ],
+              "tried": null
+            }
+          },
+          "includes": [
+            "# Migrate \"Adder\" to Test 2.0.0",
+            "written for Test 1.2.0",
+            "`items.add` is gone",
+            "Add an item. amount is in dollars.",
+            "amount: number",
+            "Use items.create; this goes in 2.0",
+            "## New in 2.0.0",
+            "`items.create`",
+            "cents is in cents",
+            "not used by this feature: `items.list` changed",
+            "Keep `export const name`",
+            "graft.storage",
+            "graft try",
+            "installs nothing",
+            "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };"
+          ]
+        },
+        {
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a description that changed is shown even when the feature still fits",
+      "spec": "12, Migrating a feature",
+      "steps": [
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in cents.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number",
+                  "tag": "string?"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "expect": {
+            "resultMatches": {
+              "fits": true,
+              "problems": [],
+              "changed": [
+                "`items.add` changed"
+              ]
+            }
+          },
+          "includes": [
+            "still fits",
+            "amount is in dollars",
+            "amount is in cents"
+          ]
+        },
+        {
+          "migrate": "export const name = \"Lister\"; export const needs = [\"items.list\"]; export const commands = { go: () => graft.items.list({}) };",
+          "expect": {
+            "resultMatches": {
+              "fits": true,
+              "changed": []
+            }
+          },
+          "includes": [
+            "Nothing it uses changed"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a capability deprecated since is in the brief before it breaks",
+      "spec": "12, Migrating a feature",
+      "steps": [
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "1.3.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.add": {
+                "does": "Add an item. amount is in dollars.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "amount": "number",
+                  "tag": "string?"
+                },
+                "behavior": {
+                  "echo": true
+                },
+                "deprecated": "Use items.create"
+              },
+              "items.create": {
+                "does": "Create an item. cents is in cents.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "cents": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "expect": {
+            "resultMatches": {
+              "from": "1.2.0",
+              "fits": true,
+              "changed": [
+                "`items.add` is deprecated: it still works"
+              ]
+            }
+          },
+          "includes": [
+            "Use items.create"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "the brief compares with the version asked for, or the newest before a breaking change",
+      "spec": "12, Migrating a feature",
+      "steps": [
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "1.4.0"
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "1.10.0"
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "2.0.0"
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "2.1.0"
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "expect": {
+            "resultMatches": {
+              "from": "1.10.0",
+              "to": "2.1.0"
+            }
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "from": "1.4.0",
+          "expect": {
+            "resultMatches": {
+              "from": "1.4.0"
+            }
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "from": "1.5.0",
+          "expect": {
+            "error": [
+              "1.5.0",
+              "1.2.0, 1.4.0, 1.10.0, 2.0.0",
+              "graft contract"
+            ]
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "from": "2.1.0",
+          "expect": {
+            "error": [
+              "2.1.0",
+              "nothing to migrate"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "without a saved contract, or with code that doesn't load, the error says what to do",
+      "spec": "12, Migrating a feature",
+      "steps": [
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "expect": {
+            "error": [
+              "no saved contract",
+              "graft contract > contracts/"
+            ]
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "expect": {
+            "error": [
+              "none older than 1.2.0"
+            ]
+          }
+        },
+        {
+          "restart": {
+            "version": "2.0.0"
+          }
+        },
+        {
+          "migrate": "export const needs = [",
+          "expect": {
+            "error": [
+              "didn't load"
+            ]
+          }
+        },
+        {
+          "migrate": " ",
+          "expect": {
+            "error": [
+              "code"
+            ]
+          }
+        },
+        {
+          "restart": {
+            "name": "Other"
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "expect": {
+            "error": [
+              "no saved contract of Other"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "over MCP, a request keeps the version and the steps it passed with, and migrate gives them back",
+      "spec": "12, Migrating a feature",
+      "surface": {
+        "devMode": {
+          "user": "u"
+        }
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+                "args": [
+                  "go",
+                  "{}",
+                  "--grant",
+                  "items:write"
+                ]
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+                "args": [
+                  "nope"
+                ]
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };"
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "structuredContent": {
+                  "request": {
+                    "surfaceVersion": "1.2.0",
+                    "tried": [
+                      "go",
+                      "{}",
+                      "--grant",
+                      "items:write"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": "export const name = \"Lister\"; export const needs = [\"items.list\"]; export const commands = { go: () => graft.items.list({}) };"
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "structuredContent": {
+                  "request": {
+                    "surfaceVersion": "1.2.0",
+                    "tried": null
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "requests": true,
+          "includes": [
+            "Written for: Test 1.2.0",
+            "graft try adder.js go '{}' --grant items:write",
+            "named \"Adder\" so its saved data carries over"
+          ]
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "1.5.0"
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.create": {
+                "does": "Create an item. cents is in cents.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "cents": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+              "name": "migrate",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };"
+              }
+            }
+          },
+          "includes": [
+            "written for Test 1.2.0 (the version its install request names)",
+            "graft try adder.js go '{}' --grant items:write"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "structuredContent": {
+                  "from": "1.2.0",
+                  "to": "2.0.0",
+                  "fits": false,
+                  "tried": [
+                    "go",
+                    "{}",
+                    "--grant",
+                    "items:write"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+              "name": "migrate",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+                "from": "1.5.0"
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "structuredContent": {
+                  "from": "1.5.0"
+                }
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+              "name": "migrate",
+              "arguments": {}
+            }
+          },
+          "includes": [
+            "code"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": true
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

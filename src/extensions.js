@@ -15,19 +15,19 @@ export function graftDefinition(app) {
   return {
     name: "Graft",
     about: `Graft's own surface on ${app.name}. Extensions are features installed here: they can check each feature before it's installed on ${app.name}, and receive ${app.name}'s audit log. An extension runs as the user who installed it here, whatever triggered it: its storage is that user's in commands, events and checks alike.`,
-    version: "0.3.0",
+    version: "0.3.1",
     capabilities: {
       "features.list": {
-        does: `Lists the features installed on ${app.name} for a user, oldest first: [{ id, name, hash, origin, grant, installedAt }], grant being the scopes the user granted.`,
+        does: `Lists the features installed on ${app.name} for a user, oldest first: [{ id, name, hash, origin, surfaceVersion, grant, installedAt }], surfaceVersion being the version of ${app.name}'s surface it was installed for, grant the scopes the user granted.`,
         scope: "features:read",
         effect: "read",
         input: { user: "string" },
         run: ({ user }) =>
-          app.features(user).map((f) => ({ id: f.id, name: f.name, hash: f.hash, origin: f.origin, grant: [...f.grant].sort(), installedAt: f.stats.installedAt })),
+          app.features(user).map((f) => ({ id: f.id, name: f.name, hash: f.hash, origin: f.origin, surfaceVersion: f.surfaceVersion, grant: [...f.grant].sort(), installedAt: f.stats.installedAt })),
       },
     },
     events: {
-      "audit.written": `Features called capabilities on ${app.name}, or were installed, refused or uninstalled. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, ms, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. Installs are entries too, with capability "graft.install" or "graft.uninstall" and also { outcome: "installed" | "refused" | "uninstalled", origin, grant, checks? }: featureId null when refused, error the refusal, checks each check's answer { feature, ok, veto?, error? }. Up to ${AUDIT_BATCH} entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries.`,
+      "audit.written": `Features called capabilities on ${app.name}, or were installed, refused or uninstalled. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. surfaceVersion is the version of ${app.name}'s surface the feature was installed for; deprecated is true when the call goes away in a later version. Installs are entries too, with capability "graft.install" or "graft.uninstall" and also { outcome: "installed" | "refused" | "uninstalled", origin, grant, checks? }: featureId null when refused, error the refusal, checks each check's answer { feature, ok, veto?, error? }. Up to ${AUDIT_BATCH} entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries.`,
     },
     before: {
       "feature.install": {

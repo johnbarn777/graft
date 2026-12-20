@@ -8,6 +8,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { surface as referenceSurface } from "../src/index.js";
 import * as referenceDevmode from "../src/devmode.js";
 import * as referenceMcp from "../src/mcp.js";
+import * as referenceVersions from "../src/versions.js";
 
 const CASES = new URL("./cases/", import.meta.url);
 
@@ -30,6 +31,7 @@ function capability(def, shared) {
     scope: def.scope,
     input: def.input,
     effect: def.effect,
+    deprecated: def.deprecated,
     run: async (input, who) => {
       if ("return" in b) return b.return;
       if ("echo" in b) return b.echo === true ? input : input[b.echo];
@@ -140,7 +142,7 @@ const attempt = async (fn) => {
 
 // ── running a case ───────────────────────────────────────────────────────
 
-export async function runCase(c, { surface = referenceSurface, devmode = referenceDevmode, mcp = referenceMcp } = {}) {
+export async function runCase(c, { surface = referenceSurface, devmode = referenceDevmode, mcp = referenceMcp, versions = referenceVersions } = {}) {
   const shared = { log: [] };
   const store = new Map();
   const secretStore = new Map();
@@ -180,6 +182,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
   const build = (own = { store, secretStore, dev: true }) =>
     surface({
       name: def.name ?? "Test",
+      version: def.version,
       capabilities: Object.fromEntries(Object.entries(def.capabilities ?? {}).map(([k, v]) => [k, capability(v, shared)])),
       events: def.events ?? {},
       before: def.before ?? {},
@@ -231,6 +234,13 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
     requests.push({ slug: made.slug, source: made.source, request: made.request, markdown: made.markdown });
     return `graft-requests/${made.slug}.md`;
   };
+  const contracts = [];
+  const servers = new Map();
+  /** One server per surface, as one graft mcp process serves one, so it remembers what it tried. */
+  const serverFor = (host) => {
+    if (!servers.has(host)) servers.set(host, mcp.mcpServer(host, { save, contracts: () => contracts, requests: () => requests.map((r) => r.request) }));
+    return servers.get(host);
+  };
   const mcpLine = (message) => {
     if (typeof message === "string") return message;
     const code = message.params?.arguments?.code;
@@ -256,7 +266,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
         }
         case "installed": {
           const f = features[step.installed];
-          problem = checkOutcome(step.expect, { value: f && { id: alias(f.id), name: f.name, user: f.user, hash: f.hash, origin: f.origin, grant: [...f.grant].sort() } });
+          problem = checkOutcome(step.expect, { value: f && { id: alias(f.id), name: f.name, user: f.user, hash: f.hash, origin: f.origin, surfaceVersion: f.surfaceVersion, grant: [...f.grant].sort() } });
           break;
         }
         case "run":
@@ -295,6 +305,10 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
             return results.map((r) => ({ feature: alias(r.id), ok: r.ok, ...(r.error && { error: r.error }) }));
           });
           problem = checkOutcome(step.expect, outcome);
+          for (const [f, words] of Object.entries(step.expect?.restoreErrors ?? {})) {
+            const error = outcome.value?.find((r) => r.feature === f && !r.ok)?.error;
+            problem ??= error === undefined ? `"${f}" should have been kept with an error: ${JSON.stringify(outcome.value)}` : missingText(words, error);
+          }
           break;
         }
         case "emit": {
@@ -382,8 +396,16 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           }));
           break;
         case "mcp": {
-          const outcome = await attempt(() => mcp.mcpServer(on(step), { save }).handle(mcpLine(step.mcp)));
+          const outcome = await attempt(() => serverFor(on(step)).handle(mcpLine(step.mcp)));
           problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, textOf(outcome.value));
+          break;
+        }
+        case "release":
+          contracts.push(JSON.parse(JSON.stringify(on(step).contract)));
+          break;
+        case "migrate": {
+          const outcome = await attempt(() => versions.migrationBrief(on(step), step.migrate, { from: step.from, contracts, requests: requests.map((r) => r.request) }));
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, outcome.value?.markdown ?? "");
           break;
         }
         case "requests":

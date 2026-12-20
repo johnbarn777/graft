@@ -277,8 +277,111 @@ class NodeParity(unittest.TestCase):
                 outputs.append((same(r.stdout, folder), r.stderr, files))
             self.assertEqual(outputs[0], outputs[1])
             self.assertEqual(len(outputs[0][0].splitlines()), 15)
-            self.assertEqual(sorted(outputs[0][2]), ["todo-tagger.js", "todo-tagger.md"])
+            self.assertEqual(sorted(outputs[0][2]), ["todo-tagger.js", "todo-tagger.json", "todo-tagger.md"])
             self.assertEqual(outputs[0][2]["todo-tagger.js"], tagger)
+
+    def test_deprecations_and_migration_briefs_read_like_nodes(self):
+        import shutil
+        import subprocess
+        from graft._versions import migration_brief
+
+        node = shutil.which("node")
+        if not node or not (ROOT / "node_modules").exists():
+            self.skipTest("needs node and npm install")
+        old = {
+            "name": "Desk", "version": "1.4.0", "network": ["api.example.com", "b.example.com"],
+            "secrets": {"key": {"domain": "b.example.com", "does": "A key."}, "left": {"domain": "b.example.com", "does": "Left."}},
+            "events": {"ticket.opened": {"means": "A ticket was opened.", "deprecated": "Use ticket.made"}, "ticket.made": "Made."},
+            "before": {"ticket.close": {"means": "About to close.", "scope": "t:write", "changes": {"reason": "string", "by": "string"}},
+                       "ticket.drop": {"means": "About to drop.", "deprecated": "Use ticket.close"}},
+            "capabilities": {
+                "t.add": {"does": "Add — a ticket.", "scope": "t:write", "input": {"title": "string", "cost": "number?"},
+                          "deprecated": "Use t.create; this goes in 2.0"},
+                "t.list": {"does": "List.", "scope": "t:read", "effect": "read", "input": {"query": "string?", "max": "number"}},
+                "t.drop": {"does": "Drop.", "scope": "t:write", "effect": "destructive"},
+                "t.old": {"does": "Old.", "scope": "t:read"}},
+        }
+        new = {
+            "name": "Desk", "version": "2.0.0", "network": ["b.example.com"], "secrets": {"left": old["secrets"]["left"]},
+            "events": {"ticket.made": "Made. Payload: { id }"},
+            "before": {"ticket.close": {"means": "About to close.", "scope": "t:close", "changes": {"reason": "number"}},
+                       "ticket.move": {"means": "About to move."}},
+            "capabilities": {
+                "t.create": {"does": "Create a ticket.", "scope": "t:write", "input": {"title": "string", "cents": "number"}},
+                "t.list": {"does": "List.", "scope": "t:all", "effect": "read", "input": {"query": "string", "max": "string", "by": "string"}},
+                "t.drop": {"does": "Drop.", "scope": "t:write", "deprecated": "Use t.create"}},
+        }
+        source = """export const name = "Désk \\"helper\\"";
+export const needs = ["t.add", "t.list", "t.drop"];
+export const network = ["api.example.com", "b.example.com"];
+export const secrets = ["key"];
+// ```fenced```
+export const commands = { "Do it": { input: { title: "string", n: "number?" }, run: () => null }, "Plain": () => null };
+export const on = { "ticket.opened": () => {}, "before.ticket.close": () => {}, "before.ticket.drop": () => {} };
+"""
+        hash = "sha256:" + __import__("hashlib").sha256(source.encode("utf-8")).hexdigest()
+        requests = [{"hash": hash, "file": "desk-helper.js", "surfaceVersion": "1.4.0",
+                     "tried": ["Do it", '{"title":"it\'s é","n":1}', "--grant", "*,net:b.example.com"]}]
+        script = ("import { surface } from './src/index.js';\n"
+                  "import { migrationBrief } from './src/versions.js';\n"
+                  "const [old, now, source, requests] = JSON.parse(process.argv[1]);\n"
+                  "const make = (spec) => { for (const c of Object.values(spec.capabilities)) c.run = () => null; const s = surface(spec); s.close(); return s; };\n"
+                  "const [a, b] = [make(old), make(now)];\n"
+                  "const briefs = [await migrationBrief(b, source, { contracts: [a.contract], requests }), await migrationBrief(b, source, { contracts: [a.contract], from: '1.4.0' })];\n"
+                  "process.stdout.write(JSON.stringify({ md: a.describe(), contract: a.contract, briefs }));")
+        theirs = json.loads(subprocess.run([node, "--input-type=module", "-e", script, json.dumps([old, new, source, requests])],
+                                           cwd=ROOT, capture_output=True, text=True, check=True).stdout)
+
+        def make(spec):
+            caps = {k: {**c, "run": lambda v, who: None} for k, c in spec["capabilities"].items()}
+            return graft.surface(**{**spec, "capabilities": caps})
+
+        a, b = make(old), make(new)
+        self.assertEqual(a.describe(), theirs["md"])
+        self.assertEqual(a.contract, theirs["contract"])
+        briefs = [run(migration_brief(b, source, contracts=[a.contract], requests=requests)),
+                  run(migration_brief(b, source, contracts=[a.contract], asked="1.4.0"))]
+        for ours, node_brief in zip(briefs, theirs["briefs"]):
+            self.assertEqual(ours["markdown"], node_brief["markdown"])
+            self.assertEqual(ours, node_brief)
+        self.assertEqual(len(briefs[0]["problems"]), 12, briefs[0]["problems"])
+        self.assertIn("````js\n", briefs[0]["markdown"])
+
+    def test_graft_contract_and_migrate_print_what_the_node_cli_prints(self):
+        import os
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+
+        node = shutil.which("node")
+        if not node or not (ROOT / "node_modules").exists():
+            self.skipTest("needs node and npm install")
+        notes_dir = ROOT / "examples" / "notes"
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "python")}
+        runners = (("js", [node, str(ROOT / "bin" / "graft.js")]), ("py", [sys.executable, "-m", "graft"]))
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            (folder / "graft.dev.js").write_text(f"export {{ default }} from {json.dumps((notes_dir / 'graft.dev.js').as_uri())};\n")
+            (folder / "graft.dev.py").write_text(f"import sys\nsys.path.insert(0, {str(notes_dir)!r})\nfrom app import notes  # noqa: F401\n")
+            shutil.copy(notes_dir / "features" / "todo-tagger.js", folder / "t.js")
+
+            def both(*args):
+                a, b = [subprocess.run([*r, *args], cwd=folder, env=env, capture_output=True, text=True) for _, r in runners]
+                self.assertEqual((a.returncode, a.stdout, a.stderr), (b.returncode, b.stdout, b.stderr), args)
+                return a
+
+            self.assertIn("no saved contract of Notes", both("migrate", "t.js").stderr)
+            old = json.loads(both("contract").stdout)
+            both("contract", "--extensions")
+            old["version"] = "0.9.0"
+            next(c for c in old["capabilities"] if c["name"] == "notes.update")["input"]["reason"] = "string"
+            (folder / "contracts").mkdir()
+            (folder / "contracts" / "0.9.0.json").write_text(json.dumps(old))
+            self.assertIn('"reason" is gone', both("migrate", "t.js").stdout)
+            for args in (["t.js", "--from", "0.8.0"], ["t.js", "--from"], [], ["t.js", "x"], ["none.js"]):
+                self.assertEqual(both("migrate", *args).returncode, 1)
+            self.assertEqual(both("contract", "x").returncode, 1)
 
     def test_the_wasm_is_the_one_node_runs(self):
         import hashlib
@@ -442,6 +545,30 @@ class Restarts(unittest.TestCase):
 
         run(go())
 
+    def test_an_install_saved_by_a_host_that_didnt_record_versions_is_stamped(self):
+        store = {}
+
+        def make(version, shape):
+            return graft.surface(name="Test", version=version, store=store,
+                                 capabilities={"x.read": {"does": "Reads x.", "scope": "x", "input": shape, "run": lambda v, w: 1}})
+
+        async def go():
+            f = await make("1.0.0", {"a": "string?"}).install(
+                'export const needs = ["x.read"]; export const commands = { hi: () => graft.x.read({}) };', user="u", grant=["x"])
+            self.assertEqual(f.surface_version, "1.0.0")
+            key = '["installs"]'
+            store[key] = json.dumps([{k: v for k, v in r.items() if k not in ("surfaceVersion", "uses")} for r in json.loads(store[key])])
+            two = make("2.0.0", {"b": "string?"})
+            self.assertEqual([r["ok"] for r in await two.restore()], [True])
+            self.assertEqual(two.features("u")[0].surface_version, "2.0.0")
+            saved = json.loads(store[key])[0]
+            self.assertEqual(saved["surfaceVersion"], "2.0.0")
+            self.assertEqual(saved["uses"], {"capabilities": {"x.read": {"scope": "x", "input": {"b": "string?"}}}, "before": {}})
+            kept = (await make("3.0.0", {}).restore())[0]
+            self.assertRegex(kept["error"], r'installed for Test 2\.0\.0.*"b" is gone.*graft migrate.*uninstall\("f1"\)')
+
+        run(go())
+
 
 class Approvals(unittest.TestCase):
     def test_the_host_lists_approves_and_denies_and_answers_are_copies(self):
@@ -551,7 +678,7 @@ class InstallAudit(unittest.TestCase):
             uninstalls = [e for e in s.audit_log if e["capability"] == "graft.uninstall"]
             self.assertEqual(len(uninstalls), 1)
             self.assertEqual({**uninstalls[0], "at": 0, "ms": 0},
-                             {"at": 0, "user": "u", "feature": "Hi", "feature_id": f.id, "feature_hash": f.hash,
+                             {"at": 0, "user": "u", "feature": "Hi", "feature_id": f.id, "feature_hash": f.hash, "surface_version": "0.1.0",
                               "capability": "graft.uninstall", "ok": True, "ms": 0, "outcome": "uninstalled",
                               "origin": None, "grant": ["x"]})
             g = await s.install('export const needs = ["x.read"]; export const commands = { hi: () => "hi" };',

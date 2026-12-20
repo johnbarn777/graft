@@ -56,7 +56,7 @@ python/.venv/bin/python examples/notes/demo.py
 
 The first prints the conformance report. The second runs the conformance
 suite, the Node-parity checks, the security-review regressions and the
-broken-SDK harness (about 20 s). The
+broken-SDK harness (about 50 s). The
 third is the notes demo with a Python host; it checks that GRAFT.md and
 graft.json match the Node host's.
 

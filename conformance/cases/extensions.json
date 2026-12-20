@@ -529,6 +529,7 @@
               {
                 "name": "P",
                 "origin": null,
+                "surfaceVersion": "0.1.0",
                 "grant": []
               }
             ]
@@ -892,6 +893,7 @@
                 "feature": "P",
                 "featureId": "f1",
                 "featureHash": "sha256:3292a622090bce0b28ec1c944ce5b147cc673c2dfc4d6d43e7fe76bddf7d5a0e",
+                "surfaceVersion": "0.1.0",
                 "capability": "graft.install",
                 "ok": true,
                 "outcome": "installed",
@@ -920,6 +922,7 @@
                 "feature": "Bad",
                 "featureId": null,
                 "featureHash": "sha256:3292a622090bce0b28ec1c944ce5b147cc673c2dfc4d6d43e7fe76bddf7d5a0e",
+                "surfaceVersion": "0.1.0",
                 "capability": "graft.install",
                 "ok": false,
                 "outcome": "refused",
@@ -947,6 +950,7 @@
                 "feature": "P",
                 "featureId": "f1",
                 "featureHash": "sha256:3292a622090bce0b28ec1c944ce5b147cc673c2dfc4d6d43e7fe76bddf7d5a0e",
+                "surfaceVersion": "0.1.0",
                 "capability": "graft.uninstall",
                 "ok": true,
                 "outcome": "uninstalled",

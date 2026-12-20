@@ -4,7 +4,9 @@
     python -m graft try                                  list the app's own steps and its sample data
     python -m graft new <feature.js>                     write GRAFT.md's feature template to a new file
     python -m graft guide                                print the app's GRAFT.md
-    python -m graft mcp                                  serve guide, try and request_install to an agent over MCP (stdio)
+    python -m graft contract                             print the app's contract as JSON, to save for each version
+    python -m graft migrate <feature.js> [--from 1.0.0]  print what an agent needs to move a feature to the version now
+    python -m graft mcp                                  serve guide, try, migrate and request_install to an agent over MCP (stdio)
 
 Add --extensions to any of them to work on Graft's own surface on the app instead, for extensions.
 
@@ -23,9 +25,23 @@ from pathlib import Path
 from ._devmode import USAGE, new_feature, render_report, try_feature
 from ._mcp import serve_stdio
 from ._surface import GraftError, Surface
+from ._versions import migration_brief
 
 DEV_FILE = "graft.dev.py"
 REQUESTS = "graft-requests"
+CONTRACTS = "contracts"
+
+
+def read_all(host_path: Path, folder: str) -> list:
+    """Every JSON file in a folder next to the app's graft.dev.py; none if the folder isn't there."""
+    found = []
+    for path in sorted((host_path.parent / folder).glob("*.json")):
+        try:
+            found.append(json.loads(path.read_text("utf-8")))
+        except (OSError, ValueError) as error:
+            fix = "Save it again with graft contract" if folder == CONTRACTS else "Delete it, and request the install again"
+            raise GraftError(f"{path} can't be read as JSON: {error}. {fix}") from None
+    return found
 
 
 def find_host(explicit: str | None) -> tuple[Surface, Path]:
@@ -80,6 +96,31 @@ async def main(argv: list[str]) -> int:
             raise GraftError(f"graft guide takes --extensions and --host; remove {rest[0]}")
         sys.stdout.write(host_at(host_file)[0].describe())
         return 0
+    if command == "contract":
+        if rest:
+            raise GraftError(f"graft contract takes --extensions and --host; remove {rest[0]}")
+        sys.stdout.write(json.dumps(host_at(host_file)[0].contract, indent=2, ensure_ascii=False) + "\n")
+        return 0
+    if command == "migrate":
+        asked = None
+        if "--from" in rest:
+            at = rest.index("--from")
+            asked = rest[at + 1] if at + 1 < len(rest) else None
+            del rest[at:at + 2]
+            if not asked:
+                raise GraftError("--from needs the version the feature was written for, like --from 1.0.0")
+        if len(rest) != 1 or rest[0].startswith("--"):
+            raise GraftError("graft migrate takes the feature's file, and --from and --host: graft migrate "
+                             "my-feature.js --from 1.0.0" + (f"; remove {rest[1]}" if len(rest) > 1 else ""))
+        try:
+            source = Path(rest[0]).read_text("utf-8")
+        except OSError:
+            raise GraftError(f"Can't read {rest[0]}. Pass the feature's file first: graft migrate my-feature.js") from None
+        host, host_path = host_at(host_file)
+        brief = await migration_brief(host, source, asked=asked, file=rest[0], contracts=read_all(host_path, CONTRACTS),
+                                      requests=read_all(host_path, REQUESTS))
+        sys.stdout.write(brief["markdown"])
+        return 0
     if command == "new":
         file = rest[0] if rest else ""
         if not file.endswith(".js"):
@@ -107,13 +148,17 @@ async def main(argv: list[str]) -> int:
         def save(made: dict) -> str:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / f"{made['slug']}.js").write_text(made["source"], "utf-8")
+            (folder / f"{made['slug']}.json").write_text(
+                json.dumps(made["request"], indent=2, ensure_ascii=False) + "\n", "utf-8")
             (folder / f"{made['slug']}.md").write_text(made["markdown"], "utf-8")
             return f"{folder / (made['slug'] + '.md')}, with the code next to it in {made['slug']}.js"
 
-        await serve_stdio(host, save, output=protocol)
+        await serve_stdio(host, save, contracts=lambda: read_all(host_path, CONTRACTS),
+                          requests=lambda: read_all(host_path, REQUESTS), output=protocol)
         return 0
     if command != "try":
-        raise GraftError(f'Unknown command "{command}". Use graft try, graft new, graft guide or graft mcp')
+        raise GraftError(f'Unknown command "{command}". Use graft try, graft new, graft guide, graft contract, '
+                         'graft migrate or graft mcp')
     host, _ = host_at(host_file)
     file = rest.pop(0) if rest and not rest[0].startswith("--") else None
     try:

@@ -14,7 +14,7 @@ EXTENSION_OPTIONS = ("can_grant", "audit", "limits", "network", "secrets", "secr
 AUDIT_BATCH = 100
 
 # Audit entries as the spec names their fields, for features.
-_SPEC_NAMES = {"feature_id": "featureId", "feature_hash": "featureHash"}
+_SPEC_NAMES = {"feature_id": "featureId", "feature_hash": "featureHash", "surface_version": "surfaceVersion"}
 
 
 def spec_entry(entry: dict) -> dict:
@@ -25,7 +25,8 @@ def spec_entry(entry: dict) -> dict:
 def graft_definition(app) -> dict:
     """The definition of Graft's own surface on `app`."""
     def list_features(value, who):
-        return [{"id": f.id, "name": f.name, "hash": f.hash, "origin": f.origin, "grant": sorted(f.grant),
+        return [{"id": f.id, "name": f.name, "hash": f.hash, "origin": f.origin,
+                 "surfaceVersion": f.surface_version, "grant": sorted(f.grant),
                  "installedAt": f.stats["installed_at"]} for f in app.features(value["user"])]
 
     return {
@@ -34,11 +35,12 @@ def graft_definition(app) -> dict:
                  f"feature before it's installed on {app.name}, and receive {app.name}'s audit log. An extension runs "
                  "as the user who installed it here, whatever triggered it: its storage is that user's in commands, "
                  "events and checks alike.",
-        "version": "0.3.0",
+        "version": "0.3.1",
         "capabilities": {
             "features.list": {
                 "does": f"Lists the features installed on {app.name} for a user, oldest first: [{{ id, name, hash, "
-                        "origin, grant, installedAt }], grant being the scopes the user granted.",
+                        f"origin, surfaceVersion, grant, installedAt }}], surfaceVersion being the version of {app.name}'s "
+                        "surface it was installed for, grant the scopes the user granted.",
                 "scope": "features:read",
                 "effect": "read",
                 "input": {"user": "string"},
@@ -48,9 +50,10 @@ def graft_definition(app) -> dict:
         "events": {
             "audit.written": f"Features called capabilities on {app.name}, or were installed, refused or uninstalled. "
                              "Payload: { entries, dropped }: the audit "
-                             "entries, oldest first, each { at, user, feature, featureId, featureHash, capability, ok, "
-                             "ms, error?, detail?, approval? }, and how many were dropped since the last delivery "
-                             "because over 1,000 were waiting. Installs are entries too, with capability "
+                             "entries, oldest first, each { at, user, feature, featureId, featureHash, surfaceVersion, "
+                             "capability, ok, ms, deprecated?, error?, detail?, approval? }, and how many were dropped since the last delivery "
+                             f"because over 1,000 were waiting. surfaceVersion is the version of {app.name}'s surface the "
+                             "feature was installed for; deprecated is true when the call goes away in a later version. Installs are entries too, with capability "
                              "\"graft.install\" or \"graft.uninstall\" and also { outcome: \"installed\" | \"refused\" | "
                              "\"uninstalled\", origin, grant, checks? }: featureId null when refused, error the refusal, "
                              "checks each check's answer { feature, ok, veto?, error? }. "

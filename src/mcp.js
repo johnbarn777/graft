@@ -1,15 +1,20 @@
 // graft mcp: the host's developer mode as an MCP server, so an agent reaches a
-// surface without being handed a file. Three tools: guide (GRAFT.md), try
-// (graft try on sample data) and request_install, which saves a request for a
+// surface without being handed a file. Four tools: guide (GRAFT.md), try
+// (graft try on sample data), migrate (the brief for moving a feature to the
+// surface's version now) and request_install, which saves a request for a
 // person to approve and never installs anything. JSON-RPC 2.0, one message per
 // line, over stdio (bin/graft.js); conformance runners call handle() directly.
 
 import { createInterface } from "node:readline";
+import { createHash } from "node:crypto";
+import { current } from "./describe.js";
 import { openDevMode, renderReport, tryFeature } from "./devmode.js";
 import { SPEC } from "./surface.js";
+import { migrationBrief, triedLine } from "./versions.js";
 
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const TOOLS = ["guide", "try", "request_install"];
+const TOOLS = ["guide", "try", "migrate", "request_install"];
+const TRIED_KEEP = 20;
 
 const clip = (text, max) => (text.length > max ? text.slice(0, max) + "…" : text);
 const object = (properties, required = []) => ({ type: "object", properties, ...(required.length && { required }), additionalProperties: false });
@@ -51,6 +56,8 @@ export function clipReport(report) {
     ...report.sample && { sample: sections(report.sample) },
   };
 }
+
+const hashOf = (source) => `sha256:${createHash("sha256").update(source).digest("hex")}`;
 
 /** The file name a request is saved under: the feature's name in lowercase words joined by dashes. */
 export function slugOf(name) {
@@ -114,8 +121,10 @@ export function renderRequest(contract, request, slug, where = contract.name) {
     `- Commands: ${request.commands.map((c) => JSON.stringify(c)).join(", ") || "none"}`,
     `- Listens for: ${request.events.join(", ") || "nothing"}`,
     `- Code: ${request.file} (${request.hash})`,
+    `- Written for: ${contract.name} ${request.surfaceVersion}`,
+    `- Tried with: ${request.tried ? `\`${triedLine(request.file, request.tried)}\`` : "nothing but installing it"}`,
     "",
-    `To approve, install ${request.file} in ${where} for yourself, granting exactly these scopes. To refuse, delete ${request.file} and ${slug}.md.`,
+    `To approve, install ${request.file} in ${where} for yourself, named ${JSON.stringify(request.name)} so its saved data carries over to later versions, granting exactly these scopes. If an older version of it is installed, uninstall that one. To refuse, delete ${slug}.js, ${slug}.json and ${slug}.md.`,
   ];
   return out.join("\n") + "\n";
 }
@@ -124,7 +133,7 @@ export function renderRequest(contract, request, slug, where = contract.name) {
  * Check a feature on the host's sample data and build the request to install it. Never installs it anywhere
  * else. Throws an error naming the fix.
  */
-export async function requestOf(host, source, { grant = ["*"], why } = {}) {
+export async function requestOf(host, source, { grant = ["*"], why, tried = null } = {}) {
   if (!source.trim()) throw new Error("request_install needs the feature's code in code");
   const session = await openDevMode(host);
   try {
@@ -148,6 +157,8 @@ export async function requestOf(host, source, { grant = ["*"], why } = {}) {
       network: [...feature.network],
       secrets: [...feature.secrets],
       why: why === undefined || why === "" ? null : clip(why, 2000),
+      surfaceVersion: host.version,
+      tried,
     };
     return { slug, source, request, markdown: renderRequest(contract, request, slug, host._extending ? `Graft's own surface on ${host._extending.name}, as an extension` : contract.name) };
   } finally {
@@ -158,7 +169,7 @@ export async function requestOf(host, source, { grant = ["*"], why } = {}) {
 
 function toolList(host) {
   const app = host.name;
-  const first = host.contract.capabilities[0]?.name;
+  const first = current(host.contract.capabilities)?.name;
   const extending = host._extending?.name;
   const forExtensions = extending ? ` This server is Graft's own surface on ${extending}, for extensions: it already does what --extensions does, so leave that out of args.` : "";
   return [
@@ -180,6 +191,16 @@ function toolList(host) {
       annotations: { readOnlyHint: true },
     },
     {
+      name: "migrate",
+      title: `Move a feature to ${app} ${host.version}`,
+      description: `What an agent needs to move a feature to ${app} ${host.version}, when it was written for an older version: what it uses that changed, what's new, the steps it was tried with, and what to do. code is the feature's source as it is now. Changes and installs nothing: edit the code, try it, then call request_install.`,
+      inputSchema: object({
+        code: { type: "string", description: "The feature's source code, unchanged." },
+        from: { type: "string", description: `The version of ${app}'s surface it was written for, like "1.0.0". Default: the one its install request names, or the newest before a breaking change.` },
+      }, ["code"]),
+      annotations: { readOnlyHint: true },
+    },
+    {
       name: "request_install",
       title: `Ask a person to install a feature in ${app}`,
       description: `Ask a person to install a feature in ${app}. This never installs it: it checks the feature installs on the sample data with grant (default ["*"], as in try), then saves the code and a request listing exactly the scopes the feature uses, for a person to approve or refuse. Try it first.`,
@@ -198,11 +219,14 @@ function toolList(host) {
  * to the response object, or null when there's nothing to answer (a notification).
  *
  * @param {object} host  A surface with devMode.
- * @param {{ save(saved: { slug: string, source: string, request: object, markdown: string }): Promise<string> | string }} options
- *   `save` keeps a request for a person, and returns where it went.
+ * @param {{ save(saved: { slug: string, source: string, request: object, markdown: string }): Promise<string> | string,
+ *   contracts?: () => Promise<object[]> | object[], requests?: () => Promise<object[]> | object[] }} options
+ *   `save` keeps a request for a person, and returns where it went. For migrate, `contracts` gives the contracts
+ *   the host saved, and `requests` the requests saved before.
  */
-export function mcpServer(host, { save }) {
+export function mcpServer(host, { save, contracts = () => [], requests = () => [] }) {
   const app = host.name;
+  const passed = new Map();
   const tools = {
     async guide(args) {
       argumentsOf("guide", args, {});
@@ -211,12 +235,24 @@ export function mcpServer(host, { save }) {
     async try(args) {
       const { code, args: rest = [] } = argumentsOf("try", args, { code: "string", args: "strings" });
       const report = clipReport(await tryFeature(host, code ?? null, rest));
+      if (code !== undefined && report.ok && report.steps.length) {
+        const hash = hashOf(code);
+        passed.delete(hash);
+        passed.set(hash, rest);
+        if (passed.size > TRIED_KEEP) passed.delete(passed.keys().next().value);
+      }
       return { content: [{ type: "text", text: renderReport(report) }], structuredContent: report, isError: !report.ok };
+    },
+    async migrate(args) {
+      const { code, from } = argumentsOf("migrate", args, { code: "string", from: "string" });
+      if (code === undefined) throw new Error("migrate needs the feature's code in code");
+      const { markdown, ...brief } = await migrationBrief(host, code, { from, contracts: await contracts(), requests: await requests() });
+      return { content: [{ type: "text", text: markdown }], structuredContent: { ...brief, markdown } };
     },
     async request_install(args) {
       const { code, grant, why } = argumentsOf("request_install", args, { code: "string", grant: "strings", why: "string" });
       if (code === undefined) throw new Error("request_install needs the feature's code in code");
-      const made = await requestOf(host, code, { grant, why });
+      const made = await requestOf(host, code, { grant, why, tried: passed.get(hashOf(code)) ?? null });
       const where = await save(made);
       const { name, grant: scopes } = made.request;
       return {
@@ -277,8 +313,8 @@ export function mcpServer(host, { save }) {
 }
 
 /** Serve over stdio: one JSON-RPC message per line in, one per line out, answered in order. */
-export function serveStdio(host, { save, input = process.stdin, output = process.stdout }) {
-  const server = mcpServer(host, { save });
+export function serveStdio(host, { save, contracts, requests, input = process.stdin, output = process.stdout }) {
+  const server = mcpServer(host, { save, contracts, requests });
   const lines = createInterface({ input, crlfDelay: Infinity });
   let queue = Promise.resolve();
   lines.on("line", (line) => {
