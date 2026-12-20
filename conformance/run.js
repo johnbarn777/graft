@@ -9,6 +9,7 @@ import { surface as referenceSurface } from "../src/index.js";
 import * as referenceDevmode from "../src/devmode.js";
 import * as referenceMcp from "../src/mcp.js";
 import * as referenceVersions from "../src/versions.js";
+import * as referenceServing from "../src/serve.js";
 
 const CASES = new URL("./cases/", import.meta.url);
 
@@ -142,9 +143,13 @@ const attempt = async (fn) => {
 
 // ── running a case ───────────────────────────────────────────────────────
 
-export async function runCase(c, { surface = referenceSurface, devmode = referenceDevmode, mcp = referenceMcp, versions = referenceVersions } = {}) {
+export async function runCase(c, { surface = referenceSurface, devmode = referenceDevmode, mcp = referenceMcp, versions = referenceVersions, serving = referenceServing } = {}) {
   const shared = { log: [] };
-  const store = new Map();
+  /** The host's store, which a storeFails step can break. */
+  const store = new (class extends Map {
+    get(key) { if (shared.storeFails) throw new Error(shared.storeFails); return super.get(key); }
+    set(key, text) { if (shared.storeFails) throw new Error(shared.storeFails); return super.set(key, text); }
+  })();
   const secretStore = new Map();
   const fetchLog = { calls: [], inFlight: 0, peak: 0 };
   let policy = c.surface.policy ?? {};
@@ -179,10 +184,19 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
     };
   };
 
+  /** Who a request's Authorization header says it is, as the case describes it. */
+  const authenticate = (auth) => async (headers) => {
+    shared.authenticated = (shared.authenticated ?? 0) + 1;
+    if ("throws" in auth) throw new Error(auth.throws);
+    if ("returns" in auth) return auth.returns;
+    return Object.hasOwn(auth.tokens, (headers.authorization ?? "").slice(7)) ? auth.tokens[headers.authorization.slice(7)] : null;
+  };
+
   const build = (own = { store, secretStore, dev: true }) =>
     surface({
       name: def.name ?? "Test",
-      version: def.version,
+      version: own.version ?? def.version,
+      ...(def.authenticate != null && { authenticate: typeof def.authenticate === "object" ? authenticate(def.authenticate) : def.authenticate }),
       capabilities: Object.fromEntries(Object.entries(def.capabilities ?? {}).map(([k, v]) => [k, capability(v, shared)])),
       events: def.events ?? {},
       before: def.before ?? {},
@@ -197,7 +211,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
       now: () => clock,
       timeZone,
       ...(def.approve && { approve: def.approve }),
-      ...(def.devMode && own.dev && { devMode: async () => devSession(def.devMode) }),
+      ...(def.devMode && own.dev && (own.developer || def.authenticate == null) && { devMode: async () => devSession(def.devMode) }),
       ...("extensions" in def && { extensions: extensionOptions(def.extensions) }),
     });
 
@@ -240,6 +254,19 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
   const serverFor = (host) => {
     if (!servers.has(host)) servers.set(host, mcp.mcpServer(host, { save, contracts: () => contracts, requests: () => requests.map((r) => r.request) }));
     return servers.get(host);
+  };
+  let endpoint = null;
+  /**
+   * The surface's endpoint: one until a restart. Its developer mode is a surface of its own, as graft.dev.js's is,
+   * and a surface with authenticate has none itself, as graft.serve.js's doesn't.
+   */
+  const served = (options = {}) =>
+    (endpoint ??= serving.endpoint(s, { dev: def.devMode ? build({ store: new Map(), secretStore: new Map(), dev: true, developer: true, version: def.devVersion }) : undefined, contracts: () => contracts, ...options }));
+  /** One request to the endpoint, as `{ status, headers, body }` with the body parsed. `as` is a token. */
+  const http = async ({ method = "POST", as, headers = {}, body = "", repeat }) => {
+    const text = repeat ? repeat.char.repeat(repeat.count) : typeof body === "string" ? body : mcpLine(body);
+    const r = await served()({ method, headers: { "Content-Type": "application/json", ...(as && { Authorization: `Bearer ${as}` }), ...headers }, body: text });
+    return { ...r, body: r.body ? JSON.parse(r.body) : null };
   };
   const mcpLine = (message) => {
     if (typeof message === "string") return message;
@@ -337,6 +364,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
         case "restart":
           s.close();
           features = {};
+          endpoint = null;
           if (typeof step.restart === "object") def = { ...def, ...step.restart };
           s = build();
           break;
@@ -421,7 +449,59 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           break;
         case "approve":
         case "deny":
-          problem = checkOutcome(step.expect, await attempt(async () => shownApproval(s[kind](approvalId(step[kind])))));
+          problem = checkOutcome(step.expect, await attempt(async () => shownApproval(s[kind](approvalId(step[kind]), step.user === undefined ? undefined : { user: step.user }))));
+          break;
+        case "serve":
+          problem = checkOutcome(step.expect, await attempt(async () => void served()));
+          break;
+        case "http": {
+          const outcome = await attempt(async () => {
+            if (!step.http.times) return http(step.http);
+            const all = await Promise.all(Array.from({ length: step.http.times }, () => http(step.http)));
+            return all.map((r) => r.status).sort();
+          });
+          const text = JSON.stringify([outcome.value?.headers, outcome.value?.body]);
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, text) ?? extraText(step.excludes, text);
+          break;
+        }
+        case "tool": {
+          const outcome = await attempt(async () => {
+            const { status, body } = await http({ as: step.as ?? "t-ana", body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: step.tool, arguments: step.pad ? { ...step.args, code: `${step.args.code}\n//${"x".repeat(step.pad)}` } : step.args ?? {} } } });
+            if (status !== 200 || body.error) throw new Error(`${status}: ${body?.error?.message}`);
+            const { structuredContent, content, isError } = body.result;
+            if (structuredContent) return structuredContent;
+            if (isError) throw new Error(content[0].text);
+            return content[0].text;
+          });
+          const text = typeof outcome.value === "string" ? outcome.value : JSON.stringify(outcome.value ?? outcome.error);
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, text) ?? extraText(step.excludes, text);
+          break;
+        }
+        case "installRequests": {
+          const outcome = await attempt(async () => (await s.installRequests(step.installRequests === true ? undefined : step.installRequests))
+            .map((r) => ({ ...r, replaces: r.replaces.map((x) => ({ ...x, id: alias(x.id) })) })));
+          const text = outcome.value?.map((r) => r.markdown).join("\n");
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, text) ?? extraText(step.excludes, text);
+          break;
+        }
+        case "approveInstall": {
+          const outcome = await attempt(() => s.approveInstall(step.approveInstall, step.user === undefined ? undefined : { user: step.user }));
+          if (outcome.value) {
+            const f = outcome.value;
+            (features[step.as] = f), (ids[step.as] = f.id);
+            outcome.value = { id: alias(f.id), name: f.name, user: f.user, hash: f.hash, origin: f.origin, grant: [...f.grant].sort() };
+          }
+          problem = checkOutcome(step.expect, outcome);
+          break;
+        }
+        case "denyInstall":
+          problem = checkOutcome(step.expect, await attempt(() => s.denyInstall(step.denyInstall, step.user === undefined ? undefined : { user: step.user })));
+          break;
+        case "storeFails":
+          shared.storeFails = step.storeFails;
+          break;
+        case "authenticated":
+          problem = checkOutcome({ result: step.authenticated }, { value: shared.authenticated ?? 0 });
           break;
         default:
           problem = `unknown step ${JSON.stringify(step)}`;

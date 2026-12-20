@@ -94,6 +94,29 @@ calls `request_install`. That never installs anything: it saves the code and
 a request for exactly the scopes the feature uses in `graft-requests/`, and a
 person approves it or deletes it.
 
+## Let your users' agents reach the real app
+
+Tell Graft how you sign people in, and their agents can work from anywhere:
+
+```js
+// graft.serve.js
+export default surface({
+  // ...your app, as above
+  authenticate: (headers) => db.userForToken(headers.authorization),
+});
+```
+
+```bash
+npx graft serve
+```
+
+Over MCP, an agent signed in as Ana can read the guide, try a feature on
+sample data, ask Ana to install it, and run what Ana has installed. It can't
+install anything or say yes for Ana, and it sees nothing of anyone else's.
+Ana answers in your app, with `installRequests`, `approveInstall` and
+`approve`. To put it inside your own HTTP server, use
+`endpoint(surface, { dev: "graft.dev.js" })`.
+
 ## Safe by default
 
 - **Sealed.** Each feature runs in its own WebAssembly sandbox. No network, no

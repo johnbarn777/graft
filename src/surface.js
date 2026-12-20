@@ -8,6 +8,7 @@ import {
 import { checkShape, renderShape, commandProblem, commandInputProblem, shapeProblem, forbiddenKey, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
 import { breakingPart, unfit, usesOf, versionProblem } from "./versions.js";
+import { renderLiveRequest } from "./request.js";
 import { EXTENSION_OPTIONS, AUDIT_BATCH, graftDefinition, installPayload } from "./extensions.js";
 
 const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
@@ -17,6 +18,8 @@ const POLICY_MS = 2000;
 const EFFECTS = ["read", "write", "destructive"];
 const APPROVAL_MS = 24 * 60 * 60 * 1000;
 const APPROVALS_WAITING = 20;
+const REQUESTS_KEEP = 20;
+const REQUESTS_SIZE = 2 * 1024 * 1024;
 export const SPEC = "graft/0.3";
 const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
 
@@ -70,6 +73,9 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   check every install (before.feature.install) and receive the audit log (audit.written). It takes the options of
  *   surface() that aren't Graft's own: canGrant, audit, limits, network, secrets, secretStore, store, fetch, now,
  *   timeZone, approve and schedule; fetch and now default to this surface's. Default: none.
+ * @param {(headers: Record<string, string>) => string | null | undefined | Promise<string | null | undefined>} [spec.authenticate]
+ *   Who is calling, for `serve`: given a request's headers (names in lowercase), return the signed-in user's id, or
+ *   nothing to refuse. Asked on every request. Default: none, and the surface can't be served.
  * @typedef {object} Capability
  * @property {string} does                   What it does, in a sentence.
  * @property {string} [scope]                Permission scope; defaults to the capability's name.
@@ -82,6 +88,7 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *
  * @typedef {{ at: string, user: string, feature: string, featureId: string, featureHash: string, surfaceVersion: string, capability: string, ok: boolean, ms: number, deprecated?: true, error?: string, detail?: string, approval?: string }} AuditEntry
  * @typedef {{ id: string, user: string, feature: string, featureId: string, featureHash: string, capability: string, does: string, input: any, status: "waiting" | "approved" | "denied", at: string, expiresAt: string }} Approval
+ * @typedef {{ id: string, user: string, status: "waiting" | "denied", at: string, name: string, hash: string, grant: string[], why: string | null, source: string, replaces: { id: string, hash: string, grant: string[] }[], markdown: string }} InstallRequest
  */
 export function surface(spec) {
   return new Surface(spec);
@@ -101,6 +108,7 @@ class Surface {
   #lastFired = new Map();
   #approvals = new Map();
   #nextApproval = 1;
+  #kept = new Map();
   #auditQueue = [];
   #auditDropped = 0;
   #exporting = null;
@@ -109,12 +117,16 @@ class Surface {
   constructor({
     name, about = "", version = "0.1.0", capabilities = {}, events = {}, canGrant = () => true, audit, limits = {},
     network = [], schedule = false, store = new Map(), fetch = globalThis.fetch, now = () => new Date(),
-    secrets = {}, secretStore = new Map(), before = {}, timeZone, approve = ["destructive"], devMode, extensions,
+    secrets = {}, secretStore = new Map(), before = {}, timeZone, approve = ["destructive"], devMode, extensions, authenticate,
   }) {
     if (devMode !== undefined && typeof devMode !== "function") {
       throw new Error("devMode should be a function that returns { surface, user }: a new surface over sample data, and the sample user");
     }
     this.devMode = devMode;
+    if (authenticate !== undefined && typeof authenticate !== "function") {
+      throw new Error("authenticate should be a function that takes a request's headers and returns the signed-in user's id, or nothing to refuse");
+    }
+    this.authenticate = authenticate;
     if (typeof timeZone === "string") {
       const problem = zoneProblem(timeZone);
       if (problem) throw new Error(`timeZone: ${problem}`);
@@ -248,7 +260,11 @@ class Surface {
 
   /** The contract as Markdown (GRAFT.md), for people and coding agents. */
   describe() {
-    return renderGuide(this.contract, renderShape, this._extending ? { name: this._extending.name, capabilities: this._extending.contract.capabilities, network: this._extending.contract.network, secrets: this._extending.contract.secrets } : null);
+    return this._describe(this.contract);
+  }
+
+  _describe(contract) {
+    return renderGuide(contract, renderShape, this._extending ? { name: this._extending.name, capabilities: this._extending.contract.capabilities, network: this._extending.contract.network, secrets: this._extending.contract.secrets } : null);
   }
 
   /**
@@ -264,20 +280,23 @@ class Surface {
     return [...this.#approvals.values()].filter((a) => user === undefined || a.user === user).map(shown);
   }
 
-  /** Let one waiting call go ahead: the next identical call from that feature runs, once. */
-  approve(id) {
-    return this.#answer(id, "approved");
+  /**
+   * Let one waiting call go ahead: the next identical call from that feature runs, once.
+   * Pass `{ user }`, the person answering, when the id comes from a request of theirs: only their own calls can be answered.
+   */
+  approve(id, { user } = {}) {
+    return this.#answer(id, "approved", user);
   }
 
-  /** Refuse one waiting call: the feature's identical calls fail with "said no" until it expires. */
-  deny(id) {
-    return this.#answer(id, "denied");
+  /** Refuse one waiting call: the feature's identical calls fail with "said no" until it expires. Takes `{ user }` as approve does. */
+  deny(id, { user } = {}) {
+    return this.#answer(id, "denied", user);
   }
 
-  #answer(id, status) {
+  #answer(id, status, user) {
     this.#dropExpiredApprovals();
     const approval = this.#approvals.get(id);
-    if (!approval) throw new Error(`No approval "${clip(id, 100)}" is waiting. It may have expired (approvals last 24 hours) or been used. List them with approvals(user)`);
+    if (!approval || (user !== undefined && approval.user !== user)) throw new Error(`No approval "${clip(id, 100)}" is waiting. It may have expired (approvals last 24 hours) or been used. List them with approvals(user)`);
     approval.status = status;
     return shown(approval);
   }
@@ -313,6 +332,123 @@ class Surface {
       entry.approval = id;
     }
     throw new Refusal(`"${capability}" is waiting for approval (${entry.approval}): it needs the user's yes each time, so it didn't run. ${this.name} has asked them. Stop here; once they approve, run the same command with the same input again`);
+  }
+
+  /**
+   * Installs that agents asked for through `serve`, oldest first, waiting or denied. Show the user each one's
+   * `markdown`: why, every scope and what it allows, and what it `replaces`. Then call approveInstall(id) or denyInstall(id).
+   *
+   * @param {string} [user]  Only this user's. Default: everyone's.
+   * @returns {Promise<InstallRequest[]>}
+   */
+  async installRequests(user) {
+    let saved;
+    await this.#updateRequests((all) => void (saved = all.requests));
+    let records = [];
+    await this.#updateInstalls((all) => void (records = all));
+    return saved.filter((r) => user === undefined || r.user === user).map((r) => {
+      const replaces = records.filter((i) => i.user === r.user && i.name === r.name).map(({ id, hash, grant }) => ({ id, hash, grant }));
+      return { ...r, replaces, markdown: renderLiveRequest(this.contract, r, replaces) };
+    });
+  }
+
+  /**
+   * Say yes to one install request: install exactly the code and scopes it showed, for the user it's for, then
+   * uninstall their older version of the same name, whose saved data it keeps. If it can't install, it stays waiting.
+   * Pass `{ user }`, the person answering, when the id comes from a request of theirs: only their own can be answered.
+   *
+   * @returns {Promise<Feature>}
+   */
+  async approveInstall(id, { user } = {}) {
+    const request = await this.#takeRequest(id, user);
+    let feature;
+    try {
+      feature = await this.#install(request.source, { user: request.user, grant: request.grant, name: request.name, origin: `install request ${id}` }, null, request.tried);
+    } catch (error) {
+      await this.#updateRequests((all) => ({ ...all, requests: [...all.requests, request] }));
+      throw error;
+    }
+    let older = [];
+    await this.#updateInstalls((records) => void (older = records.filter((r) => r.user === request.user && r.name === request.name && r.id !== feature.id)));
+    for (const r of older) await this.uninstall(r.id);
+    return feature;
+  }
+
+  /** Say no to one install request. The agent that asked can see that. Takes `{ user }` as approveInstall does. */
+  async denyInstall(id, { user } = {}) {
+    await this.#updateRequests((all) => {
+      const request = waitingRequest(all.requests, id, user);
+      return { ...all, requests: all.requests.map((r) => (r === request ? { ...r, status: "denied" } : r)) };
+    });
+  }
+
+  /** Take one waiting request out of the store, so that it's answered once. */
+  async #takeRequest(id, user) {
+    let request;
+    await this.#updateRequests((all) => {
+      request = waitingRequest(all.requests, id, user);
+      return { ...all, requests: all.requests.filter((r) => r !== request) };
+    });
+    return request;
+  }
+
+  /** For serve: keep a request for the user to answer. An id is never used for anything but what it first showed. */
+  async _requestInstall(user, { request, source }) {
+    for (const scope of request.grant) {
+      if (!(await this.#allowed(user, scope))) throw new Error(`${user} isn't allowed to grant "${scope}" on ${this.name}, so nothing was requested. Write it without what needs "${scope}"`);
+    }
+    let saved;
+    await this.#updateRequests(({ next, requests }) => {
+      const theirs = requests.filter((r) => r.user === user);
+      saved = theirs.find((r) => r.status === "waiting" && r.name === request.name && r.hash === request.hash && r.why === request.why && JSON.stringify([r.grant, r.tried]) === JSON.stringify([request.grant, request.tried]));
+      if (saved) return undefined;
+      const others = theirs.filter((r) => r.name !== request.name);
+      if (others.filter((r) => r.status === "waiting").length >= REQUESTS_KEEP) throw new Error(`${user} already has ${REQUESTS_KEEP} install requests waiting. Ask them to answer those first`);
+      const dropped = new Set(theirs.filter((r) => r.name === request.name));
+      saved = { id: `r${next}`, user, status: "waiting", at: this.now().toISOString(), ...request, source };
+      const size = (r) => JSON.stringify(r).length;
+      const denied = others.filter((r) => r.status === "denied");
+      let total = size(saved) + others.reduce((sum, r) => sum + size(r), 0);
+      while (denied.length && (denied.length >= REQUESTS_KEEP || total > REQUESTS_SIZE)) {
+        const oldest = denied.shift();
+        dropped.add(oldest);
+        total -= size(oldest);
+      }
+      if (total > REQUESTS_SIZE) throw new Error(`${user}'s waiting install requests would hold too much code. Send a smaller feature, or ask them to answer those waiting first`);
+      return { next: next + 1, requests: [...requests.filter((r) => !dropped.has(r)), saved] };
+    });
+    return (await this.installRequests(user)).find((r) => r.id === saved.id);
+  }
+
+  /** For serve: what graft migrate reads about a user's features: each one's hash, version and the steps it was tried with. */
+  async _history(user) {
+    let records = [];
+    await this.#updateInstalls((all) => void (records = all));
+    const asked = await this.installRequests(user);
+    return [...records.filter((r) => r.user === user), ...asked].map(({ hash, surfaceVersion, tried = null }) => ({ hash, surfaceVersion, tried }));
+  }
+
+  /** For serve: a user's features that restore() kept without running, and why. */
+  _keptFor(user) {
+    return [...this.#kept.values()].filter((k) => k.user === user);
+  }
+
+  /** Read the saved install requests, let `change` return the new ones (or nothing to keep them), and save them. One at a time. */
+  #updateRequests(change) {
+    const run = this.#installsLock.then(async () => {
+      const raw = await this.#stored("get", REQUESTS_KEY);
+      let all;
+      try {
+        all = raw ? JSON.parse(raw) : { next: 1, requests: [] };
+        if (!Array.isArray(all.requests) || !Number.isInteger(all.next)) throw new Error("not requests");
+      } catch {
+        throw hostError(`the saved install requests (store key ${REQUESTS_KEY}) can't be read; fix or remove them`);
+      }
+      const next = change(all);
+      if (next) await this.#stored("set", REQUESTS_KEY, JSON.stringify(next));
+    });
+    this.#installsLock = run.catch(() => {});
+    return run;
   }
 
   /**
@@ -386,8 +522,10 @@ class Surface {
         const digest = typeof record.source === "string" ? createHash("sha256").update(record.source).digest("hex") : null;
         if (`sha256:${digest}` !== record.hash) throw new Error("Its saved code doesn't match its hash, so it wasn't run. Install it again from its origin");
         const f = await this.#install(record.source, { user: record.user, grant: record.grant, name: record.name ?? undefined, origin: record.origin ?? undefined, limits: record.limits ?? {} }, record);
+        this.#kept.delete(record.id);
         results.push({ id: record.id, name: f.name, user: record.user, ok: true });
       } catch (error) {
+        this.#kept.set(record.id, { id: record.id, name: record.name ?? null, user: record.user, error: error.hostOnly ? `${this.name} couldn't save it, so it isn't running. It's tried again when ${this.name} restarts` : error.message });
         results.push({ id: record.id, name: record.name ?? null, user: record.user, ok: false, error: error.message });
       }
     }
@@ -410,6 +548,7 @@ class Surface {
       gone = records.find((r) => r.id === id);
       return gone ? records.filter((r) => r !== gone) : undefined;
     });
+    this.#kept.delete(id);
     if (!feature && gone && !gone.name && typeof gone.source === "string" && typeof this.#store.delete === "function") {
       await this.#store.delete(JSON.stringify([gone.user, "source", createHash("sha256").update(gone.source).digest("hex")]));
     }
@@ -427,7 +566,7 @@ class Surface {
     });
   }
 
-  async #install(source, { user, grant = [], name, origin, limits = {} } = {}, record) {
+  async #install(source, { user, grant = [], name, origin, limits = {} } = {}, record, tried) {
     const started = performance.now();
     if (!user) throw new Error("install() needs the user the feature acts for: install(source, { user })");
     if (typeof source !== "string") throw new Error("install() needs the feature's source code as a string");
@@ -533,11 +672,11 @@ class Surface {
           const highest = Math.max(this.#nextId - 1, ...records.map((r) => Number(String(r.id).slice(1)) || 0));
           id = `f${highest + 1}`;
           this.#nextId = highest + 2;
-          return [...records, { id, user, name: name ?? null, origin: kept, hash, grant: [...granted], limits, source, at: installedAt, ...made }];
+          return [...records, { id, user, name: name ?? null, origin: kept, hash, grant: [...granted], limits, source, at: installedAt, ...made, ...(tried && { tried }) }];
         });
       } catch (error) {
         sandbox.dispose();
-        throw new Error(`${name ?? shape.name ?? "Feature"} couldn't be saved, so it wasn't installed: ${error.message}`);
+        throw hostError(`${name ?? shape.name ?? "Feature"} couldn't be saved, so it wasn't installed: ${error.message}`, error);
       }
     } else {
       this.#nextId = Math.max(this.#nextId, (Number(String(id).slice(1)) || 0) + 1);
@@ -546,7 +685,7 @@ class Surface {
           await this.#updateInstalls((records) => records.map((r) => (r.id === id ? { ...r, ...made } : r)));
         } catch (error) {
           sandbox.dispose();
-          throw new Error(`${name ?? shape.name ?? "Feature"} fits ${this.name} ${this.version}, but that couldn't be saved, so it isn't running: ${error.message}`);
+          throw hostError(`${name ?? shape.name ?? "Feature"} fits ${this.name} ${this.version}, but that couldn't be saved, so it isn't running: ${error.message}`, error);
         }
       }
     }
@@ -728,19 +867,28 @@ class Surface {
   /** Read the saved installs, let `change` return the new list (or nothing to keep it), and save it. One at a time. */
   #updateInstalls(change) {
     const run = this.#installsLock.then(async () => {
-      const raw = await this.#store.get(INSTALLS_KEY);
+      const raw = await this.#stored("get", INSTALLS_KEY);
       let records;
       try {
         records = raw ? JSON.parse(raw) : [];
         if (!Array.isArray(records)) throw new Error("not a list");
       } catch {
-        throw new Error(`the saved list of installed features (store key ${INSTALLS_KEY}) can't be read; fix or remove it`);
+        throw hostError(`the saved list of installed features (store key ${INSTALLS_KEY}) can't be read; fix or remove it`);
       }
       const next = change(records);
-      if (next) await this.#store.set(INSTALLS_KEY, JSON.stringify(next));
+      if (next) await this.#stored("set", INSTALLS_KEY, JSON.stringify(next));
     });
     this.#installsLock = run.catch(() => {});
     return run;
+  }
+
+  /** Use the store for the host's own lists. What goes wrong there is for the host to see, not for an agent. */
+  async #stored(op, ...args) {
+    try {
+      return await this.#store[op](...args);
+    } catch (error) {
+      throw hostError(error?.message ?? String(error), error);
+    }
   }
 
   #unload(feature) {
@@ -931,6 +1079,17 @@ function hookAnswer(answer, hook, event) {
 
 /** Where the list of installed features is kept in the store. Feature storage keys are longer arrays. */
 const INSTALLS_KEY = JSON.stringify(["installs"]);
+const REQUESTS_KEY = JSON.stringify(["requests"]);
+
+/** An error about the host's own store or files, which agents are never shown. */
+export const hostError = (message, cause) => Object.assign(new Error(message, cause && { cause }), { hostOnly: true });
+
+/** The waiting request with this id, if it's this user's (or any user's, if none is given). Throws naming the fix. */
+function waitingRequest(requests, id, user) {
+  const request = requests.find((r) => r.id === id && r.status === "waiting" && (user === undefined || r.user === user));
+  if (!request) throw new Error(`No install request "${clip(id, 100)}" is waiting. It may have been answered, or replaced by a newer one for the same feature. List them with installRequests(user)`);
+  return request;
+}
 
 function scheduleKey(storageKey, event) {
   return JSON.stringify(["schedule", ...JSON.parse(storageKey), event]);

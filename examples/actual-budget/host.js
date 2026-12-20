@@ -1,6 +1,6 @@
 // Runs Actual headless on a fresh copy of the sample budget and opens a Graft
 // surface on it. Each call gets its own throwaway data folder.
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as actual from "@actual-app/api";
@@ -99,27 +99,33 @@ function hush() {
   const original = { log: console.log, info: console.info, debug: console.debug, warn: console.warn, error: console.error };
   const quiet = (fn) => (...args) => {
     const first = typeof args[0] === "string" ? args[0] : "";
-    if (first.startsWith("[Breadcrumb]") || first.startsWith("Loading fresh") || first.startsWith("Syncing") || first.startsWith("cloudStorage") || first.startsWith("Performing transaction") || first.startsWith("Debug data")) return;
+    if (first.startsWith("[Breadcrumb]") || first.startsWith("Loading fresh") || first.startsWith("Syncing") || first.startsWith("cloudStorage") || first.startsWith("Performing transaction") || first.startsWith("Debug data") || first.startsWith("Loaded spreadsheet")) return;
     fn(...args);
   };
   for (const key of Object.keys(original)) console[key] = quiet(original[key]);
   return () => Object.assign(console, original);
 }
 
-/** Opens Actual on a fresh sample budget, with the surface at release `version`. */
-export async function openActual({ version } = {}) {
+/**
+ * Opens Actual on a fresh sample budget, with the surface at release `version`. For graft serve, `budget` is a folder
+ * that keeps a budget between runs (filled by `fill` the first time), `store` keeps its installs, and `authenticate`
+ * says whose request it is.
+ */
+export async function openActual({ version, budget, fill = seed, store = new Map(), authenticate } = {}) {
   const restore = hush();
-  const dataDir = await mkdtemp(join(tmpdir(), "graft-actual-"));
+  const dataDir = budget ?? (await mkdtemp(join(tmpdir(), "graft-actual-")));
+  if (budget) await mkdir(budget, { recursive: true });
   await actual.init({ dataDir });
-  await actual.runImport("Graft PoC", seed);
+  const [saved] = budget ? await actual.getBudgets() : [];
+  if (saved) await actual.loadBudget(saved.id);
+  else await actual.runImport(budget ? "My Finances" : "Graft PoC", fill);
   const sent = [];
   const logs = [];
   const ntfy = fakeNtfy(sent);
   const datadog = fakeDatadog(logs);
   const fetch = (url, init) => (new URL(url).hostname === "http-intake.logs.datadoghq.com" ? datadog : ntfy)(url, init);
-  const store = new Map();
   const open = async (version) => {
-    const opened = actualSurface({ timeZone: (user) => (user === USER ? USER_ZONE : undefined), fetch, store, version });
+    const opened = actualSurface({ timeZone: (user) => (user === USER ? USER_ZONE : undefined), fetch, store, version, authenticate });
     await opened.setSecret(USER, "ntfy", SAMPLE_NTFY_TOKEN);
     await opened.extensions.setSecret(OWNER, "ntfy", SAMPLE_NTFY_TOKEN);
     await opened.extensions.setSecret(OWNER, "datadog", SAMPLE_DATADOG_KEY);
@@ -160,7 +166,7 @@ export async function openActual({ version } = {}) {
     await graft.flush();
     graft.close();
     await actual.shutdown();
-    await rm(dataDir, { recursive: true, force: true });
+    if (!budget) await rm(dataDir, { recursive: true, force: true });
     restore();
   }
 

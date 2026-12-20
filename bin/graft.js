@@ -10,32 +10,19 @@
 //
 // Add --extensions to any of them to work on Graft's own surface on the app instead, for extensions.
 //   graft mcp                                  serve guide, try, migrate and request_install to an agent over MCP (stdio)
+//   graft serve                                serve the real app to its signed-in users' agents over MCP (HTTP)
 //
 // The app is found through graft.dev.js, in this folder or one above (or --host <file>):
 // a module whose default export is the app's surface, with devMode set.
-import { readFile, readdir, writeFile, access, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { createInterface } from "node:readline";
 import { tryFeature, renderReport, newFeature, USAGE } from "../src/devmode.js";
+import { CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, findUp, loadSurface, readAll } from "../src/hostfile.js";
 import { serveStdio } from "../src/mcp.js";
+import { plain } from "../src/request.js";
+import { serve } from "../src/serve.js";
 import { migrationBrief } from "../src/versions.js";
-
-const DEV_FILE = "graft.dev.js";
-const REQUESTS = "graft-requests";
-const CONTRACTS = "contracts";
-
-/** Every JSON file in a folder next to the app's graft.dev.js; none if the folder isn't there. */
-async function readAll(hostPath, folder) {
-  const dir = join(dirname(hostPath), folder);
-  const files = (await readdir(dir).catch(() => [])).filter((f) => f.endsWith(".json")).sort();
-  return Promise.all(files.map(async (f) => {
-    try {
-      return JSON.parse(await readFile(join(dir, f), "utf8"));
-    } catch (error) {
-      throw new Error(`${join(dir, f)} can't be read as JSON: ${error.message}. ${folder === CONTRACTS ? "Save it again with graft contract" : "Delete it, and request the install again"}`);
-    }
-  }));
-}
 
 /** Graft's own surface on the app, for --extensions. */
 function extensionsOf(host) {
@@ -44,27 +31,53 @@ function extensionsOf(host) {
 }
 
 async function findHostIn(explicit, extensions = false) {
-  let path = explicit && resolve(explicit);
-  if (!path) {
-    for (let dir = process.cwd(); ; dir = dirname(dir)) {
-      const candidate = join(dir, DEV_FILE);
-      if (await access(candidate).then(() => true, () => false)) {
-        path = candidate;
-        break;
-      }
-      if (dirname(dir) === dir) break;
-    }
-  }
+  const path = explicit ? resolve(explicit) : await findUp(DEV_FILE);
   if (!path) throw new Error(`No ${DEV_FILE} here or in a folder above. Run graft in the app's folder, or pass --host <path to its ${DEV_FILE}>`);
-  const module = await import(pathToFileURL(path).href).catch((error) => {
-    throw new Error(`${path} didn't load: ${error.message}`);
-  });
-  const isSurface = (v) => typeof v?.install === "function" && typeof v?.describe === "function";
-  const pick = (host) => ({ host: extensions ? extensionsOf(host) : host, file: path });
-  if (isSurface(module.default)) return pick(module.default);
-  const found = Object.values(module).filter(isSurface);
-  if (found.length === 1) return pick(found[0]);
-  throw new Error(`${path} should export the app's surface as its default export (export default surface({ ..., devMode }))`);
+  const host = await loadSurface(path);
+  return { host: extensions ? extensionsOf(host) : host, file: path };
+}
+
+const SERVE_HELP = `Type here to answer for the app's users:
+  requests        the installs agents asked for, with what each would do
+  approvals       the calls waiting for a person's yes
+  approve <id>    say yes to one, like approve r1 or approve a1
+  deny <id>       say no`;
+
+/** A call waiting for a person's yes, as graft serve shows it. */
+const shownCall = (a) => `${a.id}: ${plain(a.user)}'s ${plain(a.feature)} wants ${a.capability}: ${a.does} Input: ${plain(JSON.stringify(a.input))}`;
+
+/** Print each call that starts waiting for a person's yes, whether an agent, an event or a schedule made it. Returns how to stop. */
+function announceCalls(host) {
+  let shown = new Set();
+  const timer = setInterval(() => {
+    const waiting = host.approvals().filter((a) => a.status === "waiting");
+    for (const a of waiting) if (!shown.has(a.id)) console.log(`\n${shownCall(a)}\napprove ${a.id}, or deny ${a.id}`);
+    shown = new Set(waiting.map((a) => a.id));
+  }, 500);
+  return () => clearInterval(timer);
+}
+
+/** Answer install requests and approvals typed in the terminal that runs graft serve. */
+async function answerTyped(host, line) {
+  const [word, id, extra] = line.trim().split(/\s+/);
+  if (!word) return null;
+  if (word === "requests" && !id) {
+    const waiting = (await host.installRequests()).filter((r) => r.status === "waiting");
+    return waiting.map((r) => `${r.markdown}\napprove ${r.id}, or deny ${r.id}`).join("\n") || "No install requests are waiting.";
+  }
+  if (word === "approvals" && !id) {
+    return host.approvals().filter((a) => a.status === "waiting").map(shownCall).join("\n") || "No calls are waiting.";
+  }
+  if ((word === "approve" || word === "deny") && id && !extra) {
+    if (/^r\d+$/.test(id)) {
+      if (word === "deny") return await host.denyInstall(id), `Denied ${id}.`;
+      const f = await host.approveInstall(id);
+      return `Installed ${plain(f.name)} (${f.id}) for ${plain(f.user)}.`;
+    }
+    const a = host[word](id);
+    return `${word === "approve" ? "Approved" : "Denied"} ${id}: ${a.capability} for ${plain(a.user)}'s ${plain(a.feature)}.${word === "approve" ? " It goes ahead when the same command runs again." : ""}`;
+  }
+  return SERVE_HELP;
 }
 
 async function main(argv) {
@@ -132,7 +145,41 @@ async function main(argv) {
     });
     return 0;
   }
-  if (command !== "try") throw new Error(`Unknown command "${command}". Use graft try, graft new, graft guide, graft contract, graft migrate or graft mcp`);
+  if (command === "serve") {
+    if (extensions) throw new Error("graft serve serves the app, not its extensions; remove --extensions");
+    const option = (flag, example) => {
+      const at = rest.indexOf(flag);
+      if (at === -1) return undefined;
+      const [, value] = rest.splice(at, 2);
+      if (!value || value.startsWith("--")) throw new Error(`${flag} needs a value, like ${flag} ${example}`);
+      return value;
+    };
+    const [port, listen, dev] = [option("--port", "8484"), option("--listen", "127.0.0.1"), option("--dev", DEV_FILE)];
+    if (port !== undefined && !(/^\d{1,5}$/.test(port) && +port <= 65535)) throw new Error(`--port needs a number up to 65535, not ${port}`);
+    if (rest.length) throw new Error(`graft serve takes --port, --listen, --dev and --host; remove ${rest[0]}`);
+    const path = hostFile ? resolve(hostFile) : await findUp(SERVE_FILE);
+    if (!path) throw new Error(`No ${SERVE_FILE} here or in a folder above. Make one that exports the real app's surface, with authenticate (export default surface({ ..., authenticate })), or pass --host <its path>. An app with a web server of its own can call serve(surface, { dev: "${DEV_FILE}" }) instead`);
+    const devFile = dev ? resolve(dev) : await findUp(DEV_FILE, dirname(path));
+    if (!devFile) throw new Error(`No ${DEV_FILE} next to ${path} or above, so agents would have no sample data to try features on. Pass --dev <path to it>`);
+    const host = await loadSurface(path, "export default surface({ ..., authenticate })");
+    if (host.authenticate) for (const r of await host.restore()) if (!r.ok) console.log(`${plain(r.name ?? r.id)} (${r.id}) was kept but isn't running: ${plain(r.error)}`);
+    const served = await serve(host, {
+      dev: devFile, ...(port !== undefined && { port: +port }), ...(listen !== undefined && { listen }),
+      onRequest: (r) => console.log(`\n${r.markdown}\napprove ${r.id}, or deny ${r.id}`),
+    });
+    console.log(`Serving ${host.name} to its users' agents at ${served.url}\n${SERVE_HELP}`);
+    if (!/^(127\.|::1$|localhost$)/.test(listen ?? "127.0.0.1")) console.log(`\nCareful: other machines can reach this, and sign-in headers go over the network as they are. Put TLS in front of it.`);
+    const quiet = announceCalls(host);
+    const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+    let queue = Promise.resolve();
+    lines.on("line", (line) => (queue = queue.then(() => answerTyped(host, line)).then((text) => text && console.log(text), (error) => console.log(error.message))));
+    await new Promise((done) => ["SIGINT", "SIGTERM"].forEach((signal) => process.once(signal, done)));
+    quiet();
+    await served.close();
+    await host.flush();
+    return 0;
+  }
+  if (command !== "try") throw new Error(`Unknown command "${command}". Use graft try, graft new, graft guide, graft contract, graft migrate, graft mcp or graft serve`);
   const { host } = await findHost(hostFile);
   const file = rest.length && !rest[0].startsWith("--") ? rest.shift() : null;
   const source = file === null ? null : await readFile(file, "utf8").catch(() => {

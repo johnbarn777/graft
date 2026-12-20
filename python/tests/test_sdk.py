@@ -217,6 +217,21 @@ class NodeParity(unittest.TestCase):
             self.assertEqual(outputs[0], outputs[1])
             self.assertIn('export const name = "My tagger";', outputs[0][1])
 
+    def test_a_long_guide_comes_in_the_parts_the_node_server_gives(self):
+        import subprocess
+
+        from graft._mcp import guide_parts
+
+        guide = (ROOT / "examples/actual-budget/GRAFT.md").read_text()
+        script = ('import { guideParts } from "./src/mcp.js"; import { readFileSync } from "node:fs";'
+                  'console.log(JSON.stringify(guideParts(readFileSync("examples/actual-budget/GRAFT.md", "utf8"))))')
+        node = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                              capture_output=True, text=True, check=True)
+        parts = guide_parts(guide)
+        self.assertEqual(parts, json.loads(node.stdout))
+        self.assertEqual("".join(parts), guide)
+        self.assertGreater(len(parts), 1)
+
     def test_graft_mcp_answers_what_the_node_server_answers(self):
         import os
         import re
@@ -242,6 +257,7 @@ class NodeParity(unittest.TestCase):
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
             call("g", "guide"),
+            call("p", "guide", {"part": 2}),
             call(3, "try", {"code": tagger, "args": ["Show my TODOs", "--emit", "note.saved",
                                                     '{"id":"n1","title":"Plan","body":"TODO a. TODO b."}']}),
             call(4, "try", {}),
@@ -276,7 +292,7 @@ class NodeParity(unittest.TestCase):
                 files = {f.name: f.read_text("utf-8") for f in sorted((folder / "graft-requests").iterdir())}
                 outputs.append((same(r.stdout, folder), r.stderr, files))
             self.assertEqual(outputs[0], outputs[1])
-            self.assertEqual(len(outputs[0][0].splitlines()), 15)
+            self.assertEqual(len(outputs[0][0].splitlines()), 16)
             self.assertEqual(sorted(outputs[0][2]), ["todo-tagger.js", "todo-tagger.json", "todo-tagger.md"])
             self.assertEqual(outputs[0][2]["todo-tagger.js"], tagger)
 

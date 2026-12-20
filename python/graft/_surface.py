@@ -19,6 +19,7 @@ from ._builtins import (
 )
 from ._describe import render_guide
 from ._extensions import AUDIT_BATCH, EXTENSION_OPTIONS, graft_definition, install_payload, spec_entry
+from ._request import render_live_request
 from ._sandbox import Sandbox
 from ._shape import (
     check_shape, command_input_problem, command_problem, forbidden_key, parse_input, render_shape, validate_shape,
@@ -33,12 +34,18 @@ POLICY_SECONDS = 2.0
 EFFECTS = ("read", "write", "destructive")
 APPROVAL_HOURS = 24
 APPROVALS_WAITING = 20
+REQUESTS_KEEP = 20
+REQUESTS_SIZE = 2 * 1024 * 1024
 _NAME = re.compile(r"^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$", re.ASCII)
 
 
 class GraftError(Exception):
     """Something a host should show or log: a refused install, a failed run, a misconfigured surface.
     The message says what to do next."""
+
+
+class HostError(GraftError):
+    """An error about the host's own store or files, which agents are never shown."""
 
 
 class CapabilityError(Exception):
@@ -102,6 +109,9 @@ def surface(**spec) -> "Surface":
                                              # It takes surface()'s options that aren't Graft's own: can_grant,
                                              # audit, limits, network, secrets, secret_store, store, fetch, now,
                                              # time_zone, approve and schedule; fetch and now default to yours
+        authenticate=None,                   # who is calling, for serve(): a function (sync or async) given a request's
+                                             # headers (names in lowercase) that returns the signed-in user's id, or
+                                             # None to refuse. Asked on every request; without it, nothing is served
     )
 
     A capability's `run(input, who)` may be sync or async and must return JSON-safe data.
@@ -113,11 +123,15 @@ class Surface:
     def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
                  audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None,
                  secrets=None, secret_store=None, before=None, time_zone=None, approve=("destructive",), dev_mode=None,
-                 extensions=None):
+                 extensions=None, authenticate=None):
         if dev_mode is not None and not callable(dev_mode):
             raise GraftError('dev_mode should be a function that returns {"surface": ..., "user": ...}: a new surface '
                              "over sample data, and the sample user")
         self.dev_mode = dev_mode
+        if authenticate is not None and not callable(authenticate):
+            raise GraftError("authenticate should be a function that takes a request's headers and returns the "
+                             "signed-in user's id, or None to refuse")
+        self.authenticate = authenticate
         if isinstance(time_zone, str):
             problem = zone_problem(time_zone)
             if problem:
@@ -158,6 +172,7 @@ class Surface:
         self.approval_effects = list(dict.fromkeys(approve))
         self._approvals: dict[str, dict] = {}
         self._next_approval = 1
+        self._kept: dict[str, dict] = {}
         self._event_notes = {}
         for event, means in list(events.items()):
             if event.startswith(RESERVED_EVENT_PREFIX):
@@ -288,7 +303,10 @@ class Surface:
 
     def describe(self) -> str:
         """The contract as Markdown (GRAFT.md), for people and coding agents."""
-        return render_guide(self.contract, {"name": self._extending.name, **{k: self._extending.contract[k] for k in ("capabilities", "network", "secrets")}}
+        return self._describe(self.contract)
+
+    def _describe(self, contract: dict) -> str:
+        return render_guide(contract, {"name": self._extending.name, **{k: self._extending.contract[k] for k in ("capabilities", "network", "secrets")}}
                             if getattr(self, "_extending", None) else None)
 
     # ── install ─────────────────────────────────────────────────────────────
@@ -304,18 +322,20 @@ class Surface:
         self._drop_expired_approvals()
         return [_shown(a) for a in self._approvals.values() if user is None or a["user"] == user]
 
-    def approve(self, id: str) -> dict:
-        """Let one waiting call go ahead: the next identical call from that feature runs, once."""
-        return self._answer(id, "approved")
+    def approve(self, id: str, *, user: str | None = None) -> dict:
+        """Let one waiting call go ahead: the next identical call from that feature runs, once. Pass `user`,
+        the person answering, when the id comes from a request of theirs: only their own calls can be answered."""
+        return self._answer(id, "approved", user)
 
-    def deny(self, id: str) -> dict:
-        """Refuse one waiting call: the feature's identical calls fail with "said no" until it expires."""
-        return self._answer(id, "denied")
+    def deny(self, id: str, *, user: str | None = None) -> dict:
+        """Refuse one waiting call: the feature's identical calls fail with "said no" until it expires.
+        Takes `user` as approve does."""
+        return self._answer(id, "denied", user)
 
-    def _answer(self, id, status):
+    def _answer(self, id, status, user):
         self._drop_expired_approvals()
         approval = self._approvals.get(id)
-        if approval is None:
+        if approval is None or (user is not None and approval["user"] != user):
             raise GraftError(f'No approval "{_clip(id, 100)}" is waiting. It may have expired (approvals last 24 hours) '
                              "or been used. List them with approvals(user)")
         approval["status"] = status
@@ -358,6 +378,116 @@ class Surface:
         raise Refusal(f'"{capability}" is waiting for approval ({entry["approval"]}): it needs the user\'s yes '
                       f"each time, so it didn't run. {self.name} has asked them. Stop here; once they approve, run the "
                       "same command with the same input again")
+
+    # ── install requests ────────────────────────────────────────────────────
+
+    async def install_requests(self, user: str | None = None) -> list[dict]:
+        """Installs that agents asked for through `serve`, oldest first, waiting or denied. Show the user each
+        one's `markdown`: why, every scope and what it allows, and what it `replaces`. Then call
+        approve_install(id) or deny_install(id). Pass a user for only theirs."""
+        saved, records = [], []
+        await self._update_requests(lambda all: saved.extend(all["requests"]))
+        await self._update_installs(lambda all: records.extend(all))
+        shown = []
+        for r in saved:
+            if user is not None and r["user"] != user:
+                continue
+            replaces = [{"id": i["id"], "hash": i["hash"], "grant": i["grant"]} for i in records
+                        if i["user"] == r["user"] and i["name"] == r["name"]]
+            shown.append({**r, "replaces": replaces, "markdown": render_live_request(self.contract, r, replaces)})
+        return shown
+
+    async def approve_install(self, id: str, *, user: str | None = None) -> "Feature":
+        """Say yes to one install request: install exactly the code and scopes it showed, for the user it's for,
+        then uninstall their older version of the same name, whose saved data it keeps. If it can't install, it
+        stays waiting. Pass `user`, the person answering, when the id comes from a request of theirs: only their
+        own can be answered."""
+        request = await self._take_request(id, user)
+        try:
+            feature = await self._install(request["source"], user=request["user"], grant=request["grant"],
+                                          name=request["name"], origin=f"install request {id}", tried=request["tried"])
+        except BaseException:
+            await self._update_requests(lambda all: {**all, "requests": [*all["requests"], request]})
+            raise
+        older = []
+        await self._update_installs(lambda records: older.extend(
+            r["id"] for r in records
+            if r["user"] == request["user"] and r["name"] == request["name"] and r["id"] != feature.id))
+        for old in older:
+            await self.uninstall(old)
+        return feature
+
+    async def deny_install(self, id: str, *, user: str | None = None) -> None:
+        """Say no to one install request. The agent that asked can see that. Takes `user` as approve_install does."""
+        def deny(all):
+            request = _waiting_request(all["requests"], id, user)
+            return {**all, "requests": [{**r, "status": "denied"} if r is request else r for r in all["requests"]]}
+
+        await self._update_requests(deny)
+
+    async def _take_request(self, id, user) -> dict:
+        """Take one waiting request out of the store, so that it's answered once."""
+        taken = []
+
+        def take(all):
+            taken.append(_waiting_request(all["requests"], id, user))
+            return {**all, "requests": [r for r in all["requests"] if r is not taken[0]]}
+
+        await self._update_requests(take)
+        return taken[0]
+
+    async def _request_install(self, user: str, made: dict) -> dict:
+        """For serve: keep a request for the user to answer. An id is never used for anything but what it first
+        showed."""
+        request = made["request"]
+        for scope in request["grant"]:
+            if not await self._allowed(user, scope):
+                raise GraftError(f'{user} isn\'t allowed to grant "{scope}" on {self.name}, so nothing was requested. '
+                                 f'Write it without what needs "{scope}"')
+        asked = []
+        same_if = ("name", "hash", "why", "grant", "tried")
+
+        def keep(all):
+            theirs = [r for r in all["requests"] if r["user"] == user]
+            same = next((r for r in theirs if r["status"] == "waiting"
+                         and [r[k] for k in same_if] == [request[k] for k in same_if]), None)
+            if same:
+                asked.append(same["id"])
+                return None
+            others = [r for r in theirs if r["name"] != request["name"]]
+            if sum(1 for r in others if r["status"] == "waiting") >= REQUESTS_KEEP:
+                raise GraftError(f"{user} already has {REQUESTS_KEEP} install requests waiting. Ask them to answer "
+                                 "those first")
+            dropped = {r["id"] for r in theirs if r["name"] == request["name"]}
+            asked.append(f"r{all['next']}")
+            kept = {"id": asked[0], "user": user, "status": "waiting", "at": iso_utc(self.now()), **request,
+                    "source": made["source"]}
+            denied = [r for r in others if r["status"] == "denied"]
+            total = sum(len(to_json(r)) for r in [kept, *others])
+            while denied and (len(denied) >= REQUESTS_KEEP or total > REQUESTS_SIZE):
+                oldest = denied.pop(0)
+                dropped.add(oldest["id"])
+                total -= len(to_json(oldest))
+            if total > REQUESTS_SIZE:
+                raise GraftError(f"{user}'s waiting install requests would hold too much code. Send a smaller feature, "
+                                 "or ask them to answer those waiting first")
+            return {"next": all["next"] + 1,
+                    "requests": [*(r for r in all["requests"] if r["id"] not in dropped), kept]}
+
+        await self._update_requests(keep)
+        return next(r for r in await self.install_requests(user) if r["id"] == asked[0])
+
+    async def _history(self, user: str) -> list[dict]:
+        """For serve: what graft migrate reads about a user's features: each one's hash, version and the steps it
+        was tried with."""
+        records = []
+        await self._update_installs(lambda all: records.extend(r for r in all if r["user"] == user))
+        return [{"hash": r.get("hash"), "surfaceVersion": r.get("surfaceVersion"), "tried": r.get("tried")}
+                for r in [*records, *await self.install_requests(user)]]
+
+    def _kept_for(self, user: str) -> list[dict]:
+        """For serve: a user's features that restore() kept without running, and why."""
+        return [k for k in self._kept.values() if k["user"] == user]
 
     async def set_secret(self, user: str, name: str, value: str | None):
         """Store, replace or (with None) remove a user's value for one of this surface's secrets.
@@ -414,8 +544,13 @@ class Surface:
                 f = await self._install(source, user=record["user"], grant=record.get("grant") or [],
                                         name=record.get("name"), origin=record.get("origin"),
                                         limits=record.get("limits"), record=record)
+                self._kept.pop(record["id"], None)
                 results.append({"id": record["id"], "name": f.name, "user": record["user"], "ok": True})
             except Exception as error:
+                self._kept[record.get("id")] = {
+                    "id": record.get("id"), "name": record.get("name"), "user": record.get("user"),
+                    "error": f"{self.name} couldn't save it, so it isn't running. It's tried again when {self.name} "
+                             "restarts" if isinstance(error, HostError) else str(error)}
                 results.append({"id": record.get("id"), "name": record.get("name"), "user": record.get("user"),
                                 "ok": False, "error": str(error)})
         return results
@@ -435,6 +570,7 @@ class Surface:
             return [r for r in records if r.get("id") != id] if gone else None
 
         await self._update_installs(drop)
+        self._kept.pop(id, None)
         if not feature and gone and not gone[0].get("name") and isinstance(gone[0].get("source"), str) \
                 and self._store.can_delete:
             digest = hashlib.sha256(gone[0]["source"].encode("utf-8")).hexdigest()
@@ -458,7 +594,8 @@ class Surface:
         recorded either way, and in every audit entry."""
         return await self._install(source, user=user, grant=grant, name=name, origin=origin, limits=limits)
 
-    async def _install(self, source, *, user, grant=(), name=None, origin=None, limits=None, record=None):
+    async def _install(self, source, *, user, grant=(), name=None, origin=None, limits=None, record=None,
+                       tried=None):
         started = time.perf_counter()
         if not user:
             raise GraftError('install() needs the user the feature acts for: install(source, user="ana")')
@@ -597,14 +734,15 @@ class Surface:
                 ids.append(f"f{highest + 1}")
                 self._next_id = highest + 2
                 return [*records, {"id": ids[0], "user": user, "name": name, "origin": kept, "hash": hash,
-                                   "grant": list(granted), "limits": limits, "source": source, "at": installed_at, **made}]
+                                   "grant": list(granted), "limits": limits, "source": source, "at": installed_at, **made,
+                                   **({"tried": tried} if tried else {})}]
 
             try:
                 await self._update_installs(add)
             except Exception as error:
                 sandbox.dispose()
                 label = name or shape.get("name") or "Feature"
-                raise GraftError(f"{label} couldn't be saved, so it wasn't installed: {error}") from None
+                raise HostError(f"{label} couldn't be saved, so it wasn't installed: {error}") from None
             id = ids[0]
         else:
             id = record["id"]
@@ -616,7 +754,7 @@ class Surface:
                 except Exception as error:
                     sandbox.dispose()
                     label = name or shape.get("name") or "Feature"
-                    raise GraftError(f"{label} fits {self.name} {self.version}, but that couldn't be saved, so it "
+                    raise HostError(f"{label} fits {self.name} {self.version}, but that couldn't be saved, so it "
                                      f"isn't running: {error}") from None
         surface_version = self.version if moved or record is None else installed_for
         feature = Feature(surface=self, sandbox=sandbox, user=user, grant=granted, shape=shape, name=name,
@@ -820,21 +958,48 @@ class Surface:
     async def _update_installs(self, change):
         """Read the saved installs, let `change` return the new list (or None to keep it), and save it.
         One at a time."""
-        loop = asyncio.get_running_loop()
-        if self._installs_loop is not loop:
-            self._installs_loop, self._installs_lock = loop, asyncio.Lock()
-        async with self._installs_lock:
-            raw = await self._store.get(INSTALLS_KEY)
+        async with self._saved_lock():
+            raw = await self._stored("get", INSTALLS_KEY)
             try:
                 records = json.loads(raw) if raw else []
                 if not isinstance(records, list):
                     raise ValueError("not a list")
             except ValueError:
-                raise GraftError(f"the saved list of installed features (store key {INSTALLS_KEY}) can't be read; "
+                raise HostError(f"the saved list of installed features (store key {INSTALLS_KEY}) can't be read; "
                                  "fix or remove it") from None
             changed = change(records)
             if changed is not None:
-                await self._store.set(INSTALLS_KEY, to_json(changed))
+                await self._stored("set", INSTALLS_KEY, to_json(changed))
+
+    async def _update_requests(self, change):
+        """Read the saved install requests, let `change` return the new ones (or None to keep them), and save them.
+        One at a time."""
+        async with self._saved_lock():
+            raw = await self._stored("get", REQUESTS_KEY)
+            try:
+                all = json.loads(raw) if raw else {"next": 1, "requests": []}
+                if not isinstance(all["requests"], list) or not isinstance(all["next"], int):
+                    raise ValueError("not requests")
+            except (ValueError, KeyError, TypeError):
+                raise HostError(f"the saved install requests (store key {REQUESTS_KEY}) can't be read; fix or remove "
+                                 "them") from None
+            changed = change(all)
+            if changed is not None:
+                await self._stored("set", REQUESTS_KEY, to_json(changed))
+
+    async def _stored(self, op, *args):
+        """Use the store for the host's own lists. What goes wrong there is for the host to see, not for an agent."""
+        try:
+            return await getattr(self._store, op)(*args)
+        except Exception as error:
+            raise HostError(str(error)) from error
+
+    def _saved_lock(self) -> asyncio.Lock:
+        """The lock around the saved installs and requests, for the loop now running."""
+        loop = asyncio.get_running_loop()
+        if self._installs_loop is not loop:
+            self._installs_loop, self._installs_lock = loop, asyncio.Lock()
+        return self._installs_lock
 
     def _unload(self, feature: "Feature"):
         if feature in self._features:
@@ -1151,6 +1316,16 @@ class Feature:
 
 # Where the list of installed features is kept in the store. Feature storage keys are longer arrays.
 INSTALLS_KEY = to_json(["installs"])
+REQUESTS_KEY = to_json(["requests"])
+
+
+def _waiting_request(requests: list[dict], id, user: str | None) -> dict:
+    """The waiting request with this id, if it's this user's (or any user's, if none is given). Raises naming the fix."""
+    for r in requests:
+        if r["id"] == id and r["status"] == "waiting" and (user is None or r["user"] == user):
+            return r
+    raise GraftError(f'No install request "{_clip(str(id), 100)}" is waiting. It may have been answered, or replaced by '
+                     "a newer one for the same feature. List them with install_requests(user)")
 
 
 def _id_number(id) -> int:

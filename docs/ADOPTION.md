@@ -101,7 +101,7 @@ Not now:
 | Inspect a feature before granting | Needed to [share features](SHARING.md) safely | New; sharing itself fits phase 11 |
 | Versions: record, update, roll back | Shared features change under people | New; [scoped in SHARING.md](SHARING.md#versions-to-scope-later) |
 | Approval of single writes | Done: `effect: "destructive"` calls wait for the user's yes | Phase 6 |
-| MCP server for a surface | Agents reach a surface without being handed a file | Phase 9; move earlier |
+| MCP server for a surface | Agents reach a surface without being handed a file | Done: `graft mcp` on sample data, `graft serve` on the real app |
 
 Then talk to Actual's maintainers, offering Graft as a complement to their
 plugin work. That conversation will teach more than further research. It is

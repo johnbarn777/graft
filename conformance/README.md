@@ -11,7 +11,7 @@ python python/conformance_runner.py
 
 There are two runners over the same `cases/` folder: [run.js](run.js) for
 Node and [conformance_runner.py](../python/conformance_runner.py) for Python,
-about 300 lines each. Both SDKs pass every case. A Go SDK writes its own
+540 and 700 lines. Both SDKs pass every case. A Go SDK writes its own
 runner the same way. Don't copy or fork the cases.
 
 ## Layout
@@ -38,6 +38,7 @@ runner the same way. Don't copy or fork the cases.
 | `cases/mcp.json` | Section 10, Over MCP: `graft mcp`'s tools, the request `request_install` saves without installing, JSON-RPC errors |
 | `cases/extensions.json` | Section 11, Graft's own surface: extensions that check installs and receive the audit log |
 | `cases/versions.json` | Section 12, Versions: the version each install records, deprecations, `restore()` after a breaking version, the migration brief |
+| `cases/serve.json` | Section 13, Serving a surface: signing in, the endpoint, each user's own tools, install requests a person answers |
 
 ## A case file
 
@@ -79,6 +80,8 @@ warning, not a failure.
 | `fetch` | The fake network, below. |
 | `secrets` | `{ "<name>": { domain, does, header?, prefix? } }`, as the SDK takes them. Stored values live apart from `store`, and survive `restart`. |
 | `devMode` | The host's developer mode: `{ user, actions?, show? }`. It returns a new surface built from the same definition with its own empty stores, as `user` (default `"u"`; `null` returns no user). `show` is returned as is. Each action is `{ does, returns }` (returned as is), `{ does, throws: "msg" }`, or `{ does }` (returns `{ "Input": input }`). `{ "throws": "msg" }` makes devMode itself throw. |
+| `authenticate` | How requests are signed in: `{ tokens: { "<token>": user } }` reads `Authorization: Bearer <token>`, `{ returns: v }` and `{ throws: "msg" }` do that for every request, and anything else is passed as it is. The surface then has no `devMode` itself: with one in the definition, the runner builds a separate developer-mode surface beside it, as a host's `graft.dev` file does. |
+| `devVersion` | The version of that separate developer mode. Default: the surface's. |
 | `extensions` | Graft's own surface's options, as the SDK takes them (`user`, `network`, `secrets`…), except `policy`, which the runner turns into its `canGrant` as above. `fetch` and `now` are left out, so the SDK's defaults (the case's fake network and clock) apply. Other keys are passed as they are, to check that they're refused. |
 
 When the case gives `surfaceError: [words]` instead of steps, building the
@@ -133,7 +136,7 @@ the alias given in `install`.
 | `uninstall: alias` | Uninstall by id on the surface (`uninstall(id)`), so it works on a feature a restore kept but didn't run. |
 | `restore: true` | Call `restore()`. The result is a list of `{ feature, ok, error? }`, with `feature` as the alias given at install; check it with `expect.result` or `resultMatches`. `expect.restoreErrors` maps an alias to words its error must contain: the feature must have been kept. Restored features can then be run by their alias. |
 | `approvals: user \| true` | List approvals for that user (`true`: everyone's), in the spec's field names. Ids read `#1`, `#2`… in the order the approvals were asked for, in every SDK, and audit entries' `approval` uses the same names. |
-| `approve: "#n"`, `deny: "#n"` | Answer an approval. The result is the approval as listed. |
+| `approve: "#n"`, `deny: "#n"`, `user?` | Answer an approval, as `user` if given. The result is the approval as listed. |
 | `emit: event, user?, payload?` | `expect.deliveries` lists the deliveries. |
 | `tick: "YYYY-MM-DDTHH:MM" \| null` | Set the clock (or leave it), then deliver what's due. `expect.deliveries` lists the deliveries. |
 | `clock: "YYYY-MM-DDTHH:MM"` | Move the clock without delivering. |
@@ -153,6 +156,14 @@ the alias given in `install`.
 | `release: true` | Save the surface's contract as it is now, as a host does for each version it releases. |
 | `migrate: source, from?, includes?, excludes?` | The migration brief for this code, from the contracts saved by `release` and the requests so far. The result is the brief; check it with `expect`. `includes` lists words its Markdown must contain, and `excludes` text it mustn't. |
 | `requests: true, includes?` | What `request_install` handed the host's `save` so far, in the case: a list of `{ slug, source, request, markdown }`. `includes` lists words the Markdown must contain. |
+| `serve: true` | Build the surface's endpoint. Use it with `expect.error` to check that a surface can't be served; the steps below build it themselves. |
+| `http: { method?, as?, headers?, body?, repeat?, times? }` | Send the endpoint one request, without a socket. `method` defaults to `POST`, `as` is a token to send, and `body` is JSON, or a string sent as it is. `repeat: { char, count }` makes a big body. `times` sends that many at once, and the result is their sorted statuses. Otherwise the result is `{ status, headers, body }`. |
+| `tool: name, args?, as?, pad?, includes?, excludes?` | Call a served tool with a signed-in request. `as` is the token, default `"t-ana"`. `pad: n` adds a comment of `n` characters to `args.code`. The result is the tool's result, and `includes` and `excludes` check its text. |
+| `installRequests: user \| true` | List the install requests kept for that user (`true`: everyone's). |
+| `approveInstall: id, as?, user?` | A person approves a request. `as` is the alias the installed feature gets, and `user` the person answering. |
+| `denyInstall: id, user?` | A person denies one. |
+| `authenticated: n` | `authenticate` has been asked `n` times in this case. |
+| `storeFails: text \| null` | From now on the host's store throws an error with this text (`null`: it works again). |
 | `flush: true` | Wait for `flush()`: every audit entry so far has reached the extensions. |
 
 A step with `extensions: true` acts on Graft's own surface (`app.extensions`) instead of the app's: `install`, `secret`, `mark`, `audit`, `describe`, `contract`, `try`, `mcp`, `release` and `migrate`. A feature installed there is then run by its alias like any other.

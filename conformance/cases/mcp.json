@@ -205,6 +205,276 @@
       "spec": "10, Over MCP"
     },
     {
+      "name": "a guide too long for an MCP client comes in parts that say how to get the next, and hold all of it",
+      "surface": {
+        "events": {
+          "thing.e1": "Happened 1. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. End 1.",
+          "thing.e2": "Happened 2. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. End 2.",
+          "thing.e3": "Happened 3. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. Payload: { n }. End 3."
+        }
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {}
+            }
+          },
+          "includes": [
+            "part 1 of 3",
+            "{\"part\": 2}",
+            "# Building features for",
+            "## Capabilities"
+          ],
+          "excludes": [
+            "## Trying a feature"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 3,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {
+                "part": 2
+              }
+            }
+          },
+          "includes": [
+            "part 2 of 3",
+            "{\"part\": 3}",
+            "thing.e1"
+          ],
+          "excludes": [
+            "## Capabilities"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 4,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {
+                "part": 3
+              }
+            }
+          },
+          "includes": [
+            "part 3 of 3",
+            "last",
+            "end 3.",
+            "## Trying a feature",
+            "## Installing"
+          ],
+          "excludes": [
+            "{\"part\": 4}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 5,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {
+                "part": 4
+              }
+            }
+          },
+          "includes": [
+            "no part 4",
+            "1 to 3"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 6,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ],
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {
+                "part": 1.5
+              }
+            }
+          },
+          "includes": [
+            "no part 1.5"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 7,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ],
+                "isError": true
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {
+                "part": "2"
+              }
+            }
+          },
+          "includes": [
+            "part",
+            "number"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 8,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ],
+                "isError": true
+              }
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "a guide that fits comes whole, and says so when asked for more",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {
+                "part": 1
+              }
+            }
+          },
+          "includes": [
+            "## Trying a feature",
+            "## Installing"
+          ],
+          "excludes": [
+            "part 1 of"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 3,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {
+                "part": 2
+              }
+            }
+          },
+          "includes": [
+            "no part 2",
+            "only part 1"
+          ],
+          "expect": {
+            "resultMatches": {
+              "id": 4,
+              "result": {
+                "content": [
+                  {
+                    "type": "text"
+                  }
+                ],
+                "isError": true
+              }
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
       "name": "try runs graft try on the sample data and returns its report, as text and as structured content",
       "steps": [
         {

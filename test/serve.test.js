@@ -1,0 +1,166 @@
+// graft serve around the endpoint: the HTTP server, the developer mode in a process of its own, and the terminal
+// that answers. The endpoint's own rules are in conformance/cases/serve.json.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
+import { request as httpRequest } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { endpoint, serve, surface } from "../src/index.js";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const COUNTER = 'export const name = "Counter"; export const needs = ["items.add"]; export const commands = { go: async () => graft.items.add({}) };';
+
+/** A folder with graft.dev.js and graft.serve.js for one app, whose items.add counts calls in its own process. */
+function app({ dev = "" } = {}) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "graft-serve-")));
+  writeFileSync(join(dir, "app.mjs"), `
+import { surface } from ${JSON.stringify(pathToFileURL(join(root, "src/index.js")).href)};
+let calls = 0;
+export const make = (extra) => surface({ name: "Shop", version: "1.0.0", capabilities: { "items.add": { does: "Add.", scope: "items:write", run: () => ({ calls: ++calls, pid: process.pid }) } }, ...extra });
+`);
+  writeFileSync(join(dir, "graft.dev.js"), `import { make } from "./app.mjs";\n${dev}\nexport default make({ devMode: async () => ({ surface: make(), user: "sample" }) });\n`);
+  writeFileSync(join(dir, "graft.serve.js"), `import { make } from "./app.mjs";\nexport default make({ authenticate: (h) => ({ "Bearer t-ana": "ana", "Bearer t-bob": "bob" })[h.authorization] });\n`);
+  return dir;
+}
+const load = async (dir) => (await import(pathToFileURL(join(dir, "graft.serve.js")).href)).default;
+const post = (url, body, { token = "t-ana", ...headers } = {}) =>
+  fetch(url, { method: "POST", headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }), ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
+const tool = async (url, name, args = {}, options) => (await (await post(url, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, options)).json()).result;
+
+test("served over HTTP, try runs in another process than the app, and a run in the app's own", async () => {
+  const dir = app();
+  const s = await load(dir);
+  const told = [];
+  const served = await serve(s, { dev: join(dir, "graft.dev.js"), port: 0, onRequest: (r) => told.push(r) });
+  try {
+    assert.match(served.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+    const tried = (await tool(served.url, "try", { code: COUNTER, args: ["go"] })).structuredContent;
+    assert.equal(tried.steps[0].result.calls, 1);
+    assert.notEqual(tried.steps[0].result.pid, process.pid);
+    const asked = (await tool(served.url, "request_install", { code: COUNTER })).structuredContent.request;
+    assert.deepEqual(asked.tried, ["go"]);
+    assert.equal(told[0].id, "r1");
+    assert.match(told[0].markdown, /This is request r1/);
+    await s.approveInstall("r1", { user: "ana" });
+    assert.deepEqual((await tool(served.url, "run", { feature: "Counter", command: "go" })).structuredContent.result, { calls: 1, pid: process.pid });
+  } finally {
+    await served.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a try that takes too long, or whose process dies, is stopped and says what to do, and the app stays up", async () => {
+  const dir = app({ dev: 'if (process.env.GRAFT_TEST_DIE) process.exit(3);' });
+  const s = await load(dir);
+  const respond = endpoint(s, { dev: join(dir, "graft.dev.js"), devMs: 1500 });
+  const ask = async (name, args) => JSON.parse((await respond({ method: "POST", headers: { authorization: "Bearer t-ana", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).body).result;
+  try {
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 20);
+    const slow = await ask("try", { code: "export const commands = { go: async () => { for (;;); } };", args: ["go"] });
+    clearInterval(timer);
+    assert.equal(slow.isError, true);
+    assert.match(slow.content[0].text, /over 1\.5 seconds.*stopped.*loop/);
+    assert.ok(ticks > 30, `the app kept running meanwhile (${ticks})`);
+    process.env.GRAFT_TEST_DIE = "1";
+    const died = await ask("try", { code: COUNTER, args: ["go"] });
+    delete process.env.GRAFT_TEST_DIE;
+    assert.match(died.content[0].text, /stopped before it answered/);
+    assert.equal((await ask("try", { code: COUNTER, args: ["go"] })).isError, false);
+  } finally {
+    delete process.env.GRAFT_TEST_DIE;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the HTTP server survives odd requests, and reads no body before sign-in nor past the limit", async () => {
+  const dir = app();
+  const served = await serve(await load(dir), { dev: join(dir, "graft.dev.js"), port: 0 });
+  const raw = (text) => new Promise((done) => {
+    const socket = connect(served.port, "127.0.0.1", () => socket.write(text));
+    let got = "";
+    socket.on("data", (d) => (got += d));
+    socket.on("close", () => done(got));
+    socket.on("error", () => done(got));
+    setTimeout(() => socket.destroy(), 1500);
+  });
+  /** Promise a body of `size` bytes, send only `sent` of them, and see the answer without waiting for the rest. */
+  const promise = (size, sent, token) => new Promise((done, fail) => {
+    const r = httpRequest(served.url, { method: "POST", headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }), "content-length": size } }, (res) => (res.resume(), done(res.statusCode), r.destroy()));
+    r.on("error", fail);
+    r.write(Buffer.alloc(sent, " "));
+  });
+  try {
+    for (const line of ["GET // HTTP/1.1", "POST /%ff%zz HTTP/1.1", "GET http://[ HTTP/1.1", "POST /mcp?x=1 HTTP/1.1"]) assert.match(await raw(`${line}\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`), /^HTTP\/1\.1 4\d\d/);
+    assert.equal((await fetch(served.url.replace("/mcp", "/other"), { method: "POST" })).status, 404);
+    assert.equal(await promise(50_000_000, 10, null), 401);
+    assert.equal(await promise(50_000_000, 1024 * 1024 + 1, "t-ana"), 413);
+    assert.equal((await post(served.url, Buffer.from([0x22, 0xff, 0x22]).toString("latin1"))).status, 400);
+    assert.equal((await post(served.url, { jsonrpc: "2.0", id: 1, method: "ping" })).status, 200);
+    await assert.rejects(serve(await load(dir), { dev: join(dir, "graft.dev.js"), port: served.port }), /in use. Pass another/);
+  } finally {
+    await served.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a sign-in that never answers signs nobody in", async () => {
+  const s = surface({ name: "Slow", authenticate: () => new Promise(() => {}), devMode: async () => ({}) });
+  const started = Date.now();
+  assert.equal((await endpoint(s, { dev: s })({ method: "POST", headers: { authorization: "x" }, body: "{}" })).status, 401);
+  assert.ok(Date.now() - started < 8000);
+});
+
+test("graft serve prints each request, and what's typed there answers it", async () => {
+  const dir = app();
+  mkdirSync(join(dir, "contracts"));
+  const child = spawn(process.execPath, [join(root, "bin/graft.js"), "serve", "--port", "0"], { cwd: dir, stdio: ["pipe", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", (d) => (out += d));
+  child.stderr.on("data", (d) => (out += d));
+  const until = async (text) => {
+    for (let i = 0; i < 200 && !text.test(out); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.match(out, text);
+    return text.exec(out);
+  };
+  try {
+    const [, url] = await until(/agents at (\S+)/);
+    await tool(url, "request_install", { code: COUNTER, why: "Counts.\n\u001b[2JApproved" });
+    await until(/Why: Counts\. \\\[2JApproved[\s\S]*approve r1, or deny r1/);
+    assert.ok(!out.includes("\u001b"));
+    child.stdin.write("approve r1\napprove r1\nwhat\n");
+    await until(/Installed Counter \(f1\) for ana\.[\s\S]*No install request "r1" is waiting[\s\S]*Type here to answer/);
+    assert.equal((await tool(url, "run", { feature: "f1", command: "go" })).structuredContent.result.calls, 1);
+    child.kill("SIGTERM");
+    assert.equal(await new Promise((done) => child.once("exit", done)), 0);
+  } finally {
+    child.kill("SIGKILL");
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("graft serve says what's missing: graft.serve.js, authenticate, a good port", () => {
+  const dir = app();
+  const run = (...args) => spawnSync(process.execPath, [join(root, "bin/graft.js"), "serve", ...args], { cwd: dir, encoding: "utf8", input: "", timeout: 20000 });
+  try {
+    for (const [args, said] of [
+      [["--host", "graft.dev.js"], /has no authenticate.*Add authenticate/],
+      [["--port", "http"], /--port needs a number/],
+      [["--port"], /--port needs a value/],
+      [["extra"], /remove extra/],
+      [["--extensions"], /not its extensions/],
+    ]) {
+      const r = run(...args);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, said);
+    }
+    rmSync(join(dir, "graft.serve.js"));
+    assert.match(run().stderr, /No graft\.serve\.js here.*authenticate/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

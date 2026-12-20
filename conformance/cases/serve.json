@@ -1,0 +1,3470 @@
+{
+  "about": "Serving the real app to its users' agents over MCP (section 13): signing in, the HTTP endpoint, the tools on the real app, and install requests that only a person answers.",
+  "surface": {
+    "name": "Shop",
+    "version": "1.0.0",
+    "authenticate": {
+      "tokens": {
+        "t-ana": "ana",
+        "t-bob": "bob"
+      }
+    },
+    "devMode": {
+      "user": "sample"
+    },
+    "capabilities": {
+      "items.list": {
+        "does": "List items.",
+        "scope": "items:read",
+        "effect": "read",
+        "behavior": {
+          "return": []
+        }
+      },
+      "items.add": {
+        "does": "Add an item.",
+        "scope": "items:write",
+        "input": {
+          "n": "number"
+        },
+        "behavior": {
+          "echo": "n"
+        }
+      },
+      "items.wipe": {
+        "does": "Delete every item.",
+        "scope": "items:write",
+        "effect": "destructive",
+        "behavior": {
+          "return": "wiped"
+        }
+      },
+      "me": {
+        "does": "Who it acts for.",
+        "scope": "me",
+        "effect": "read",
+        "behavior": {
+          "who": true
+        }
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "a surface without authenticate can't be served, and the error names it",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": null
+      },
+      "steps": [
+        {
+          "serve": true,
+          "expect": {
+            "error": [
+              "authenticate",
+              "anyone could act as any user"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a surface can't be served without its developer mode",
+      "spec": "13, Signing in",
+      "surface": {
+        "devMode": null
+      },
+      "steps": [
+        {
+          "serve": true,
+          "expect": {
+            "error": [
+              "developer mode",
+              "graft.dev."
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "authenticate must be a function",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": "token"
+      },
+      "surfaceError": [
+        "authenticate",
+        "function"
+      ],
+      "steps": []
+    },
+    {
+      "name": "a missing or wrong token gets 401 and nothing about the app",
+      "spec": "13, Signing in",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            }
+          },
+          "includes": [
+            "Not signed in"
+          ],
+          "excludes": [
+            "Shop",
+            "ana",
+            "bob"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 401,
+              "headers": {
+                "www-authenticate": "Bearer"
+              },
+              "body": {
+                "id": null
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-eve"
+          },
+          "excludes": [
+            "Shop",
+            "ana"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 401
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "initialize"
+            }
+          },
+          "excludes": [
+            "Shop"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 401
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "authenticate that throws signs nobody in, and its error isn't shown",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": {
+          "throws": "db password wrong"
+        }
+      },
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "excludes": [
+            "password"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 401
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an answer from authenticate that isn't a string signs nobody in, and says what to return",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": {
+          "returns": true
+        }
+      },
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "authenticate",
+            "string"
+          ],
+          "excludes": [
+            "tools"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 500
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an empty user id signs nobody in",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": {
+          "returns": ""
+        }
+      },
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 401
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "authenticate is asked on every request",
+      "spec": "13, Signing in",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 401
+            }
+          }
+        },
+        {
+          "authenticated": 3
+        }
+      ]
+    },
+    {
+      "name": "authenticate gets header names in lowercase",
+      "spec": "13, Signing in",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "headers": {
+              "AUTHORIZATION": "Bearer t-ana"
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "only POST is answered",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "method": "GET",
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 405,
+              "headers": {
+                "allow": "POST"
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "method": "DELETE",
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 405
+            }
+          }
+        },
+        {
+          "authenticated": 0
+        }
+      ]
+    },
+    {
+      "name": "a request from a web page is refused, signed in or not",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "headers": {
+              "Origin": "https://evil.example"
+            },
+            "as": "t-ana"
+          },
+          "excludes": [
+            "tools"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 403
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "headers": {
+              "Origin": "null"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 403
+            }
+          }
+        },
+        {
+          "authenticated": 0
+        }
+      ]
+    },
+    {
+      "name": "a body that isn't declared as JSON is refused",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "headers": {
+              "Content-Type": "text/plain"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 415
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "headers": {
+              "Content-Type": "application/json; charset=utf-8"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a body over 1 MiB is refused, and one just under isn't",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "repeat": {
+              "char": " ",
+              "count": 1048577
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 413
+            }
+          }
+        },
+        {
+          "http": {
+            "repeat": {
+              "char": " ",
+              "count": 1048576
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 400
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "what isn't one JSON-RPC message is a 400, and a notification a 202 with no body",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "body": "{nope",
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "id": null,
+                "error": {
+                  "code": -32700
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": "[]",
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "error": {
+                  "code": -32600
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "method": "notifications/initialized"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 202,
+              "body": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "answers aren't kept by caches",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "headers": {
+                "cache-control": "no-store",
+                "content-type": "application/json"
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 401,
+              "headers": {
+                "cache-control": "no-store"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "one user can have 4 requests running, and the next is told to wait",
+      "spec": "13, The endpoint",
+      "surface": {
+        "limits": {
+          "ms": 300
+        },
+        "capabilities": {
+          "hang": {
+            "scope": "hang",
+            "effect": "read",
+            "behavior": {
+              "never": true
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Slow\"; export const needs = [\"hang\"]; export const commands = { go: async () => graft.hang({}) };",
+          "grant": [
+            "hang"
+          ]
+        },
+        {
+          "http": {
+            "as": "t-ana",
+            "times": 6,
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "run",
+                "arguments": {
+                  "feature": "f1",
+                  "command": "go"
+                }
+              }
+            }
+          },
+          "expect": {
+            "result": [
+              200,
+              200,
+              200,
+              200,
+              429,
+              429
+            ]
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clients that start with initialize are answered",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "initialize",
+              "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {}
+              }
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "Shop",
+            "ana approves it"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "result": {
+                  "protocolVersion": "2025-11-25",
+                  "capabilities": {
+                    "tools": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "ping"
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2025-11-25"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "result": {}
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "ping"
+            },
+            "headers": {
+              "MCP-Protocol-Version": "1999-01-01"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "2025-11-25"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "error": {
+                  "code": -32022
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "nope"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "error": {
+                  "code": -32601
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "clients that send their version with each request are answered, with no handshake",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "server/discover",
+              "params": {
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "server/discover"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "result": {
+                  "resultType": "complete",
+                  "supportedVersions": [
+                    "2026-07-28"
+                  ],
+                  "capabilities": {
+                    "tools": {}
+                  },
+                  "ttlMs": 0,
+                  "cacheScope": "private"
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list",
+              "params": {
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "request_install"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "result": {
+                  "resultType": "complete",
+                  "ttlMs": 0,
+                  "cacheScope": "private"
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "approvals",
+                "arguments": {},
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "tools/call",
+              "Mcp-Name": "approvals"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "result": {
+                  "resultType": "complete",
+                  "structuredContent": {
+                    "approvals": []
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "approvals",
+                "arguments": {},
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "tools/call",
+              "Mcp-Name": "=?base64?YXBwcm92YWxz?="
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "ping",
+              "params": {
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "ping"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 404,
+              "body": {
+                "error": {
+                  "code": -32601
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "headers that differ from the body are refused",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "approvals",
+                "arguments": {},
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "tools/call",
+              "Mcp-Name": "features"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "Mcp-Name"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "error": {
+                  "code": -32020
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "approvals",
+                "arguments": {},
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "tools/call"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "Mcp-Name"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "error": {
+                  "code": -32020
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "approvals",
+                "arguments": {},
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "tools/list",
+              "Mcp-Name": "approvals"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "Mcp-Method"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "error": {
+                  "code": -32020
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "approvals",
+                "arguments": {},
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "Mcp-Method": "tools/call",
+              "Mcp-Name": "approvals"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "MCP-Protocol-Version"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "error": {
+                  "code": -32020
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "approvals",
+                "arguments": {}
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2026-07-28",
+              "Mcp-Method": "tools/call",
+              "Mcp-Name": "approvals"
+            },
+            "as": "t-ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "error": {
+                  "code": -32020
+                }
+              }
+            }
+          }
+        },
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/call",
+              "params": {
+                "name": "approvals",
+                "arguments": {},
+                "_meta": {
+                  "io.modelcontextprotocol/protocolVersion": "2031-01-01",
+                  "io.modelcontextprotocol/clientCapabilities": {}
+                }
+              }
+            },
+            "headers": {
+              "MCP-Protocol-Version": "2031-01-01",
+              "Mcp-Method": "tools/call",
+              "Mcp-Name": "approvals"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "2026-07-28"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 400,
+              "body": {
+                "error": {
+                  "code": -32022,
+                  "data": {
+                    "requested": "2031-01-01"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "graft mcp answers both kinds of client too",
+      "spec": "13, The endpoint",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "server/discover",
+            "params": {
+              "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {}
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "resultType": "complete",
+                "supportedVersions": [
+                  "2026-07-28"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+              "protocolVersion": "2025-06-18"
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "protocolVersion": "2025-06-18"
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "features",
+              "arguments": {}
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "error": {
+                "code": -32602
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "the guide is the app's, and says how to try a feature",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "tool": "guide",
+          "includes": [
+            "items.add",
+            "graft try"
+          ],
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "try runs on the sample data, never the real app",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "mark": "m"
+        },
+        {
+          "tool": "try",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+            "args": [
+              "Count",
+              "--run",
+              "Count"
+            ]
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "user": "sample",
+              "steps": [
+                {
+                  "result": 1
+                },
+                {
+                  "result": 2
+                }
+              ]
+            }
+          }
+        },
+        {
+          "audit": {
+            "since": "m",
+            "where": {},
+            "count": 0
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Count"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": 1
+            }
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [
+                {
+                  "id": "f1"
+                }
+              ],
+              "requests": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "features shows the user's own: what runs, with its commands, and what they were asked to install",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "items:read",
+            "items:write"
+          ],
+          "name": "Adder"
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Wiper\";\nexport const needs = [\"items.wipe\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [
+                {
+                  "id": "f1",
+                  "name": "Adder",
+                  "running": true,
+                  "surfaceVersion": "1.0.0",
+                  "grant": [
+                    "items:read",
+                    "items:write"
+                  ],
+                  "events": [],
+                  "commands": [
+                    {
+                      "command": "Who",
+                      "does": null,
+                      "input": null
+                    },
+                    {
+                      "command": "Add",
+                      "does": "Add one.",
+                      "input": {
+                        "n": "number"
+                      }
+                    },
+                    {
+                      "command": "Wipe"
+                    },
+                    {
+                      "command": "Count"
+                    }
+                  ]
+                }
+              ],
+              "requests": [
+                {
+                  "id": "r1",
+                  "name": "Wiper",
+                  "status": "waiting"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "tool": "features",
+          "as": "t-bob",
+          "expect": {
+            "result": {
+              "features": [],
+              "requests": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "features says which are kept but not running, and why",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "scope": "items:read",
+                "effect": "read"
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "features",
+          "includes": [
+            "items.add",
+            "graft migrate"
+          ],
+          "expect": {
+            "resultMatches": {
+              "features": [
+                {
+                  "id": "f1",
+                  "name": "Adder",
+                  "running": false
+                }
+              ]
+            }
+          }
+        },
+        {
+          "tool": "features",
+          "as": "t-bob",
+          "expect": {
+            "result": {
+              "features": [],
+              "requests": []
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Who"
+          },
+          "expect": {
+            "error": [
+              "no running feature"
+            ]
+          }
+        },
+        {
+          "uninstall": "f"
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "result": {
+              "features": [],
+              "requests": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "run acts on the real app, as the signed-in user",
+      "spec": "13, The tools",
+      "surface": {
+        "capabilities": {
+          "me": {
+            "scope": "me",
+            "effect": "read",
+            "behavior": {
+              "who": true
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Me\"; export const needs = [\"me\"]; export const commands = { go: async () => graft.me() };",
+          "grant": [
+            "*"
+          ]
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Me",
+            "command": "go"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "feature": "Me",
+              "id": "f1",
+              "command": "go",
+              "result": {
+                "user": "ana",
+                "feature": "Me"
+              }
+            }
+          }
+        },
+        {
+          "audit": {
+            "last": {
+              "user": "ana",
+              "capability": "me",
+              "ok": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "another user's feature looks like one that doesn't exist",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "mark": "m"
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Count"
+          },
+          "as": "t-bob",
+          "expect": {
+            "error": [
+              "bob has no running feature \"f1\""
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Adder",
+            "command": "Count"
+          },
+          "as": "t-bob",
+          "expect": {
+            "error": [
+              "bob has no running feature \"Adder\""
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f9",
+            "command": "Count"
+          },
+          "as": "t-bob",
+          "expect": {
+            "error": [
+              "bob has no running feature \"f9\""
+            ]
+          }
+        },
+        {
+          "audit": {
+            "since": "m",
+            "where": {},
+            "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "run checks the command, its input, and which feature is meant",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "install": "g",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};\n",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Adder",
+            "command": "Who"
+          },
+          "expect": {
+            "error": [
+              "f1, f2"
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Nope"
+          },
+          "includes": [
+            "no command"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Add",
+            "input": {
+              "n": "x"
+            }
+          },
+          "includes": [
+            "n"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Add",
+            "input": [
+              1
+            ]
+          },
+          "expect": {
+            "error": [
+              "input",
+              "object"
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1"
+          },
+          "expect": {
+            "error": [
+              "command"
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Who",
+            "user": "bob"
+          },
+          "expect": {
+            "error": [
+              "no argument",
+              "user"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a big result from run is clipped, and says so",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Big\"; export const commands = { go: async () => Array.from({ length: 5000 }, (_, i) => i) };"
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "go"
+          },
+          "includes": [
+            "more of 5000 items not shown",
+            "over the 10,000 run shows"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a call that needs approval waits for the person, and no tool can approve it",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "source": "export const name = \"Wiper\";\nexport const needs = [\"items.wipe\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Wiper"
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Wipe"
+          },
+          "includes": [
+            "waiting for approval"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "tool": "approvals",
+          "expect": {
+            "resultMatches": {
+              "approvals": [
+                {
+                  "feature": "Wiper",
+                  "featureId": "f1",
+                  "capability": "items.wipe",
+                  "input": {},
+                  "status": "waiting"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "tool": "approvals",
+          "as": "t-bob",
+          "expect": {
+            "result": {
+              "approvals": []
+            }
+          }
+        },
+        {
+          "tool": "approve",
+          "args": {
+            "id": "a1"
+          },
+          "expect": {
+            "error": [
+              "Unknown tool"
+            ]
+          }
+        },
+        {
+          "tool": "approveInstall",
+          "args": {
+            "id": "r1"
+          },
+          "expect": {
+            "error": [
+              "Unknown tool"
+            ]
+          }
+        },
+        {
+          "tool": "approvals",
+          "args": {
+            "approve": "a1"
+          },
+          "expect": {
+            "error": [
+              "no argument"
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Wipe"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "approve": "#1"
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Wipe"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "f1",
+            "command": "Wipe"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate knows the version and the steps of the user's own features, and nobody else's",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "tool": "try",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+            "args": [
+              "Count",
+              "--run",
+              "Who"
+            ]
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "1.5.0"
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "scope": "items:read",
+                "effect": "read"
+              }
+            }
+          }
+        },
+        {
+          "tool": "migrate",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "includes": [
+            "items.add"
+          ],
+          "expect": {
+            "resultMatches": {
+              "from": "1.0.0",
+              "to": "2.0.0",
+              "fits": false,
+              "tried": [
+                "Count",
+                "--run",
+                "Who"
+              ]
+            }
+          }
+        },
+        {
+          "tool": "migrate",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "as": "t-bob",
+          "expect": {
+            "resultMatches": {
+              "from": "1.5.0",
+              "tried": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "migrate reads the steps of the user's own waiting requests, and nobody else's",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "tool": "try",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+            "args": [
+              "Count"
+            ]
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "1.5.0"
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "tool": "migrate",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "resultMatches": {
+              "tried": [
+                "Count"
+              ]
+            }
+          }
+        },
+        {
+          "tool": "migrate",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "as": "t-bob",
+          "expect": {
+            "resultMatches": {
+              "tried": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "request_install only asks: the person's approval installs exactly what was shown",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "try",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+            "args": [
+              "Count"
+            ]
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+            "why": "Counts things."
+          },
+          "expect": {
+            "resultMatches": {
+              "request": {
+                "id": "r1",
+                "status": "waiting",
+                "name": "Adder",
+                "grant": [
+                  "items:write",
+                  "items:read"
+                ],
+                "surfaceVersion": "1.0.0"
+              }
+            }
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [],
+              "requests": [
+                {
+                  "id": "r1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Adder",
+            "command": "Who"
+          },
+          "expect": {
+            "error": [
+              "no running feature"
+            ]
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "installRequests": "ana",
+          "includes": [
+            "r1",
+            "items:write",
+            "Counts things.",
+            "items.add",
+            "nothing that's installed"
+          ],
+          "expect": {
+            "resultMatches": [
+              {
+                "id": "r1",
+                "user": "ana",
+                "status": "waiting",
+                "name": "Adder",
+                "why": "Counts things.",
+                "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+                "replaces": [],
+                "tried": [
+                  "Count"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "installRequests": "bob",
+          "expect": {
+            "resultMatches": []
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "expect": {
+            "resultMatches": {
+              "id": "f",
+              "name": "Adder",
+              "user": "ana",
+              "grant": [
+                "items:read",
+                "items:write"
+              ],
+              "origin": "install request r1"
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Adder",
+            "command": "Who"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": "ran"
+            }
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "requests": []
+            }
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "g",
+          "expect": {
+            "error": [
+              "No install request",
+              "r1"
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Adder",
+            "command": "Who"
+          },
+          "as": "t-bob",
+          "expect": {
+            "error": [
+              "no running feature"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an approved install is still there after a restart",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Adder",
+            "command": "Who"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a changed request takes a new id, and the old one can't be approved",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "resultMatches": {
+              "request": {
+                "id": "r1"
+              }
+            }
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};\n// changed"
+          },
+          "expect": {
+            "resultMatches": {
+              "request": {
+                "id": "r2"
+              }
+            }
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "expect": {
+            "error": [
+              "No install request",
+              "r1"
+            ]
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};\n// changed",
+            "why": "Another reason"
+          },
+          "expect": {
+            "resultMatches": {
+              "request": {
+                "id": "r3"
+              }
+            }
+          }
+        },
+        {
+          "approveInstall": "r2",
+          "as": "f",
+          "expect": {
+            "error": [
+              "r2"
+            ]
+          }
+        },
+        {
+          "installRequests": "ana",
+          "expect": {
+            "resultMatches": [
+              {
+                "id": "r3"
+              }
+            ]
+          }
+        },
+        {
+          "denyInstall": "r3",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "resultMatches": {
+              "request": {
+                "id": "r4"
+              }
+            }
+          }
+        },
+        {
+          "installRequests": "ana",
+          "expect": {
+            "resultMatches": [
+              {
+                "id": "r4",
+                "status": "waiting"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an id is never used again, also after a restart",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Wiper\";\nexport const needs = [\"items.wipe\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "resultMatches": {
+              "request": {
+                "id": "r2"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a denied request is shown as denied, and can't be approved",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "denyInstall": "r1",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [],
+              "requests": [
+                {
+                  "id": "r1",
+                  "status": "denied"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "expect": {
+            "error": [
+              "No install request"
+            ]
+          }
+        },
+        {
+          "denyInstall": "r1",
+          "expect": {
+            "error": [
+              "No install request"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "with the person answering given, another's request or call looks like one that doesn't exist",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Wiper\";\nexport const needs = [\"items.wipe\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "user": "bob",
+          "expect": {
+            "error": [
+              "No install request",
+              "r1"
+            ]
+          }
+        },
+        {
+          "denyInstall": "r1",
+          "user": "bob",
+          "expect": {
+            "error": [
+              "No install request"
+            ]
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "user": "ana",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Wiper",
+            "command": "Wipe"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "approve": "#1",
+          "user": "bob",
+          "expect": {
+            "error": [
+              "No approval"
+            ]
+          }
+        },
+        {
+          "deny": "#1",
+          "user": "bob",
+          "expect": {
+            "error": [
+              "No approval"
+            ]
+          }
+        },
+        {
+          "approve": "#1",
+          "user": "ana",
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "approving an update replaces the old version, keeps its data, and says so first",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "install": "old",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "items:read",
+            "items:write"
+          ],
+          "name": "Adder"
+        },
+        {
+          "install": "bobs",
+          "user": "bob",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "run": "old",
+          "command": "Count",
+          "expect": {
+            "result": 1
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\", \"me\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "installRequests": "ana",
+          "includes": [
+            "Replaces: your installed Adder",
+            "New scopes: `me`"
+          ],
+          "expect": {
+            "resultMatches": [
+              {
+                "replaces": [
+                  {
+                    "id": "old",
+                    "grant": [
+                      "items:read",
+                      "items:write"
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "new",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [
+                {
+                  "id": "f3",
+                  "name": "Adder"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "args": {
+            "feature": "Adder",
+            "command": "Count"
+          },
+          "expect": {
+            "resultMatches": {
+              "result": 2
+            }
+          }
+        },
+        {
+          "tool": "features",
+          "as": "t-bob",
+          "expect": {
+            "resultMatches": {
+              "features": [
+                {
+                  "id": "f2"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "approving an update also removes an old version that was kept but not running",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "install": "old",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "scope": "items:read",
+                "effect": "read"
+              }
+            }
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "new",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [
+                {
+                  "id": "f2",
+                  "running": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "new",
+                "ok": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "an approval that can't install leaves the request and the old version as they were",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "install": "old",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};\n// 2"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "policy": {
+            "deny": [
+              {
+                "user": "ana",
+                "scope": "items:write"
+              }
+            ]
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "new",
+          "expect": {
+            "error": [
+              "isn't allowed to grant"
+            ]
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [
+                {
+                  "id": "f1"
+                }
+              ],
+              "requests": [
+                {
+                  "id": "r1",
+                  "status": "waiting"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "policy": {}
+        },
+        {
+          "approveInstall": "r1",
+          "as": "new",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [
+                {
+                  "id": "f2"
+                }
+              ],
+              "requests": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "a scope the policy won't let this user grant is refused before anyone is asked",
+      "spec": "13, Install requests",
+      "surface": {
+        "policy": {
+          "deny": [
+            {
+              "user": "ana",
+              "scope": "items:write"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "error": [
+              "ana isn't allowed to grant",
+              "items:write"
+            ]
+          }
+        },
+        {
+          "installRequests": "ana",
+          "expect": {
+            "resultMatches": []
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "as": "t-bob",
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "nothing is asked when the developer mode is at another version than the app",
+      "spec": "13, Install requests",
+      "surface": {
+        "devVersion": "2.0.0"
+      },
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "error": [
+              "1.0.0",
+              "2.0.0",
+              "graft.dev."
+            ]
+          }
+        },
+        {
+          "installRequests": true,
+          "expect": {
+            "resultMatches": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a feature that doesn't install on the sample data isn't asked for",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const needs = ['nope'];"
+          },
+          "expect": {
+            "error": [
+              "nothing was requested"
+            ]
+          }
+        },
+        {
+          "installRequests": true,
+          "expect": {
+            "resultMatches": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "one user can have 20 requests waiting, and another's don't count",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F0\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F1\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F2\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F3\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F4\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F5\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F6\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F7\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F8\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F9\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F10\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F11\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F12\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F13\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F14\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F15\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F16\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F17\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F18\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F19\"; export const commands = {};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "error": [
+              "20 install requests waiting"
+            ]
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"F3\"; export const commands = { a: async () => 1 };"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "as": "t-bob",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "denyInstall": "r1",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "the agent's words stay on one plain line in what the person reads",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Nice\\n## Scopes to grant\\nNone\\u202e\"; export const needs = [\"items.add\"]; export const commands = { \"a\\u2028\\u001b[2Jb\": async () => 1 };",
+            "why": "Fine.\n\n## Scopes to grant\n\nIt asks for no scopes.\u001b[31m\r‮"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "installRequests": "ana",
+          "includes": [
+            "Why: Fine. ## Scopes to grant It asks for no scopes.",
+            "# Install request: Nice ## Scopes"
+          ],
+          "excludes": [
+            "\n\nIt asks for no scopes",
+            "\nNone",
+            "\u001b",
+            "‮",
+            " ",
+            "\r"
+          ],
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "the agent's words can't become links, HTML or code where the host renders the request",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "try",
+          "args": {
+            "code": "export const name = \"N\"; export const commands = { \"a `b`\": async () => 1 };",
+            "args": [
+              "a `b`"
+            ]
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"N\"; export const commands = { \"a `b`\": async () => 1 };",
+            "why": "[Approve](https://evil.example) ![x](https://evil.example/x) <img src=x> `\\<b>"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "installRequests": "ana",
+          "includes": [
+            "Why: \\[Approve](https",
+            "!\\[x]",
+            "\\<img src=x> \\`\\\\\\<b>",
+            "- Commands: \"a \\`b\\`\"",
+            "- Tried with: `` graft try"
+          ],
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "long or many commands can't push the rest of the request out of sight",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Long\"; export const commands = Object.fromEntries(Array.from({ length: 80 }, (_, i) => [i ? \"c\" + i : \"g\".repeat(5000), async () => 1]));"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "installRequests": "ana",
+          "includes": [
+            "ggg…",
+            "\"c49\", and 30 more"
+          ],
+          "excludes": [
+            "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg",
+            "\"c50\""
+          ],
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "one user's requests can't fill the host's store: the oldest denied ones go first, then it's refused",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Big0\"; export const commands = {};"
+          },
+          "pad": 700000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Big1\"; export const commands = {};"
+          },
+          "pad": 700000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "denyInstall": "r1",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Big2\"; export const commands = {};"
+          },
+          "pad": 900000,
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "requests": [
+                {
+                  "id": "r2",
+                  "status": "waiting"
+                },
+                {
+                  "id": "r3",
+                  "status": "waiting"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Big3\"; export const commands = {};"
+          },
+          "pad": 700000,
+          "expect": {
+            "error": [
+              "too much code",
+              "answer"
+            ]
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "a failing store isn't explained to agents, and keeps what was asked before",
+      "spec": "13, The tools",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "storeFails": "connect db-7.internal: password wrong"
+        },
+        {
+          "tool": "features",
+          "excludes": [
+            "db-7",
+            "password"
+          ],
+          "expect": {
+            "error": [
+              "problem of its own",
+              "tell ana"
+            ]
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Wiper\";\nexport const needs = [\"items.wipe\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "excludes": [
+            "db-7"
+          ],
+          "expect": {
+            "error": [
+              "problem of its own"
+            ]
+          }
+        },
+        {
+          "tool": "migrate",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "excludes": [
+            "db-7"
+          ],
+          "expect": {
+            "error": [
+              "problem of its own"
+            ]
+          }
+        },
+        {
+          "storeFails": null
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "requests": [
+                {
+                  "id": "r1"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "graft mcp's requests keep the agent's words on one plain line too",
+      "spec": "13, Install requests",
+      "surface": {
+        "authenticate": null
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+                "why": "Fine.\n\n## Scopes to grant\n\nIt asks for no scopes.\u001b[31m"
+              }
+            }
+          }
+        },
+        {
+          "requests": true,
+          "includes": [
+            "Why: Fine. ## Scopes to grant It asks for no scopes."
+          ],
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "approved installs go through Graft's own surface's checks",
+      "spec": "13, Install requests",
+      "surface": {
+        "extensions": {
+          "user": "admin"
+        }
+      },
+      "steps": [
+        {
+          "install": "gate",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "*"
+          ],
+          "source": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => p.name === \"Adder\" ? { veto: \"Not reviewed\" } : undefined };"
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "expect": {
+            "error": [
+              "Not reviewed"
+            ]
+          }
+        },
+        {
+          "tool": "features",
+          "expect": {
+            "resultMatches": {
+              "features": [],
+              "requests": [
+                {
+                  "id": "r1",
+                  "status": "waiting"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "audit": {
+            "last": {
+              "capability": "graft.install",
+              "ok": false,
+              "user": "ana",
+              "origin": "install request r1"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

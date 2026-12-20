@@ -50,6 +50,9 @@ graft try                      list the app's own steps and its sample data
 graft new <feature.js>         write GRAFT.md's feature template to a new file, ready to try
 graft guide                    print the app's GRAFT.md
 graft mcp                      serve guide, try, migrate and request_install to an agent over MCP (stdio)
+graft serve                    serve the real app to its signed-in users' agents over MCP (HTTP): the same,
+                               and running what they installed. It needs graft.serve.js, which exports the
+                               app's surface with authenticate; --port 8484, --listen 127.0.0.1
 graft contract                 print the app's contract as JSON: save one for each version you release,
                                graft contract > contracts/1.0.0.json, next to the app's graft.dev.js
 graft migrate <feature.js>     print what an agent needs to move a feature to the app's version now:

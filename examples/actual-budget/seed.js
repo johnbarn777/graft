@@ -85,3 +85,40 @@ export const nextBankSync = {
     { date: "2026-12-08", amount: c(-11.99), payee_name: "SPOTIFY P1A2B3", imported_payee: "SPOTIFY P1A2B3", imported_id: "sync-4", cleared: true },
   ],
 };
+
+/**
+ * A household's own budget, for graft serve: nothing in it is in the sample above. It holds what request #8598
+ * describes: the same purchase twice a few days apart (typed in, then imported; or imported twice), next to pairs
+ * that only look alike (two parking tickets, a monthly charge, two sides of a transfer).
+ */
+export async function household() {
+  const daily = await actual.createAccount({ name: "Harbor Checking" }, c(2810.55));
+  const card = await actual.createAccount({ name: "Chase Sapphire" }, 0);
+  const brokerage = await actual.createAccount({ name: "Fidelity CMA" }, c(9500));
+  const groupId = await actual.createCategoryGroup({ name: "Everyday" });
+  const groups = {};
+  for (const name of ["Food", "Household", "Transport", "Fun"]) groups[name] = await actual.createCategory({ name, group_id: groupId });
+  const cardPayee = (await actual.getPayees()).find((p) => p.transfer_acct === card).id;
+  const t = (date, dollars, payee, imported, category, extra = {}) => ({
+    date, amount: c(dollars), payee_name: payee, ...(imported && { imported_payee: imported, imported_id: `${date}:${imported}:${dollars}` }),
+    category: groups[category], cleared: true, ...extra,
+  });
+  await actual.addTransactions(card, [
+    t("2026-10-04", -11.99, "Hulu", "HULU 877-8244858", "Fun"),
+    t("2026-11-04", -11.99, "Hulu", "HULU 877-8244858", "Fun"),
+    t("2026-11-09", -184.37, "Costco", null, "Household", { cleared: false, notes: "paper towels + tires deposit" }),
+    t("2026-11-12", -184.37, "COSTCO WHSE #0482", "COSTCO WHSE #0482", null),
+    t("2026-11-20", -12, "City Parking", "CITY PARKING GARAGE A", "Transport"),
+    t("2026-11-21", -12, "City Parking", "CITY PARKING GARAGE A", "Transport"),
+    t("2026-12-04", -11.99, "Hulu", "HULU 877-8244858", "Fun"),
+    t("2026-12-08", -63.2, "Thai Basil", "TST* THAI BASIL", "Food"),
+    t("2026-12-10", -63.2, "Thai Basil", "THAI BASIL 415-555-0100", null),
+    t("2026-12-14", -27.45, "Green Grocer", "GREEN GROCER", "Food"),
+  ]);
+  await actual.addTransactions(daily, [
+    t("2026-11-30", 2650, "Brightline Labs", "BRIGHTLINE LABS PAYROLL", null),
+    t("2026-12-01", -1450, "Elm Street Rentals", "ELM STREET RENTALS", "Household"),
+    { date: "2026-12-12", amount: c(-250), payee: cardPayee, cleared: true },
+  ], { runTransfers: true });
+  await actual.addTransactions(brokerage, [t("2026-12-11", 250, "Electronic Funds Transfer", "ELECTRONIC FUNDS TRANSFER RECEIVED", null)]);
+}

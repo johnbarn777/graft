@@ -70,6 +70,12 @@ A feature can never do more than the person who installed it.
 10. **Recorded.** Every capability call, refused ones included, is written to the
    audit log: who, which feature (by host-assigned id), which capability,
    outcome, and duration. Logs and entries are size-bounded.
+11. **An agent asks, a person answers.** Served to agents (`graft serve`),
+   every request is signed in by the host's own `authenticate`, and reaches
+   only that user's features. An agent can ask for an install and run what's
+   installed. Only a person, in the host's own UI, installs a feature or
+   approves a destructive call. Agents' trial runs happen in a separate
+   process on sample data.
 
 ## The agent contract
 

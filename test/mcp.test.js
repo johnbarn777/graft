@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { guideParts } from "../src/mcp.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const notes = join(root, "examples/notes");
@@ -120,4 +121,18 @@ test("graft contract prints the contract to save, and graft migrate compares a f
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a long guide's parts each fit, start at a section where they can, and join to the whole guide", () => {
+  for (const file of ["examples/actual-budget/GRAFT.md", "examples/actual-budget/extensions/GRAFT.md"]) {
+    const guide = readFileSync(join(root, file), "utf8");
+    const parts = guideParts(guide);
+    assert.equal(parts.join(""), guide);
+    assert.ok(parts.length > 1 && parts.every((p) => p.length <= 10000), String(parts.map((p) => p.length)));
+    assert.ok(parts.slice(1).every((p) => p.startsWith("## ")));
+  }
+  const lines = "## One\n" + "a line of text\n".repeat(50);
+  const split = guideParts(lines, 100);
+  assert.equal(split.join(""), lines);
+  assert.ok(split.every((p) => p.length <= 100 && p.endsWith("\n")));
 });

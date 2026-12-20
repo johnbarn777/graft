@@ -68,7 +68,7 @@ reaches an app over MCP, and it can even save the code it writes on its own
 side. A Graft feature is different because the *app* holds and runs it: it
 works with no agent present, inside limits the company sets per feature, and
 can be given back. So Graft complements MCP, and every surface should also be
-reachable as an MCP server (planned). See [LANDSCAPE.md](LANDSCAPE.md).
+reachable as an MCP server (`graft serve`). See [LANDSCAPE.md](LANDSCAPE.md).
 
 ## Expose, don't open-source
 

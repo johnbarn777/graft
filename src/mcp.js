@@ -1,23 +1,34 @@
-// graft mcp: the host's developer mode as an MCP server, so an agent reaches a
-// surface without being handed a file. Four tools: guide (GRAFT.md), try
-// (graft try on sample data), migrate (the brief for moving a feature to the
-// surface's version now) and request_install, which saves a request for a
-// person to approve and never installs anything. JSON-RPC 2.0, one message per
-// line, over stdio (bin/graft.js); conformance runners call handle() directly.
+// A surface as an MCP server, so an agent reaches it without being handed a
+// file. Four tools: guide (GRAFT.md), try (graft try on sample data), migrate
+// (the brief for moving a feature to the surface's version now) and
+// request_install, which saves a request for a person to approve and never
+// installs anything. graft mcp serves these over stdio, one JSON-RPC 2.0
+// message per line. graft serve (serve.js) serves them over HTTP for a
+// signed-in user, with three more on the real app: features, run and
+// approvals. Conformance runners call handle() directly.
+//
+// Both kinds of MCP client are answered: those that start with initialize, and
+// since 2026-07-28 those that send their version with every request.
 
 import { createInterface } from "node:readline";
 import { createHash } from "node:crypto";
 import { current } from "./describe.js";
 import { openDevMode, renderReport, tryFeature } from "./devmode.js";
 import { SPEC } from "./surface.js";
-import { migrationBrief, triedLine } from "./versions.js";
+import { renderRequest } from "./request.js";
+import { migrationBrief } from "./versions.js";
 
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+export const STATELESS_VERSIONS = ["2026-07-28"];
+const META = "io.modelcontextprotocol/";
 const TOOLS = ["guide", "try", "migrate", "request_install"];
+const LIVE_TOOLS = ["features", "run", "approvals"];
 const TRIED_KEEP = 20;
+const TRIED_SIZE = 1024 * 1024;
 
 const clip = (text, max) => (text.length > max ? text.slice(0, max) + "…" : text);
 const object = (properties, required = []) => ({ type: "object", properties, ...(required.length && { required }), additionalProperties: false });
+const anything = (value) => value && typeof value === "object" && !Array.isArray(value);
 const strings = (description) => ({ type: "array", items: { type: "string" }, description });
 
 /** The most of any one value try shows an agent, as JSON characters: an MCP client may refuse a bigger result. */
@@ -28,11 +39,11 @@ const REPORT = 10000;
 const LESS = [SHOWN, 1000, 250];
 
 /** A value cut to `shown` characters of JSON, saying what was left out: a list keeps its first items whole. */
-export function clipValue(value, shown = SHOWN) {
+export function clipValue(value, shown = SHOWN, by = "try") {
   const text = JSON.stringify(value);
   if (text === undefined || text.length <= shown) return value;
-  const whole = shown === SHOWN ? "" : " in a report this long";
-  const why = `${text.length.toLocaleString("en-US")} characters as JSON, over the ${shown.toLocaleString("en-US")} try shows${whole}. Ask for less (a shorter date range, one account${whole && ", fewer steps"}), or pick out what you need in a command.`;
+  const whole = shown === SHOWN || by !== "try" ? "" : " in a report this long";
+  const why = `${text.length.toLocaleString("en-US")} characters as JSON, over the ${shown.toLocaleString("en-US")} ${by} shows${whole}. Ask for less (a shorter date range, one account${whole && ", fewer steps"}), or pick out what you need in a command.`;
   if (Array.isArray(value)) {
     const kept = [];
     let size = 2;
@@ -45,6 +56,28 @@ export function clipValue(value, shown = SHOWN) {
     return [...kept, `… ${value.length - kept.length} more of ${value.length} items not shown: the list is ${why}`];
   }
   return `${text.slice(0, shown)}… The rest isn't shown: this is ${why}`;
+}
+
+/**
+ * GRAFT.md in parts an MCP client takes: as many whole sections (from one "## " heading to the next) as fit in `size`
+ * characters, and a longer section split between its lines. Joined, the parts are the text.
+ */
+export function guideParts(text, size = REPORT) {
+  const parts = [""];
+  const add = (piece) => (parts.at(-1) && parts.at(-1).length + piece.length > size ? parts.push(piece) : (parts[parts.length - 1] += piece));
+  for (const section of text.split(/^(?=## )/m)) {
+    if (section.length <= size) add(section);
+    else for (const line of section.split(/(?<=\n)/)) add(line);
+  }
+  return parts;
+}
+
+/** Part `n` of a guide, saying which it is and how to get the rest. */
+function guidePart(app, parts, n) {
+  if (!Number.isInteger(n) || n < 1 || n > parts.length) throw new Error(`guide has no part ${n}: ${app}'s GRAFT.md has ${parts.length === 1 ? "only part 1" : `parts 1 to ${parts.length}`}`);
+  if (parts.length === 1) return parts[0];
+  const next = n < parts.length ? `Call guide with {"part": ${n + 1}} for the next one, and read them all before you write a feature.` : "This is the last one.";
+  return `(Part ${n} of ${parts.length} of ${app}'s GRAFT.md. ${next})\n\n${parts[n - 1].trimEnd()}\n${n < parts.length ? `\n(End of part ${n} of ${parts.length}. ${next})\n` : ""}`;
 }
 
 /** Calls with each run of the same one, all ok, as one entry: { …, times, ms: their total }. */
@@ -86,6 +119,14 @@ export function slugOf(name) {
   return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "feature";
 }
 
+/** The error for an MCP version this server doesn't speak, with the ones it does. */
+export const unsupported = (id, requested) => ({
+  jsonrpc: "2.0", id, error: {
+    code: -32022, message: `Unsupported MCP protocol version. This server speaks ${[...STATELESS_VERSIONS, ...PROTOCOL_VERSIONS].join(", ")}`,
+    data: { supported: [...STATELESS_VERSIONS, ...PROTOCOL_VERSIONS], requested: clip(String(requested), 100) },
+  },
+});
+
 /** Check a tool's arguments: an object with only these keys, each of the right type. Throws naming the fix. */
 function argumentsOf(tool, args, types) {
   if (args === undefined || args === null) return {};
@@ -93,8 +134,8 @@ function argumentsOf(tool, args, types) {
   for (const [key, value] of Object.entries(args)) {
     const type = Object.hasOwn(types, key) ? types[key] : null;
     if (!type) throw new Error(`${tool} has no argument "${clip(key, 100)}". It takes: ${Object.keys(types).join(", ") || "nothing"}`);
-    const ok = type === "strings" ? Array.isArray(value) && value.every((v) => typeof v === "string") : typeof value === type;
-    if (!ok) throw new Error(`${tool}'s ${key} should be ${type === "strings" ? "a list of strings" : `a ${type}`}`);
+    const ok = type === "strings" ? Array.isArray(value) && value.every((v) => typeof v === "string") : type === "object" ? anything(value) : typeof value === type;
+    if (!ok) throw new Error(`${tool}'s ${key} should be ${type === "strings" ? "a list of strings" : type === "object" ? "an object, like {}" : `a ${type}`}`);
   }
   return args;
 }
@@ -109,46 +150,6 @@ function scopesUsed(contract, feature) {
     ...feature.network.map((d) => `net:${d}`),
     ...feature.secrets.map((s) => `secret:${s}`),
   ])];
-}
-
-/** The request as Markdown, for the person who decides. */
-export function renderRequest(contract, request, slug, where = contract.name) {
-  const caps = new Map(contract.capabilities.map((c) => [c.name, c]));
-  const hooks = new Map(contract.before.map((h) => [h.name, h]));
-  const secrets = new Map(contract.secrets.map((s) => [s.name, s]));
-  const lines = (scope) => {
-    if (scope.startsWith("net:")) return [`- \`${scope}\`: sends requests to ${scope.slice(4)}`];
-    if (scope.startsWith("secret:")) return [`- \`${scope}\`: has ${contract.name} add your ${scope.slice(7)} key to its requests to ${secrets.get(scope.slice(7)).domain}; it never sees the key`];
-    const calls = request.needs.filter((n) => caps.get(n).scope === scope).map((n) => {
-      const c = caps.get(n);
-      return `  - calls ${n} (${c.effect}${c.approval ? ", asks you first each time" : ""}): ${c.does}`;
-    });
-    const asks = request.events.filter((e) => e.startsWith("before.") && hooks.get(e.slice(7)).scope === scope)
-      .map((e) => `  - is asked before ${e.slice(7)}: ${hooks.get(e.slice(7)).means}`);
-    return [`- \`${scope}\`, so that it:`, ...calls, ...asks];
-  };
-  const out = [
-    `# Install request: ${request.name}`,
-    "",
-    `An agent asks you to install this feature in ${where}. Nothing is installed until you do it.`,
-    "",
-    `Why: ${request.why ?? "(the agent gave no reason)"}`,
-    "",
-    "## Scopes to grant",
-    "",
-    ...(request.grant.length ? request.grant.flatMap(lines) : ["It asks for no scopes."]),
-    "",
-    "## What it adds",
-    "",
-    `- Commands: ${request.commands.map((c) => JSON.stringify(c)).join(", ") || "none"}`,
-    `- Listens for: ${request.events.join(", ") || "nothing"}`,
-    `- Code: ${request.file} (${request.hash})`,
-    `- Written for: ${contract.name} ${request.surfaceVersion}`,
-    `- Tried with: ${request.tried ? `\`${triedLine(request.file, request.tried)}\`` : "no run in which every step worked, only that it installs"}`,
-    "",
-    `To approve, install ${request.file} in ${where} for yourself, named ${JSON.stringify(request.name)} so its saved data carries over to later versions, granting exactly these scopes. If an older version of it is installed, uninstall that one. To refuse, delete ${slug}.js, ${slug}.json and ${slug}.md.`,
-  ];
-  return out.join("\n") + "\n";
 }
 
 /**
@@ -189,17 +190,17 @@ export async function requestOf(host, source, { grant = ["*"], why, tried = null
   }
 }
 
-function toolList(host) {
+function toolList(host, user) {
   const app = host.name;
   const first = current(host.contract.capabilities)?.name;
   const extending = host._extending?.name;
   const forExtensions = extending ? ` This server is Graft's own surface on ${extending}, for extensions: it already does what --extensions does, so leave that out of args.` : "";
-  return [
+  const tools = [
     {
       name: "guide",
       title: `${app}'s GRAFT.md`,
-      description: `${app}'s GRAFT.md: the whole API for writing a feature for ${app}, with its capabilities, events, rules and a template. Read it first.${forExtensions}`,
-      inputSchema: object({}),
+      description: `${app}'s GRAFT.md: the whole API for writing a feature for ${app}, with its capabilities, events, rules and a template. Read it first, all of it: a long one comes in parts, each saying how to get the next.${forExtensions}`,
+      inputSchema: object({ part: { type: "integer", minimum: 1, description: "Which part of a long GRAFT.md. Default: 1." } }),
       annotations: { readOnlyHint: true },
     },
     {
@@ -225,7 +226,7 @@ function toolList(host) {
     {
       name: "request_install",
       title: `Ask a person to install a feature in ${app}`,
-      description: `Ask a person to install a feature in ${app}. This never installs it: it checks the feature installs on the sample data with grant (default ["*"], as in try), then saves the code and a request listing exactly the scopes the feature uses, for a person to approve or refuse. Try it first, and end with one whole run in which every step works: the request shows the fullest such run of exactly this code, and whoever updates the feature later repeats it.`,
+      description: `Ask ${user === undefined ? "a person" : user} to install a feature in ${app}. This never installs it: it checks the feature installs on the sample data with grant (default ["*"], as in try), then saves the code and a request listing exactly the scopes the feature uses, for ${user === undefined ? "a person" : "them"} to approve or refuse${user === undefined ? "" : `, in ${app}. Call features to see whether they did. To update a feature of theirs, keep its name: the new one replaces it and gets its saved data`}. Try it first, and end with one whole run in which every step works: the request shows the fullest such run of exactly this code, and whoever updates the feature later repeats it.`,
       inputSchema: object({
         code: { type: "string", description: "The feature's source code." },
         grant: strings('The scopes it was tried with, as in try\'s --grant: default ["*"]. Add net:<domain> and secret:<name> if it uses them.'),
@@ -234,7 +235,43 @@ function toolList(host) {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
     },
   ];
+  if (user === undefined) return tools;
+  return [
+    ...tools,
+    {
+      name: "features",
+      title: `${user}'s features in ${app}`,
+      description: `The features ${user} has installed in ${app}, with the commands you can run and the input each takes, any that aren't running and why, and the install requests waiting for them or denied.`,
+      inputSchema: object({}),
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: "run",
+      title: `Run a command in ${app}`,
+      description: `Run a command of a feature ${user} has installed, on their real data in ${app}, not the sample data. Call features for the commands. A call that needs ${user}'s approval fails and says so: stop there, and run the same command with the same input again once they've approved it in ${app}. You can't approve it.`,
+      inputSchema: object({
+        feature: { type: "string", description: "The feature's id or name, from features." },
+        command: { type: "string", description: "The command's name." },
+        input: { type: "object", description: "The command's input. Default: {}." },
+      }, ["feature", "command"]),
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    {
+      name: "approvals",
+      title: `Calls waiting for ${user}'s approval`,
+      description: `The calls by ${user}'s features that wait for their approval in ${app}, and answers not used yet. Only ${user} can answer, in ${app}.`,
+      inputSchema: object({}),
+      annotations: { readOnlyHint: true },
+    },
+  ];
 }
+
+/** The developer mode of a surface in this process: what try, migrate and request_install need from it. */
+export const localDev = (host, contracts = () => []) => ({
+  try: (code, args) => tryFeature(host, code, args),
+  request: (code, options) => requestOf(host, code, options),
+  migrate: async (code, options) => migrationBrief(host, code, { ...options, contracts: await contracts() }),
+});
 
 /**
  * An MCP server over the host's developer mode. `handle(line)` takes one JSON-RPC message, as text, and resolves
@@ -244,40 +281,55 @@ function toolList(host) {
  * @param {{ save(saved: { slug: string, source: string, request: object, markdown: string }): Promise<string> | string,
  *   contracts?: () => Promise<object[]> | object[], requests?: () => Promise<object[]> | object[] }} options
  *   `save` keeps a request for a person, and returns where it went. For migrate, `contracts` gives the contracts
- *   the host saved, and `requests` the requests saved before.
+ *   the host saved, and `requests` the requests saved before. With `user`, `host` is the real app: the server acts
+ *   for that signed-in user, has the tools features, run and approvals too, and keeps requests on the surface, where
+ *   `save` is only told of them. `dev` runs the developer mode; default: host's own, in this process.
  */
-export function mcpServer(host, { save, contracts = () => [], requests = () => [] }) {
+export function mcpServer(host, { save, contracts = () => [], requests = () => [], user, dev = localDev(host, contracts) }) {
   const app = host.name;
+  const live = user !== undefined;
+  const names = live ? [...TOOLS, ...LIVE_TOOLS] : TOOLS;
+  const json = (value, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }], structuredContent: value, isError });
   const passed = new Map();
   const tools = {
     async guide(args) {
-      argumentsOf("guide", args, {});
-      return { content: [{ type: "text", text: host.describe() }] };
+      const { part = 1 } = argumentsOf("guide", args, { part: "number" });
+      const text = live ? host._describe({ ...host.contract, devMode: true }) : host.describe();
+      return { content: [{ type: "text", text: guidePart(app, guideParts(text), part) }] };
     },
     async try(args) {
       const { code, args: rest = [] } = argumentsOf("try", args, { code: "string", args: "strings" });
-      const report = clipReport(await tryFeature(host, code ?? null, rest));
+      const report = clipReport(await dev.try(code ?? null, rest));
       if (code !== undefined && report.ok && report.steps.length) {
         const hash = hashOf(code);
         const before = passed.get(hash);
         passed.delete(hash);
         passed.set(hash, before?.steps > report.steps.length ? before : { args: rest, steps: report.steps.length });
-        if (passed.size > TRIED_KEEP) passed.delete(passed.keys().next().value);
+        while (passed.size > 1 && (passed.size > TRIED_KEEP || JSON.stringify([...passed.values()]).length > TRIED_SIZE)) passed.delete(passed.keys().next().value);
       }
       return { content: [{ type: "text", text: renderReport(report) }], structuredContent: report, isError: !report.ok };
     },
     async migrate(args) {
       const { code, from } = argumentsOf("migrate", args, { code: "string", from: "string" });
       if (code === undefined) throw new Error("migrate needs the feature's code in code");
-      const { markdown, ...brief } = await migrationBrief(host, code, { from, contracts: await contracts(), requests: await requests(), withCode: false });
+      const { markdown, ...brief } = await dev.migrate(code, { from, requests: live ? await host._history(user) : await requests(), withCode: false });
       return { content: [{ type: "text", text: markdown }], structuredContent: { ...brief, markdown } };
     },
     async request_install(args) {
       const { code, grant, why } = argumentsOf("request_install", args, { code: "string", grant: "strings", why: "string" });
       if (code === undefined) throw new Error("request_install needs the feature's code in code");
-      const made = await requestOf(host, code, { grant, why, tried: passed.get(hashOf(code))?.args ?? null });
-      const where = await save(made);
+      const made = await dev.request(code, { grant, why, tried: passed.get(hashOf(code))?.args ?? null });
       const { name, grant: scopes } = made.request;
+      if (live) {
+        if (made.request.surfaceVersion !== host.version) throw new Error(`${app} is at ${host.version}, but its developer mode is at ${made.request.surfaceVersion}, so nothing was requested. Tell ${user} that ${app}'s graft.dev.js needs the same version`);
+        const asked = await host._requestInstall(user, made);
+        await save?.(asked);
+        return {
+          content: [{ type: "text", text: `Asked ${user} to install "${name}" in ${app}: request ${asked.id}. Nothing is installed: they review the scopes it asks for (${scopes.join(", ") || "none"}) and approve or deny it in ${app}. You can't approve it. Call features to see what they answered.` }],
+          structuredContent: { request: { id: asked.id, status: asked.status, ...made.request } },
+        };
+      }
+      const where = await save(made);
       return {
         content: [{ type: "text", text: `Saved the request to install "${name}" in ${app}: ${where}. Nothing is installed: a person reviews the scopes it asks for (${scopes.join(", ") || "none"}) and installs it themselves, or refuses. You can't install it.` }],
         structuredContent: { request: made.request, saved: where },
@@ -285,8 +337,64 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
     },
   };
 
+  if (live) {
+    const mine = () => host.features(user);
+    Object.assign(tools, {
+      async features(args) {
+        argumentsOf("features", args, {});
+        const commands = host.commands(user);
+        return json({
+          features: [
+            ...mine().map((f) => ({
+              id: f.id, name: f.name, running: true, hash: f.hash, surfaceVersion: f.surfaceVersion, grant: [...f.grant].sort(), events: [...f.on],
+              commands: commands.filter((c) => c.id === f.id).map(({ command, does, input }) => ({ command, does, input })),
+            })),
+            ...host._keptFor(user).map(({ id, name, error }) => ({ id, name, running: false, error })),
+          ],
+          requests: (await host.installRequests(user)).map(({ id, name, hash, status, at }) => ({ id, name, hash, status, at })),
+        });
+      },
+      async run(args) {
+        const { feature: wanted, command, input = {} } = argumentsOf("run", args, { feature: "string", command: "string", input: "object" });
+        if (wanted === undefined || command === undefined) throw new Error("run needs feature and command. Call features for what there is");
+        const found = mine().filter((f) => f.id === wanted);
+        const named = found.length ? found : mine().filter((f) => f.name === wanted);
+        if (!named.length) throw new Error(`${user} has no running feature "${clip(wanted, 100)}". They have: ${mine().map((f) => `${f.name} (${f.id})`).join(", ") || "none"}. Call features for more`);
+        if (named.length > 1) throw new Error(`${user} has ${named.length} features named "${clip(wanted, 100)}". Pass the id: ${named.map((f) => f.id).join(", ")}`);
+        const [feature] = named;
+        const done = { feature: feature.name, id: feature.id, command: clip(command, 100) };
+        try {
+          return json({ ok: true, ...done, result: clipValue((await feature.run(command, input)) ?? null, REPORT, "run") });
+        } catch (error) {
+          return json({ ok: false, ...done, error: clip(error.message, SHOWN) }, true);
+        }
+      },
+      async approvals(args) {
+        argumentsOf("approvals", args, {});
+        return json({ approvals: host.approvals(user).map(({ id, feature, featureId, capability, does, input, status, at, expiresAt }) => ({ id, feature, featureId, capability, does, input: clipValue(input, LESS[1], "approvals"), status, at, expiresAt })) });
+      },
+    });
+  }
+
+  const info = { name: "graft", title: live ? `${app} (Graft)` : `${app} (Graft developer mode)`, version: SPEC.split("/")[1] };
+  const instructions = live
+    ? `${app}'s Graft surface, for ${user}. To build a feature, read guide first: it is the whole API. Run it with try on sample data (never ${user}'s), fix what fails, then call request_install: ${user} approves it in ${app}, not you. Then features lists its commands, and run runs them on ${user}'s real data.`
+    : `${app}'s Graft surface, in developer mode. Read guide first: it is the whole API. Write a feature, run it with try on sample data (never the real app), fix what fails, then call request_install so a person can approve the scopes it uses.`;
   const reply = (id, result) => ({ jsonrpc: "2.0", id, result });
-  const fail = (id, code, message) => ({ jsonrpc: "2.0", id, error: { code, message } });
+  const fail = (id, code, message, data) => ({ jsonrpc: "2.0", id, error: { code, message, ...(data && { data }) } });
+
+  async function call(id, params) {
+    const name = params.name;
+    if (typeof name !== "string") return fail(id, -32602, `tools/call needs the tool's name in params.name: ${names.join(", ")}`);
+    if (!names.includes(name)) return fail(id, -32602, `Unknown tool "${clip(name, 100)}". Tools: ${names.join(", ")}`);
+    try {
+      return reply(id, await tools[name](params.arguments));
+    } catch (error) {
+      if (live && error.hostOnly) console.error(`Graft: ${name} failed for ${user}: ${error.message}`);
+      const text = live && error.hostOnly ? `${app} had a problem of its own, so ${name} didn't go through. Try again later, and tell ${user} if it keeps failing` : error.message;
+      return reply(id, { content: [{ type: "text", text }], isError: true });
+    }
+  }
 
   async function handle(line) {
     let message;
@@ -303,30 +411,33 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
     }
     if (!("id" in message)) return null;
     const params = message.params && typeof message.params === "object" ? message.params : {};
+    const version = params._meta?.[`${META}protocolVersion`];
+    if (version !== undefined && !PROTOCOL_VERSIONS.includes(version)) {
+      if (!STATELESS_VERSIONS.includes(version)) return unsupported(id, version);
+      const complete = (result) => ({ resultType: "complete", ...result, _meta: { [`${META}serverInfo`]: info } });
+      const fresh = { ttlMs: 0, cacheScope: "private" };
+      if (message.method === "server/discover") return reply(id, complete({ supportedVersions: STATELESS_VERSIONS, capabilities: { tools: {} }, instructions, ...fresh }));
+      if (message.method === "tools/list") return reply(id, complete({ tools: toolList(host, user), ...fresh }));
+      if (message.method !== "tools/call") return fail(id, -32601, `Method not found: ${clip(message.method, 100)}. This server answers server/discover, tools/list and tools/call`);
+      const answer = await call(id, params);
+      return answer.error ? answer : reply(id, complete(answer.result));
+    }
     switch (message.method) {
       case "initialize": {
         const asked = params.protocolVersion;
         return reply(id, {
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },
-          serverInfo: { name: "graft", title: `${app} (Graft developer mode)`, version: SPEC.split("/")[1] },
-          instructions: `${app}'s Graft surface, in developer mode. Read guide first: it is the whole API. Write a feature, run it with try on sample data (never the real app), fix what fails, then call request_install so a person can approve the scopes it uses.`,
+          serverInfo: info,
+          instructions,
         });
       }
       case "ping":
         return reply(id, {});
       case "tools/list":
-        return reply(id, { tools: toolList(host) });
-      case "tools/call": {
-        const name = params.name;
-        if (typeof name !== "string") return fail(id, -32602, `tools/call needs the tool's name in params.name: ${TOOLS.join(", ")}`);
-        if (!TOOLS.includes(name)) return fail(id, -32602, `Unknown tool "${clip(name, 100)}". Tools: ${TOOLS.join(", ")}`);
-        try {
-          return reply(id, await tools[name](params.arguments));
-        } catch (error) {
-          return reply(id, { content: [{ type: "text", text: error.message }], isError: true });
-        }
-      }
+        return reply(id, { tools: toolList(host, user) });
+      case "tools/call":
+        return call(id, params);
       default:
         return fail(id, -32601, `Method not found: ${clip(message.method, 100)}. This server answers initialize, ping, tools/list and tools/call`);
     }

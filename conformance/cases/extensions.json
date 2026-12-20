@@ -1668,7 +1668,23 @@
           },
           "extensions": true,
           "includes": [
-            "before.feature.install",
+            "before.feature.install"
+          ]
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+              "name": "guide",
+              "arguments": {
+                "part": 2
+              }
+            }
+          },
+          "extensions": true,
+          "includes": [
             "graft try --extensions"
           ]
         },

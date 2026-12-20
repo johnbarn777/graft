@@ -640,6 +640,58 @@ Left as it is:
 - The sample loan's starting balance is dated today, so reconciling an
   earlier date says the loan has a positive balance.
 
+## Follow-up: the real budget, from another machine
+
+`graft serve` gives a person's agent the app itself, over HTTP, signed in as
+them (SPEC section 13). To prove it, [`graft.serve.js`](graft.serve.js) served
+a household budget that isn't the sample one and that no agent was told about.
+A separate Claude Code process (Opus 5.5) got the URL, a token and the request
+[#8598](https://github.com/actualbudget/actual/issues/8598), possible
+duplicate transactions: no shell, no files, no web. We played the owner, Sam:
+typed the answers in the server's terminal and wrote Sam's two messages.
+
+| Step | What happened |
+| --- | --- |
+| Build | Read the guide, tried its feature 3 times on the sample data, asked for the install: 9 turns, 160 s, $0.74 |
+| Install | The request showed in the server's terminal with two scopes, `budget:read` and `transactions:write`. Sam typed `approve r1` |
+| Use | Asked to merge Costco and Thai Basil and hide City Parking, it found the 3 pairs, hid one, tried both merges, was told each waits for Sam, and stopped to say so |
+| Approve | Sam typed `approve a1` and `approve a2`. The agent ran the same commands again and both merged |
+
+**Read from the budget's own database, before and after:** 17 transactions
+became 15. The two later copies merged away, Costco kept the bank's entry with
+Sam's note and category, and nothing else changed. The code that ran is the
+code it sent, unedited:
+[8598-possible-duplicates.js](features/8598-possible-duplicates.js)
+(`a5baeb21…`). `verify.js` replays the whole loop on a fresh copy, adding a
+wrong token and a second person whose agent must see nothing: 25 of 25 in all.
+
+**As the request asked?** Finding, merging and ignoring, yes. The notice at
+the top of each account, no: there are no UI slots. It writes to its log after
+a bank sync instead.
+
+**This was the second agent.** The first never saw the guide, and that was our
+bug:
+
+- **The guide had outgrown the client.** Claude Code refused its 17,471
+  characters (it took 16,396 in the runs above). The agent worked the API out
+  from error messages in 16 runs, and got one rule wrong: it let Sam pick which
+  of two transactions to keep, which Actual decides itself. Fixed in both
+  SDKs: over MCP, a guide past 10,000 characters comes in parts that each say
+  how to get the next. The second agent read both parts, and its feature
+  worked on the first try.
+- **Waiting calls weren't announced.** The server's terminal printed install
+  requests but not merges waiting for a yes, though the agent was told Sam had
+  been asked. Fixed: it prints both.
+
+**Left as it is**, from both agents' reports:
+- An export GRAFT.md doesn't name (`export default`, `events`) is ignored
+  without a word. Only the agent without the guide hit it.
+- An approval shows the call's input, so a merge reads as two ids. Sam had to
+  trust the agent's message for which purchase it was.
+- The guide could show an example of a command that needs several approvals.
+- As before: ids change on every `try`, a step can't use an earlier one's
+  result, and an error made on purpose still fails the run.
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

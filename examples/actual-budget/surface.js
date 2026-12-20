@@ -92,7 +92,7 @@ function next({ "app.today": _today, "transactions.add": _add, "transactions.upd
   };
 }
 
-export const actualSurface = ({ timeZone, fetch, store, secretStore, devMode, version = VERSION } = {}) => {
+export const actualSurface = ({ timeZone, fetch, store, secretStore, devMode, authenticate, version = VERSION } = {}) => {
   const graft = surface({
     // Graft's own surface on Actual, for whoever runs this Actual server: extensions there check each install
     // and receive the audit log (extensions/install-guard.js and extensions/audit-export.js).
@@ -132,6 +132,7 @@ export const actualSurface = ({ timeZone, fetch, store, secretStore, devMode, ve
     ...(store && { store }),
     ...(secretStore && { secretStore }),
     ...(devMode && { devMode }),
+    ...(authenticate && { authenticate }),
     capabilities: (version === NEXT ? next : (c) => c)({
       "app.today": {
         does: "Today's date: { day: \"YYYY-MM-DD\", month: \"YYYY-MM\" }. The same as graft.time.now; kept for older features.",

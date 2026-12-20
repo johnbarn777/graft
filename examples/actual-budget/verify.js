@@ -8,7 +8,9 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import * as actual from "@actual-app/api";
 import { openActual, USER, atUserTime, SAMPLE_NTFY_TOKEN, SAMPLE_DATADOG_KEY } from "./host.js";
+import { household } from "./seed.js";
 import { listTransactions, NEXT, OWNER, VERSION } from "./surface.js";
+import { endpoint } from "../../src/index.js";
 
 const read = (f) => readFile(new URL(`features/${f}`, import.meta.url), "utf8");
 const readExtension = (f) => readFile(new URL(`extensions/${f}`, import.meta.url), "utf8");
@@ -56,6 +58,21 @@ async function useFeatures(graft, { loan = "8567-loan-reconcile-v2.js", defer = 
   await f["Defer prepaid expenses"].run("Defer a payment", STATE_FARM);
   return { kept, moved: ["Alerts", "Payee learning"], ids: Object.fromEntries(Object.entries(f).map(([name, x]) => [name, x.id])) };
 }
+
+/** An agent on another machine: one tool call over HTTP with `token`, as graft serve answers it. */
+const overHttp = (respond, token) => async (name, args = {}) => {
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+  const r = await respond({ method: "POST", headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }) }, body });
+  return r.status === 200 ? JSON.parse(r.body).result : { status: r.status };
+};
+
+/** How to open Actual for a check that isn't on the sample budget. */
+const opening = {
+  "#8598 possible duplicates, over graft serve": {
+    fill: household,
+    authenticate: (headers) => ({ "Bearer sams-token": "sam", "Bearer kims-token": "kim" })[headers.authorization] ?? null,
+  },
+};
 
 const checks = {
   async "9362 defer a prepaid expense"(graft) {
@@ -581,11 +598,64 @@ const checks = {
     assert.deepEqual(shipped.filter((e) => e.outcome === "installed").map((e) => e.feature), ["peek", "loan-reviewed", "ping", "ping-3"]);
     return "a reader installs with an exact grant and is refused with \"*\"; the loan feature is refused before the owner imports reviewed hashes, a bad import changes nothing, an edited copy claiming the reviewed origin is refused, and the reviewed code installs whatever origin it claims; ntfy.sh passes, is refused once removed, and passes again; 4 refusals logged and shipped to Datadog with the gate's reasons, the hash and the claimed origin";
   },
+
+  async "#8598 possible duplicates, over graft serve"(graft) {
+    const code = await read("8598-possible-duplicates.js");
+    const asked = [];
+    const respond = endpoint(graft, { dev: new URL("graft.dev.js", import.meta.url).pathname, onRequest: (r) => asked.push(r) });
+    const agent = overHttp(respond, "sams-token");
+    const other = overHttp(respond, "kims-token");
+    const run = (command, input) => agent("run", { feature: "Possible duplicates", command, input });
+    const before = await all();
+    const about = (payee) => before.filter((t) => t.importedPayee?.toUpperCase().includes(payee) || t.payeeName?.toUpperCase().includes(payee)).map((t) => t.id);
+
+    for (const token of [undefined, "wrong"]) assert.equal((await overHttp(respond, token)("features")).status, 401);
+
+    const sent = await agent("request_install", { code, why: "Finds possible duplicates." });
+    assert.ok(!sent.isError, sent.content[0].text);
+    assert.deepEqual(asked[0].grant.sort(), ["budget:read", "transactions:write"], "it asks for the two scopes it uses");
+    assert.equal(asked[0].hash, `sha256:${createHash("sha256").update(code).digest("hex")}`);
+    assert.equal(graft.features("sam").length, 0, "asking installs nothing");
+    assert.ok((await run("Show possible duplicates", {})).isError, "so there is nothing to run");
+    for (const name of ["approveInstall", "approve_install", "approve"]) assert.equal(await agent(name, { id: "r1" }), undefined, "and no tool approves it");
+
+    await graft.approveInstall("r1", { user: "sam" });
+    const found = (await run("Show possible duplicates", {})).structuredContent.result.accounts;
+    assert.deepEqual(found.map((a) => [a.account, a.count]), [["Chase Sapphire", 3]], "the monthly charge and the transfer aren't offered");
+    const [thai, parking, costco] = found[0].groups.map((g) => g.ids);
+    assert.deepEqual([thai, parking, costco].map((ids) => [...ids].sort()), ["THAI", "PARKING", "COSTCO"].map((p) => about(p).sort()));
+
+    assert.ok((await other("run", { feature: "Possible duplicates", command: "Show possible duplicates" })).isError, "Kim's agent can't run Sam's feature");
+    assert.deepEqual((await other("features")).structuredContent, { features: [], requests: [] });
+
+    await run("Ignore duplicates", { ids: parking });
+    for (const ids of [costco, thai]) {
+      const now = await all();
+      const refused = await run("Merge duplicates", { ids });
+      assert.match(refused.structuredContent.error, WAITING);
+      assert.ok((await run("Merge duplicates", { ids })).isError, "asking again isn't a yes");
+      assert.deepEqual(await all(), now, "nothing is merged before Sam says yes");
+      const [waiting] = (await agent("approvals")).structuredContent.approvals;
+      assert.deepEqual((await other("approvals")).structuredContent.approvals, [], "Kim's agent doesn't see it");
+      assert.throws(() => graft.approve(waiting.id, { user: "kim" }), /No approval|no approval/, "and Kim can't answer it");
+      graft.approve(waiting.id, { user: "sam" });
+      assert.ok(!(await run("Merge duplicates", { ids })).isError);
+    }
+    assert.match((await run("Show possible duplicates", {})).structuredContent.result, /No possible duplicates/);
+
+    const after = await all();
+    const gone = before.filter((t) => !after.some((x) => x.id === t.id));
+    const changed = after.filter((t) => JSON.stringify(t) !== JSON.stringify(before.find((x) => x.id === t.id)));
+    assert.deepEqual(gone.map((t) => [t.date, t.amount]).sort(), [["2026-11-09", -18437], ["2026-12-10", -6320]]);
+    const typed = gone.find((t) => t.amount === -18437);
+    assert.deepEqual(changed.map((t) => [t.date, t.notes, t.categoryId, t.cleared]), [["2026-11-12", typed.notes, typed.categoryId, true]], "Costco keeps the bank's entry with Sam's note and category");
+    return "a wrong token gets nothing; the request installs nothing until Sam approves it; of 3 pairs it finds, 1 is hidden and 2 are merged, each after Sam's yes; those two merges are all that changed in the budget; Kim's agent sees and runs none of it";
+  },
 };
 
 let failed = 0;
 for (const [name, check] of Object.entries(checks)) {
-  const app = await openActual();
+  const app = await openActual(opening[name]);
   try {
     console.log(`✓ ${name}: ${await check(app.graft, app)}`);
   } catch (error) {

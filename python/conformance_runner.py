@@ -232,7 +232,21 @@ def _limits(raw):
 async def run_case(c, make_surface=graft.surface):
     package = make_surface.__module__.rsplit(".", 1)[0]
     shared = {"log": []}
-    store = {}
+
+    class Store(dict):
+        """The host's store, which a storeFails step can break."""
+
+        def get(self, key, default=None):
+            if shared.get("storeFails"):
+                raise Exception(shared["storeFails"])
+            return super().get(key, default)
+
+        def __setitem__(self, key, text):
+            if shared.get("storeFails"):
+                raise Exception(shared["storeFails"])
+            super().__setitem__(key, text)
+
+    store = Store()
     fetch_log = {"calls": [], "in_flight": 0, "peak": 0}
     state = {"policy": c["surface"].get("policy", {}), "clock": local_time(c["surface"].get("clock", "2026-12-09T09:00"))}
     marks = {}
@@ -265,10 +279,24 @@ async def run_case(c, make_surface=graft.surface):
             session["show"] = lambda: dm["show"]
         return session
 
-    def build(own_store=None, own_secret_store=None, dev=True):
+    def authenticate(auth):
+        """Who a request's Authorization header says it is, as the case describes it."""
+        def who(headers):
+            shared["authenticated"] = shared.get("authenticated", 0) + 1
+            if "throws" in auth:
+                raise Exception(auth["throws"])
+            if "returns" in auth:
+                return auth["returns"]
+            return auth["tokens"].get(headers.get("authorization", "")[7:])
+        return who
+
+    def build(own_store=None, own_secret_store=None, dev=True, developer=False, version=None):
+        auth = d.get("authenticate")
+        version = version or d.get("version")
         return make_surface(
             name=d.get("name", "Test"),
-            **({"version": d["version"]} if "version" in d else {}),
+            **({"version": version} if version else {}),
+            **({"authenticate": authenticate(auth) if isinstance(auth, dict) else auth} if auth is not None else {}),
             capabilities={k: capability(v, shared) for k, v in d.get("capabilities", {}).items()},
             events=d.get("events", {}),
             before=d.get("before", {}),
@@ -283,7 +311,7 @@ async def run_case(c, make_surface=graft.surface):
             now=lambda: state["clock"],
             time_zone=time_zone if zones is not None else d.get("timeZone"),
             **({"approve": d["approve"]} if "approve" in d else {}),
-            **({"dev_mode": lambda: dev_session(d["devMode"])} if d.get("devMode") and dev else {}),
+            **({"dev_mode": lambda: dev_session(d["devMode"])} if d.get("devMode") and dev and (developer or d.get("authenticate") is None) else {}),
             **({"extensions": extension_options(d["extensions"])} if "extensions" in d else {}),
         )
 
@@ -347,6 +375,27 @@ async def run_case(c, make_surface=graft.surface):
             mcp = importlib.import_module(package + "._mcp")
             servers[id(host)] = mcp.mcp_server(host, save, lambda: contracts, lambda: [r["request"] for r in requests])
         return servers[id(host)]
+
+    endpoints = []
+
+    def served():
+        """The surface's endpoint: one until a restart. Its developer mode is a surface of its own, as graft.dev.py's
+        is, and a surface with authenticate has none itself, as graft.serve.py's doesn't."""
+        if not endpoints:
+            serving = importlib.import_module(package + "._serve")
+            dev = build({}, {}, developer=True, version=d.get("devVersion")) if d.get("devMode") else None
+            endpoints.append(serving.endpoint(s, dev=dev, contracts=lambda: contracts))
+        return endpoints[0]
+
+    async def http(h):
+        """One request to the endpoint, as {status, headers, body} with the body parsed. `as` is a token."""
+        body = h.get("body", "")
+        text = h["repeat"]["char"] * h["repeat"]["count"] if "repeat" in h else \
+            body if isinstance(body, str) else mcp_line(body)
+        headers = {"Content-Type": "application/json",
+                   **({"Authorization": f"Bearer {h['as']}"} if "as" in h else {}), **h.get("headers", {})}
+        r = await served()(h.get("method", "POST"), headers, text)
+        return {"status": r.status, "headers": dict(r.headers), "body": json.loads(r.body) if r.body else None}
 
     def mcp_line(message):
         if isinstance(message, str):
@@ -451,6 +500,7 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "restart":
                 s.close()
                 features = {}
+                endpoints.clear()
                 if isinstance(step["restart"], dict):
                     d.update(step["restart"])
                 s = build()
@@ -544,8 +594,69 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(expect, await attempt(listed))
             elif kind in ("approve", "deny"):
                 async def answer():
-                    return shown_approval(getattr(s, kind)(approval_id(step[kind])))
+                    return shown_approval(getattr(s, kind)(approval_id(step[kind]),
+                                                           **({"user": step["user"]} if "user" in step else {})))
                 problem = check_outcome(expect, await attempt(answer))
+            elif kind == "serve":
+                async def serve():
+                    served()
+                problem = check_outcome(expect, await attempt(serve))
+            elif kind == "http":
+                async def sent():
+                    h = step["http"]
+                    if "times" not in h:
+                        return await http(h)
+                    return sorted(r["status"] for r in await asyncio.gather(*(http(h) for _ in range(h["times"]))))
+                outcome = await attempt(sent)
+                value = outcome.get("value")
+                text = json.dumps([value["headers"], value["body"]], ensure_ascii=False) if isinstance(value, dict) else ""
+                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text) or \
+                    extra_text(step.get("excludes"), text)
+            elif kind == "tool":
+                async def called():
+                    args = step.get("args", {})
+                    if "pad" in step:
+                        args = {**args, "code": args["code"] + "\n//" + "x" * step["pad"]}
+                    r = await http({"as": step.get("as", "t-ana"), "body": {
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": {"name": step["tool"], "arguments": args}}})
+                    if r["status"] != 200 or "error" in r["body"]:
+                        raise Exception(f"{r['status']}: {(r['body'].get('error') or {}).get('message')}")
+                    result = r["body"]["result"]
+                    if result.get("structuredContent"):
+                        return result["structuredContent"]
+                    if result.get("isError"):
+                        raise Exception(result["content"][0]["text"])
+                    return result["content"][0]["text"]
+                outcome = await attempt(called)
+                value = outcome.get("value", outcome.get("error"))
+                text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text) or \
+                    extra_text(step.get("excludes"), text)
+            elif kind == "installRequests":
+                async def asked():
+                    who = step["installRequests"]
+                    return [{**r, "replaces": [{**x, "id": alias(x["id"])} for x in r["replaces"]]}
+                            for r in await s.install_requests(None if who is True else who)]
+                outcome = await attempt(asked)
+                text = "\n".join(r["markdown"] for r in outcome.get("value") or [])
+                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text) or \
+                    extra_text(step.get("excludes"), text)
+            elif kind == "approveInstall":
+                outcome = await attempt(lambda: s.approve_install(step["approveInstall"], user=step.get("user")))
+                if "value" in outcome:
+                    f = features[step["as"]] = outcome["value"]
+                    ids[step["as"]] = f.id
+                    outcome = {"value": {"id": alias(f.id), "name": f.name, "user": f.user, "hash": f.hash,
+                                         "origin": f.origin, "grant": sorted(f.grant)}}
+                problem = check_outcome(expect, outcome)
+            elif kind == "denyInstall":
+                problem = check_outcome(expect, await attempt(lambda: s.deny_install(step["denyInstall"],
+                                                                                     user=step.get("user"))))
+            elif kind == "storeFails":
+                shared["storeFails"] = step["storeFails"]
+            elif kind == "authenticated":
+                problem = check_outcome({"result": step["authenticated"]}, {"value": shared.get("authenticated", 0)})
             else:
                 problem = f"unknown step {json.dumps(step)}"
             name_approvals()

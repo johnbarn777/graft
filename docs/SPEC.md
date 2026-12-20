@@ -284,7 +284,9 @@ is time-limited:
   Asking again while one is waiting MUST NOT create another.
 - The host lists approvals (`approvals(user)`: id, user, feature, featureId,
   featureHash, capability, does, input, status, at, expiresAt), and a person
-  answers with `approve(id)` or `deny(id)`.
+  answers with `approve(id)` or `deny(id)`. Both take an optional `user`, the
+  person answering: an approval of somebody else's is then refused as if it
+  didn't exist.
 - An `approved` call goes through once: the approval is used up before the
   capability runs.
 - A `denied` call fails with an error that contains `said no`, and the
@@ -532,9 +534,17 @@ these mistakes, introduced on purpose, fails at least one case:
   `GRAFT.md`, the audit log or `graft try`; a template that uses a
   deprecated capability; a brief against another app's contract, the wrong
   version, or without its deprecation notes or what's new; a request without
-  its version, with steps from a run that failed, or without its fullest run.
+  its version, with steps from a run that failed, or without its fullest run;
+- a served surface (section 13) without `authenticate`, that reads a body
+  before signing in, lets in a wrong token, or fails open when the host's
+  check throws or hangs; that shows one user another's features, requests,
+  approvals or stored steps; whose `request_install` installs, reuses an id
+  for changed code, keeps requests without bound, or lets the agent's words
+  pass for Graft's; that installs more than the request showed, or loses what
+  it replaces when the install fails; that tries a feature on the real app, or
+  tells an agent the host's own errors.
 
-The Python SDK keeps 180 such broken copies as a standing test
+The Python SDK keeps 264 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -646,7 +656,12 @@ The server MUST:
   `capabilities: { tools: {} }` and `serverInfo.name` `"graft"`; answer `ping`
   with `{}`; never answer a notification, nor act on one;
 - list exactly four tools in `tools/list`, each with an input schema:
-  - `guide` `{}`: the host's `GRAFT.md`, as text;
+  - `guide` `{ part? }`: the host's `GRAFT.md`, as text. One over 10,000
+    characters comes in parts of at most that, numbered from 1 (the default),
+    so an MCP client doesn't refuse it. A part ends where a section does when
+    it can, and between two lines otherwise. Each says which of how many it
+    is, and each but the last how to get the next. Together they hold the
+    whole file;
   - `try` `{ code?, args? }`: `graft try` with `code` as the feature's source
     and `args` as what follows the file on the command line. The result is the
     report as text and as `structuredContent`, and `isError` is `true` when the
@@ -698,8 +713,7 @@ tried with:
 `surfaceVersion` is the version it was checked on, and `tried` the `args` of
 the fullest `try` of exactly this code, in this server's life, in which every
 step worked: the one with the most steps, the later of two equals (`null` if
-there was none); both are for migrating it later. The request
-also comes as Markdown for the person: each scope with the calls it allows,
+there was none); both are for migrating it later. The request also comes as Markdown for the person: each scope with the calls it allows,
 their effect and whether each asks first, what the feature adds, and the
 code's hash, version and steps. It tells the person to install it under its
 name, so its storage carries over to later versions. The command line saves
@@ -962,6 +976,138 @@ The agent then edits the code, runs `graft try`, and requests an install
 (section 10). A person approves it, installs it under the same name, and
 uninstalls the old one.
 
+## 13. Serving a surface
+
+A host may serve its real app to its users' agents over MCP, so that an agent
+on another machine can do, for one person, what developer mode does on the
+host's: read the guide, try a feature on sample data, ask for an install, and
+run what that person installed. In the reference SDKs this is `endpoint()`,
+`serve()` and the `graft serve` command.
+
+Two things are never served. Installing is a person's act, and so is approving
+a call. Nothing an agent sends can do either.
+
+### Signing in
+
+Who is calling is the host's to say. `surface({ authenticate })` takes a
+request's headers (names in lowercase) and returns the signed-in user's id, or
+nothing. The host:
+- MUST refuse to serve a surface without `authenticate`, naming it, and one
+  without a developer mode;
+- MUST ask `authenticate` on every request, and before reading the body: there
+  are no sessions;
+- MUST refuse a request when it returns nothing, throws, or takes over 5
+  seconds. An answer that isn't a string signs nobody in either: the request
+  gets `500`, saying what `authenticate` should return.
+
+Graft doesn't issue, store or check tokens itself.
+
+### The endpoint
+
+One path takes MCP's Streamable HTTP. It answers each POST with one JSON
+object and never opens a stream. In this order, the host MUST:
+1. answer `405` to anything but `POST`;
+2. answer `403` to a request with an `Origin` header: browsers send one, and
+   no web page is a client here;
+3. answer `401` with `WWW-Authenticate: Bearer` when nobody is signed in,
+   saying nothing about the app or its users;
+4. answer `415` unless the body is `application/json`;
+5. answer `429` when the user already has 4 requests running;
+6. answer `413` to a body over 1 MiB, without reading the rest of it;
+7. answer `400` to what isn't one JSON-RPC message in UTF-8, `202` with no
+   body to a notification, and `200` to a request it handled, errors of the
+   tools included.
+
+Every answer carries `Cache-Control: no-store`.
+
+It speaks both kinds of MCP. Versions up to `2025-11-25` start with
+`initialize` (section 10). From `2026-07-28`, each request names its version
+in `params._meta`, and the host MUST:
+- answer `server/discover`, `tools/list` and `tools/call`, each result with
+  `resultType: "complete"`, and the first two with `ttlMs: 0` and
+  `cacheScope: "private"`, since they name the user;
+- refuse with `400` and `-32020` when the headers `MCP-Protocol-Version`,
+  `Mcp-Method` or, for `tools/call`, `Mcp-Name` (decoded if it is
+  `=?base64?…?=`) are missing or differ from the body;
+- refuse an unknown version with `400` and `-32022`, listing the ones it
+  speaks, and an unknown method with `404` and `-32601`.
+
+`graft mcp` answers both kinds too, over stdio.
+
+### The tools
+
+The four of section 10, and three on the real app, always for the signed-in
+user:
+- `guide` is the app's `GRAFT.md`, with how to try a feature;
+- `try`, `migrate` and the check in `request_install` run in the developer
+  mode. The reference SDKs run each call in a process of its own, which holds
+  none of the real app's state. They stop it after 60 seconds, and run one at
+  a time for each user and two in all. `migrate` finds the version and the
+  steps of the user's own installed features and requests;
+- `features` `{}`: the user's running features with their commands and scopes,
+  the ones `restore()` kept without running and why, and their install
+  requests with each one's `status`;
+- `run` `{ feature, command, input? }`: run a command of a running feature of
+  theirs, by id, or by name if only one has it. The result is
+  `{ ok, feature, id, command, result | error }`, clipped at 10,000 characters;
+- `approvals` `{}`: the calls waiting for the user (section 6). Answering them
+  is not a tool.
+
+A feature of someone else's MUST look exactly like one that doesn't exist.
+
+A failure of the host's own (its store, its developer mode, its files) is not
+the agent's to read. The agent MUST be told only that the app had a problem,
+and the details go to the host's log.
+
+### Install requests
+
+`request_install` checks the feature on the sample data as in section 10, then
+keeps a request on the surface, in the host's store. It MUST be refused, with
+nothing kept, when:
+- the policy doesn't let this user grant a scope it needs;
+- the developer mode is at another version than the app;
+- the user already has 20 waiting for other features;
+- the user's kept requests would together pass 2 MiB, after dropping their
+  denied ones, oldest first.
+
+A request holds what section 10's holds, with `id`, `user`, `at`, `source` and
+`status`: `waiting` or `denied`. The host answers it:
+- `installRequests(user?)` lists them, each with `replaces` (that user's
+  installs of the same name) and `markdown`, the request for a person to read;
+- `approveInstall(id, { user? })` installs exactly that code, with exactly
+  those scopes and that name, through every check of section 5, with
+  `install request <id>` as its origin. It records the steps it was tried
+  with, then uninstalls what it replaces. An install that
+  fails leaves the request waiting, and what's installed as it was;
+- `denyInstall(id, { user? })` marks it denied, which `features` shows.
+
+An id MUST only ever stand for what it first showed. A changed request for the
+same feature takes a new id and replaces the old one, whose id stops working,
+so nobody approves code they didn't see. Asking again for the same thing gives
+the same request.
+
+With `user`, the person answering, an id of somebody else's MUST be refused as
+if it didn't exist. A host SHOULD pass it whenever the id comes from that
+person's own screen. `approve` and `deny` (section 6) take it too.
+
+The name, the commands, the reason and the steps are the agent's words. In
+`markdown` each MUST be one line without control characters, with Markdown's
+own characters escaped, and cut to a bounded length, so that none can pass for
+what Graft says or bury it. The code sits in a fence longer than any run of
+backticks in it. This holds for section 10's requests too.
+
+### What the host still has to do
+
+- Serve it over TLS. `graft serve` listens on this machine only unless told
+  otherwise, and warns when it isn't.
+- Give out tokens that are long, random and revocable, and compare them in
+  constant time. Graft doesn't slow down guessing.
+- Keep real keys and data out of the developer mode: anyone who can sign in
+  can run code there.
+- Features run in the app's own process (section 4). One that spins holds it
+  for up to the CPU limit each time, so lower `limits` where many people share
+  a process.
+
 ## Changes in 0.3
 
 0.3 adds the four items the Actual Budget proof of concept found friction on,
@@ -1031,6 +1177,12 @@ starts from GRAFT.md alone has built an Actual feature on each.
   naming `graft migrate`, which briefs an agent from saved contracts
   (section 12). A surface's `version` must now be three numbers. `graft mcp`
   gained `migrate`, and install requests `surfaceVersion` and `tried`.
+- **Serving a surface:** a host may pass `authenticate`, and `graft serve`
+  (both SDKs) serves its real app to its users' agents over MCP's Streamable
+  HTTP (section 13). It adds the tools `features`, `run` and `approvals`.
+  Install requests are kept on the surface, and only a person's
+  `approveInstall` installs one. `approve` and `deny` gained `user`. `graft
+  mcp` now also answers MCP `2026-07-28`.
 - **`"*"` keeps what's listed next to it (fix):** in 0.2 hosts, `"*"` replaced
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
@@ -1064,14 +1216,13 @@ run one at a time in install order.
 
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.
-- **Updating an installed feature:** a person installs the new version under
-  the same name and uninstalls the old one by hand. One step for both, with a
-  way back, is SHARING.md's update. Until then both can run at once, on the
-  same storage.
+- **Updating an installed feature:** approving an install request replaces the
+  older version of the same name (section 13). Installing by hand still leaves
+  both running, on the same storage, until the old one is uninstalled. A way
+  back is SHARING.md's update.
 - **Running a migration unattended:** `graft migrate` writes the brief; a host
   or person hands it to an agent.
-- Remote surfaces: the contract served over HTTP, and features that run
-  outside the host's process. Developer mode is already served over MCP
-  (section 10).
+- Features that run outside the host's process: every capability call would
+  cross a network. Section 13 serves the app, not its features.
 - Standard surfaces: shared contracts for a category (a "CRM" surface), so
   features port between hosts. See VISION.md.

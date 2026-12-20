@@ -56,7 +56,7 @@ python/.venv/bin/python examples/notes/demo.py
 
 The first prints the conformance report. The second runs the conformance
 suite, the Node-parity checks, the security-review regressions and the
-broken-SDK harness (about 50 s). The
+broken-SDK harness (about two minutes). The
 third is the notes demo with a Python host; it checks that GRAFT.md and
 graft.json match the Node host's.
 
@@ -78,6 +78,9 @@ graft.json match the Node host's.
 | `secrets: {...}`, `secretStore` | `secrets={...}`, `secret_store=...` |
 | `await s.setSecret(user, name, value)`, `await s.secrets(user)` | `await s.set_secret(user, name, value)`, `await s.secrets(user)` |
 | `await feature.run(command, input)` | the same |
+| `authenticate: (headers) => user` | `authenticate=lambda headers: user` (may be async) |
+| `await s.installRequests(user)`, `await s.approveInstall(id, { user })`, `await s.denyInstall(id, { user })` | `await s.install_requests(user)`, `await s.approve_install(id, user=...)`, `await s.deny_install(id, user=...)` |
+| `npx graft serve` with `graft.serve.js` | `python -m graft serve` with `graft.serve.py` |
 | `feature.giveBack({ why, request })` | `feature.give_back(why=..., request=...)` |
 | `limits: { ms, memoryMB, calls }` | `limits={"ms": ..., "memory_mb": ..., "calls": ...}` |
 | capability `run(input, { user, feature, featureId })` | `run(input, who)` with `who.user`, `who.feature`, `who.feature_id` |
