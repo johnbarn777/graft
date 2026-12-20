@@ -345,7 +345,7 @@ export function renderReport(report) {
   }
   if (report.sample) section("Sample data after the run", sections(report.sample));
   if (report.log.length) section("Feature log", report.log.join("\n"));
-  if (report.calls.length) section("Capability calls", report.calls.map((e) => `${e.ok ? "ok  " : "FAIL"} ${e.capability} (${e.ms}ms)${e.error ? " — " + e.error : ""}${e.deprecated ? ` — deprecated: ${e.deprecated}` : ""}`).join("\n"));
+  if (report.calls.length) section("Capability calls", report.calls.map((e) => `${e.ok ? "ok  " : "FAIL"} ${e.capability}${e.times ? ` ×${e.times}` : ""} (${e.ms}ms)${e.error ? " — " + e.error : ""}${e.deprecated ? ` — deprecated: ${e.deprecated}` : ""}`).join("\n"));
   if (report.giveBack !== undefined) section("Give back", report.giveBack);
   if (!report.ok && !failed.length) failed.push("the app's check of its sample data");
   out.push(report.ok ? "\nOK: every step worked." : `\nFAILED: ${failed.join(", ")}.`);

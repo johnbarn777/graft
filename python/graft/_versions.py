@@ -158,6 +158,10 @@ def _quote(arg: str) -> str:
     return json.dumps(arg, ensure_ascii=False) if "'" in arg else f"'{arg}'"
 
 
+def _hash_of(source: str) -> str:
+    return f"sha256:{hashlib.sha256(source.encode('utf-8')).hexdigest()}"
+
+
 def tried_line(file: str, args) -> str:
     """The graft try line a request was tried with."""
     return " ".join(["graft try", *(_quote(a) for a in [file, *args])])
@@ -177,6 +181,11 @@ def _same(a, b) -> bool:
     return json.dumps(a) == json.dumps(b)
 
 
+def _names(note: str, name: str) -> bool:
+    """Does a deprecation note name `name`, as a whole: "Use graft.time.now." names time.now, not time.now.utc."""
+    return bool(re.search(rf"(?<!\w){re.escape(name)}(?!\w|\.\w)", note, re.ASCII))
+
+
 def _changes(shape: dict, was: dict, now: dict) -> tuple[list, list, list]:
     """What changed between two contracts, split into what the feature uses, what's new, and the rest."""
     kinds = [
@@ -189,18 +198,29 @@ def _changes(shape: dict, was: dict, now: dict) -> tuple[list, list, list]:
     used, added, rest = [], [], []
     for kind, label, describe, fields, uses in kinds:
         old, after = _by_name(was[kind]), _by_name(now[kind])
+
+        def noted(start, note, name):
+            """A deprecation note, and what it names, unless that's in "New" already."""
+            if not note:
+                return []
+            return [start + note,
+                    *(f"`{x['name']}` is: {describe(x)}" for x in now[kind]
+                      if x["name"] != name and x["name"] in old and _names(note, x["name"])),
+                    *(f"`graft.{x['name']}` is: {x['does']}" for x in now["builtins"]
+                      if kind == "capabilities" and _names(note, x["name"]))]
+
         for name, a in old.items():
             b = after.get(name)
             into = used if uses(name) else rest
             note = (b or {}).get("deprecated") or a.get("deprecated")
             if b is None:
                 into.append((label(name), "is gone",
-                             [f"It was: {describe(a)}", *([f"{was['version']} said: {note}"] if note else [])]))
+                             [f"It was: {describe(a)}", *noted(f"{was['version']} said: ", note, name)]))
             elif not _same([a.get(f) for f in fields], [b.get(f) for f in fields]):
                 into.append((label(name), "changed", [f"It was: {describe(a)}", f"It is now: {describe(b)}",
-                                                      *([f"Deprecated: {note}"] if note else [])]))
+                                                      *noted("Deprecated: ", note, name)]))
             elif b.get("deprecated") and not a.get("deprecated"):
-                into.append((label(name), "is deprecated: it still works", [f"Deprecated: {b['deprecated']}"]))
+                into.append((label(name), "is deprecated: it still works", noted("Deprecated: ", b["deprecated"], name)))
         added += [(label(name), describe(b)) for name, b in after.items() if name not in old]
     for domain in shape["network"]:
         if not is_covered(domain, now["network"]):
@@ -218,16 +238,17 @@ def _capital(label: str) -> str:
 
 
 async def migration_brief(host, source: str, *, contracts, requests=(), asked: str | None = None,
-                          file: str | None = None) -> dict:
+                          file: str | None = None, with_code: bool = True) -> dict:
     """The brief an agent needs to move a feature to the host's current surface version: what it uses that changed,
     what's new, how it was tried, what to do and its code. Installs nothing. Raises naming the fix.
 
     `contracts` are the contracts the host saved, as JSON; `requests` saved install requests; `asked` the version it
-    was written for, if given."""
+    was written for, if given. `with_code=False` leaves the code out, for an agent that just sent it."""
     if not isinstance(source, str) or not source.strip():
         raise ValueError("graft migrate needs the feature's code")
-    hash = f"sha256:{hashlib.sha256(source.encode('utf-8')).hexdigest()}"
-    request = next((r for r in requests if isinstance(r, dict) and r.get("hash") == hash), None)
+    hash = _hash_of(source)
+    request = next((r for h in (hash, _hash_of(source.rstrip()), _hash_of(source.rstrip() + "\n")) for r in requests
+                    if isinstance(r, dict) and r.get("hash") == h), None)
     was, why = _contract_for(host, contracts, asked, request)
     now = host.contract
     names = list(dict.fromkeys(c["name"] for c in [*was["capabilities"], *now["capabilities"], *was["builtins"],
@@ -283,8 +304,8 @@ async def migration_brief(host, source: str, *, contracts, requests=(), asked: s
         f"2. Change only what {version} needs; if its calls already fit, the code can stay the same, and installing it "
         "again is enough. Keep `export const name`, the commands' names and input, and the keys "
         "and values it keeps in `graft.storage`, so the person's saved data and habits carry over.",
-        "3. Watch for units and meaning: a field can keep its name and type and still mean something else. Compare "
-        "the descriptions above.",
+        "3. Watch for units, defaults and meaning: a field can keep its name and type and still mean something else, or "
+        "do something else when you leave it out. Compare the descriptions above, sentence by sentence.",
         f"4. Try it with `graft try`{', first with the steps it was tried with before' if tried else ''}. Run every "
         "command and event it has, and check the sample data after each.",
         "5. Ask a person to install it: `request_install`, or hand them the file. They install it under the same name "
@@ -300,11 +321,7 @@ async def migration_brief(host, source: str, *, contracts, requests=(), asked: s
         "",
         "## Its code",
         "",
-        hash,
-        "",
-        f"{fence}js",
-        source.rstrip(),
-        fence,
+        *([hash, "", f"{fence}js", source.rstrip(), fence] if with_code else [f"The code you sent, {hash}."]),
     ]
     return {"name": name, "hash": hash, "from": was["version"], "to": version, "fits": not problems,
             "problems": problems, "changed": [f"{x[0]} {x[1]}" for x in used], "tried": tried,

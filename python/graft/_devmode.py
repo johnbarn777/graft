@@ -415,7 +415,7 @@ def render_report(report: dict) -> str:
         section("Feature log", "\n".join(report["log"]))
     if report["calls"]:
         section("Capability calls", "\n".join(
-            f"{'ok  ' if e['ok'] else 'FAIL'} {e['capability']} ({e['ms']}ms)" + (f" — {e['error']}" if e.get("error") else "")
+            f"{'ok  ' if e['ok'] else 'FAIL'} {e['capability']}{' ×' + str(e['times']) if e.get('times') else ''} ({e['ms']}ms)" + (f" — {e['error']}" if e.get("error") else "")
             + (f" — deprecated: {e['deprecated']}" if e.get("deprecated") else "")
             for e in report["calls"]))
     if "giveBack" in report:

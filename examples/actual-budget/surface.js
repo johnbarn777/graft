@@ -49,13 +49,50 @@ export async function listTransactions({ accountId, from, to }) {
  * @param {object} [options]
  * @param {(user: string) => string | undefined} [options.timeZone]  Each user's IANA time zone, from Actual's user settings.
  * @param {typeof fetch} [options.fetch]  How features reach ntfy.sh. Dev mode passes a fake.
+ * @param {Map | object} [options.store]  Where installs and features' storage are kept.
  * @param {Map | object} [options.secretStore]  Where users' ntfy tokens are kept.
  * @param {Function} [options.devMode]  Developer mode, for graft try (see graft.dev.js).
+ * @param {string} [options.version]  The release of the surface: VERSION, or NEXT (see `next` below).
  */
 /** Who runs this Actual server, and installs extensions on Graft's own surface. */
 export const OWNER = "owner";
 
-export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) => {
+/** The surface's release now, and the next, breaking one. Each one's contract is saved in contracts/. */
+export const VERSION = "1.1.0";
+export const NEXT = "2.0.0";
+
+const centsOnly = (amount) => {
+  if (!Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
+};
+
+async function addTransaction({ accountId, date, amount, payee, categoryId, notes, cleared }) {
+  centsOnly(amount);
+  if (!(await actual.getAccounts()).some((a) => a.id === accountId)) throw new Error(`There's no account with id "${accountId}". Use an id from accounts.list`);
+  const id = randomUUID();
+  await actual.addTransactions(accountId, [{ id, date, amount, payee_name: payee, category: categoryId, notes, cleared }]);
+  return id;
+}
+
+/** Release 2.0.0's capabilities: what 1.1.0 deprecated is gone, and transactions.update takes a null category. */
+function next({ "app.today": _today, "transactions.add": _add, "transactions.update": update, ...kept }) {
+  const { clearCategory, ...input } = update.input;
+  return {
+    ...kept,
+    "transactions.update": {
+      ...update,
+      does:
+        "Change fields of a transaction. Returns { ok: true }. categoryId is a category's id, or null to remove the category. " +
+        "payeeId must be a payee from payees.list: this surface can't create or change transfers.",
+      input: { ...input, categoryId: "any?" },
+      run: ({ categoryId, ...fields }) => {
+        if (categoryId !== undefined && categoryId !== null && typeof categoryId !== "string") throw new Error("categoryId must be a category's id, or null to remove the category");
+        return update.run({ ...fields, ...(categoryId === null ? { clearCategory: true } : { categoryId }) });
+      },
+    },
+  };
+}
+
+export const actualSurface = ({ timeZone, fetch, store, secretStore, devMode, version = VERSION } = {}) => {
   const graft = surface({
     // Graft's own surface on Actual, for whoever runs this Actual server: extensions there check each install
     // and receive the audit log (extensions/install-guard.js and extensions/audit-export.js).
@@ -78,7 +115,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
       "Dates are strings: days are \"YYYY-MM-DD\", months are \"YYYY-MM\". Actual stores no currency: show amounts with " +
       "the symbol the user uses ($ in the sample budget). On-budget accounts feed the budget; " +
       "off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.",
-    version: "0.3.2",
+    version,
     schedule: true,
     timeZone,
     network: ["ntfy.sh"],
@@ -92,11 +129,13 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
       },
     },
     ...(fetch && { fetch }),
+    ...(store && { store }),
     ...(secretStore && { secretStore }),
     ...(devMode && { devMode }),
-    capabilities: {
+    capabilities: (version === NEXT ? next : (c) => c)({
       "app.today": {
         does: "Today's date: { day: \"YYYY-MM-DD\", month: \"YYYY-MM\" }. The same as graft.time.now; kept for older features.",
+        deprecated: "Use graft.time.now; this goes in 2.0",
         scope: READ,
         effect: "read",
         run: (_, { user }) => {
@@ -163,7 +202,19 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
         input: { from: "string", to: "string", accountId: "string?" },
         run: listTransactions,
       },
+      "transactions.create": {
+        does:
+          "Create a transaction in an account. Returns { id }, the new transaction's id. amount is in cents. cleared defaults to " +
+          "false, as for one typed into Actual: pass cleared: true for one that's settled. payee reuses the payee with that name if one exists, " +
+          "otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). " +
+          "Leave categoryId out for off-budget accounts. On an on-budget account, a transaction without a category " +
+          "counts toward no category and doesn't change toBudget.",
+        scope: "transactions:write",
+        input: { accountId: "string", date: "string", amount: "number", payee: "string?", categoryId: "string?", notes: "string?", cleared: "boolean?" },
+        run: async ({ cleared = false, ...t }) => ({ id: await addTransaction({ ...t, cleared }) }),
+      },
       "transactions.add": {
+        deprecated: "Use transactions.create, with cleared: true to keep the default here; this goes in 2.0",
         does:
           "Add a transaction to an account. Returns { ok: true, id }, the new transaction's id. cleared defaults to true. payeeName reuses the payee with that name if one exists, " +
           "otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). " +
@@ -171,13 +222,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
           "counts toward no category and doesn't change toBudget.",
         scope: "transactions:write",
         input: { accountId: "string", date: "string", amount: "number", payeeName: "string?", categoryId: "string?", notes: "string?", cleared: "boolean?" },
-        run: async ({ accountId, date, amount, payeeName, categoryId, notes, cleared = true }) => {
-          if (!Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
-          if (!(await actual.getAccounts()).some((a) => a.id === accountId)) throw new Error(`There's no account with id "${accountId}". Use an id from accounts.list`);
-          const id = randomUUID();
-          await actual.addTransactions(accountId, [{ id, date, amount, payee_name: payeeName, category: categoryId, notes, cleared }]);
-          return { ok: true, id };
-        },
+        run: async ({ payeeName, cleared = true, ...t }) => ({ ok: true, id: await addTransaction({ ...t, payee: payeeName, cleared }) }),
       },
       "transactions.update": {
         does:
@@ -188,7 +233,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
         run: async ({ id, date, amount, payeeId, categoryId, clearCategory, notes, cleared }) => {
           if (clearCategory && categoryId) throw new Error("Pass either categoryId or clearCategory, not both");
           if (clearCategory) categoryId = null;
-          if (amount !== undefined && !Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
+          if (amount !== undefined) centsOnly(amount);
           if (payeeId !== undefined && (await payeeIndex()).get(payeeId)?.transfer_acct) {
             throw new Error("That payee is a transfer to another account, and this surface can't create or change transfers. Use a payee from payees.list.");
           }
@@ -210,7 +255,7 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
         effect: "destructive",
         input: { firstId: "string", secondId: "string", amount: "number?" },
         run: async ({ firstId, secondId, amount }) => {
-          if (amount !== undefined && !Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
+          if (amount !== undefined) centsOnly(amount);
           const { data: found } = await actual.aqlQuery(actual.q("transactions").filter({ id: { $oneof: [firstId, secondId] } }).select(["id", "amount"]));
           if (found.length !== 2 || firstId === secondId) throw new Error("firstId and secondId must be two different transactions from transactions.list");
           if (amount === undefined && found[0].amount !== found[1].amount) {
@@ -249,12 +294,12 @@ export const actualSurface = ({ timeZone, fetch, secretStore, devMode } = {}) =>
         scope: "budget:write",
         input: { month: "string", categoryId: "string", amount: "number" },
         run: async ({ month, categoryId, amount }) => {
-          if (!Number.isInteger(amount)) throw new Error("amount must be an integer number of cents");
+          centsOnly(amount);
           await actual.setBudgetAmount(month, categoryId, amount);
           return { ok: true };
         },
       },
-    },
+    }),
     before: {
       "transactions.import": {
         means:

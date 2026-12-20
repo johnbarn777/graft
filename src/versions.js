@@ -123,12 +123,17 @@ function contractFor(host, saved, { from, request }) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const quote = (a) => (/^[\w./:*,-]+$/.test(a) ? a : /'/.test(a) ? JSON.stringify(a) : `'${a}'`);
 
+const hashOf = (source) => `sha256:${createHash("sha256").update(source).digest("hex")}`;
+
 /** The graft try line a request was tried with. */
 export const triedLine = (file, args) => ["graft try", file, ...args].map((a, i) => (i ? quote(a) : a)).join(" ");
 
 /** One capability, event or hook, described for the brief. */
 const describeCap = (c) => `${c.does} Takes ${renderShape(c.input).replace("—", "nothing")}; scope \`${c.scope}\`, effect ${c.effect}${c.approval ? ", needs the user's approval each time" : ""}.`;
 const describeHook = (h) => `${h.means} Can change ${h.changes ? renderShape(h.changes) : "nothing"}; scope \`${h.scope}\`.`;
+
+/** Does a deprecation note name `name`, as a whole: "Use graft.time.now." names time.now, not time.now.utc. */
+const names = (note, name) => new RegExp(`(?<!\\w)${name.replace(/[^\w]/g, "\\$&")}(?!\\w|\\.\\w)`).test(note);
 
 /** What changed between two contracts, split into what the feature uses, what's new, and the rest. */
 function changes(shape, was, now) {
@@ -142,14 +147,18 @@ function changes(shape, was, now) {
   const rest = [];
   for (const [kind, label, describe, fields, uses] of kinds) {
     const [old, next] = [byName(was[kind]), byName(now[kind])];
+    const replacements = (note, name) => [
+      ...now[kind].filter((x) => x.name !== name && old.has(x.name) && names(note, x.name)).map((x) => `\`${x.name}\` is: ${describe(x)}`),
+      ...(kind === "capabilities" ? now.builtins.filter((x) => names(note, x.name)).map((x) => `\`graft.${x.name}\` is: ${x.does}`) : []),
+    ];
     for (const [name, a] of old) {
       const b = next.get(name);
       const into = uses(name) ? used : rest;
       const note = b?.deprecated ?? a.deprecated;
-      if (!b) into.push({ label: label(name), what: "is gone", lines: [`It was: ${describe(a)}`, ...(note ? [`${was.version} said: ${note}`] : [])] });
+      if (!b) into.push({ label: label(name), what: "is gone", lines: [`It was: ${describe(a)}`, ...(note ? [`${was.version} said: ${note}`, ...replacements(note, name)] : [])] });
       else if (!same(fields.map((f) => a[f] ?? null), fields.map((f) => b[f] ?? null))) {
-        into.push({ label: label(name), what: "changed", lines: [`It was: ${describe(a)}`, `It is now: ${describe(b)}`, ...(note ? [`Deprecated: ${note}`] : [])] });
-      } else if (b.deprecated && !a.deprecated) into.push({ label: label(name), what: "is deprecated: it still works", lines: [`Deprecated: ${b.deprecated}`] });
+        into.push({ label: label(name), what: "changed", lines: [`It was: ${describe(a)}`, `It is now: ${describe(b)}`, ...(note ? [`Deprecated: ${note}`, ...replacements(note, name)] : [])] });
+      } else if (b.deprecated && !a.deprecated) into.push({ label: label(name), what: "is deprecated: it still works", lines: [`Deprecated: ${b.deprecated}`, ...replacements(b.deprecated, name)] });
     }
     for (const [name, b] of next) if (!old.has(name)) added.push({ label: label(name), what: describe(b) });
   }
@@ -165,12 +174,14 @@ function changes(shape, was, now) {
  * @param {object} host  The app's surface, at the version to migrate to.
  * @param {string} source  The feature's code.
  * @param {{ contracts: object[], requests?: object[], from?: string, file?: string }} options
- *   `contracts`: the contracts the host saved, as JSON; `requests`: saved install requests.
+ *   `contracts`: the contracts the host saved, as JSON; `requests`: saved install requests. `withCode: false`
+ *   leaves the code out, for an agent that just sent it.
  */
-export async function migrationBrief(host, source, { contracts, requests = [], from, file } = {}) {
+export async function migrationBrief(host, source, { contracts, requests = [], from, file, withCode = true } = {}) {
   if (typeof source !== "string" || !source.trim()) throw new Error("graft migrate needs the feature's code");
-  const hash = `sha256:${createHash("sha256").update(source).digest("hex")}`;
-  const request = requests.find((r) => r?.hash === hash);
+  const hash = hashOf(source);
+  const hashes = [hash, hashOf(source.trimEnd()), hashOf(source.trimEnd() + "\n")];
+  const request = hashes.map((h) => requests.find((r) => r?.hash === h)).find(Boolean);
   const { contract: was, why } = contractFor(host, contracts, { from, request });
   const now = host.contract;
   const names = [...new Set([...was.capabilities, ...now.capabilities, ...was.builtins, ...now.builtins].map((c) => c.name))];
@@ -214,7 +225,7 @@ export async function migrationBrief(host, source, { contracts, requests = [], f
     "",
     `1. Read ${host.name}'s GRAFT.md for ${now.version} (\`graft guide\`, or the \`guide\` tool): it is the whole API now.`,
     `2. Change only what ${now.version} needs; if its calls already fit, the code can stay the same, and installing it again is enough. Keep \`export const name\`, the commands' names and input, and the keys and values it keeps in \`graft.storage\`, so the person's saved data and habits carry over.`,
-    "3. Watch for units and meaning: a field can keep its name and type and still mean something else. Compare the descriptions above.",
+    "3. Watch for units, defaults and meaning: a field can keep its name and type and still mean something else, or do something else when you leave it out. Compare the descriptions above, sentence by sentence.",
     `4. Try it with \`graft try\`${tried ? ", first with the steps it was tried with before" : ""}. Run every command and event it has, and check the sample data after each.`,
     "5. Ask a person to install it: `request_install`, or hand them the file. They install it under the same name as before, so its saved data carries over. This brief installs nothing.",
     "",
@@ -227,11 +238,7 @@ export async function migrationBrief(host, source, { contracts, requests = [], f
     "",
     "## Its code",
     "",
-    hash,
-    "",
-    `${fence}js`,
-    source.trimEnd(),
-    fence,
+    ...(withCode ? [hash, "", `${fence}js`, source.trimEnd(), fence] : [`The code you sent, ${hash}.`]),
   ];
   return { name, hash, from: was.version, to: now.version, fits: problems.length === 0, problems, changed: used.map(({ label, what }) => `${label} ${what}`), tried, markdown: out.join("\n") + "\n" };
 }

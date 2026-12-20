@@ -42,43 +42,67 @@ def _json_text(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def clip_value(value):
-    """A value cut to SHOWN characters of JSON, saying what was left out: a list keeps its first items whole."""
+REPORT = 10000  # the most of a whole report: a longer one has each value cut to less, down to the last of these
+LESS = (SHOWN, 1000, 250)
+
+
+def clip_value(value, shown=SHOWN):
+    """A value cut to `shown` characters of JSON, saying what was left out: a list keeps its first items whole."""
     text = _json_text(value)
-    if len(text) <= SHOWN:
+    if len(text) <= shown:
         return value
-    why = (f"{len(text):,} characters as JSON, over the {SHOWN:,} try shows. Ask for less (a shorter date range, one "
-           "account), or pick out what you need in a command.")
+    whole, fewer = ("", "") if shown == SHOWN else (" in a report this long", ", fewer steps")
+    why = (f"{len(text):,} characters as JSON, over the {shown:,} try shows{whole}. Ask for less (a shorter date range, "
+           f"one account{fewer}), or pick out what you need in a command.")
     if isinstance(value, list):
         kept, size = [], 2
         for item in value:
             length = len(_json_text(item)) + 1
-            if size + length > SHOWN:
+            if size + length > shown:
                 break
             kept.append(item)
             size += length
         return [*kept, f"… {len(value) - len(kept)} more of {len(value)} items not shown: the list is {why}"]
-    return f"{text[:SHOWN]}… The rest isn't shown: this is {why}"
+    return f"{text[:shown]}… The rest isn't shown: this is {why}"
+
+
+def _fold_calls(calls: list[dict]) -> list[dict]:
+    """Calls with each run of the same one, all ok, as one entry: {…, times, ms: their total}."""
+    folded: list[dict] = []
+    for call in calls:
+        last = folded[-1] if folded else None
+        if last and last["ok"] and call["ok"] and last["capability"] == call["capability"]:
+            last["ms"] += call["ms"]
+            last["times"] = last.get("times", 1) + 1
+        else:
+            folded.append(dict(call))
+    return folded
 
 
 def clip_report(report: dict) -> dict:
-    """The report with every result, section and delivery clipped to what an agent's MCP client takes."""
-    def sections(all):
-        return {k: clip_value(v) for k, v in all.items()}
+    """The report cut to what an agent's MCP client takes: every result, section and delivery clipped, repeated calls
+    folded."""
+    folded = {**report, **({"calls": _fold_calls(report["calls"])} if report.get("calls") is not None else {})}
+    for shown in LESS:
+        def sections(all):
+            return {k: clip_value(v, shown) for k, v in all.items()}
 
-    def step(s):
-        s = dict(s)
-        if "result" in s:
-            s["result"] = clip_value(s["result"])
-        if s.get("sections"):
-            s["sections"] = sections(s["sections"])
-        if s.get("deliveries"):
-            s["deliveries"] = [{**d, "result": clip_value(d["result"])} if "result" in d else d for d in s["deliveries"]]
-        return s
+        def step(s):
+            s = dict(s)
+            if "result" in s:
+                s["result"] = clip_value(s["result"], shown)
+            if s.get("sections"):
+                s["sections"] = sections(s["sections"])
+            if s.get("deliveries"):
+                s["deliveries"] = [{**d, "result": clip_value(d["result"], shown)} if "result" in d else d
+                                   for d in s["deliveries"]]
+            return s
 
-    clipped = {**report, "steps": [step(s) for s in report["steps"]]}
-    if report.get("sample"):
-        clipped["sample"] = sections(report["sample"])
+        clipped = {**folded, "steps": [step(s) for s in report["steps"]]}
+        if report.get("sample"):
+            clipped["sample"] = sections(report["sample"])
+        if len(_json_text(clipped)) <= REPORT:
+            break
     return clipped
 
 
@@ -158,7 +182,7 @@ def render_request(contract: dict, request: dict, slug: str, where: str | None =
         f"- Code: {request['file']} ({request['hash']})",
         f"- Written for: {contract['name']} {request['surfaceVersion']}",
         "- Tried with: " + (f"`{tried_line(request['file'], request['tried'])}`" if request["tried"]
-                            else "nothing but installing it"),
+                            else "no run in which every step worked, only that it installs"),
         "",
         f"To approve, install {request['file']} in {where} for yourself, named "
         f"{json.dumps(request['name'], ensure_ascii=False)} so its saved data carries over to later versions, "
@@ -230,7 +254,7 @@ def _tool_list(host) -> list[dict]:
             "description": f"Try a feature on a fresh copy of {app} with sample data, never the real app, and report "
                            "what happened: graft try, as GRAFT.md describes it. code is the feature's source, what "
                            "you would save in my-feature.js. args is what follows the file on graft try's command "
-                           f'line, one item per word, like ["Do the thing"{example}]. Leave code out to list '
+                           f'line, one item per word, like ["Do the thing"{example}]. Leave code and args out to list '
                            f"{app}'s own steps and sample data. The report comes as text and as JSON, and some "
                            "clients show the JSON when the run works and the text when it fails: they are the same "
                            "report." + for_extensions,
@@ -262,7 +286,9 @@ def _tool_list(host) -> list[dict]:
             "description": f"Ask a person to install a feature in {app}. This never installs it: it checks the "
                            'feature installs on the sample data with grant (default ["*"], as in try), then saves '
                            "the code and a request listing exactly the scopes the feature uses, for a person to "
-                           "approve or refuse. Try it first.",
+                           "approve or refuse. Try it first, and end with one whole run in which every step works: the "
+                           "request shows the fullest such run of exactly this code, and whoever updates the feature "
+                           "later repeats it.",
             "inputSchema": _object({
                 "code": {"type": "string", "description": "The feature's source code."},
                 "grant": _strings('The scopes it was tried with, as in try\'s --grant: default ["*"]. Add '
@@ -293,7 +319,7 @@ class McpServer:
         self.save = save
         self.contracts = contracts
         self.requests = requests
-        self._passed: dict[str, list] = {}
+        self._passed: dict[str, dict] = {}
 
     async def _guide(self, args):
         _arguments_of("guide", args, {})
@@ -305,8 +331,9 @@ class McpServer:
         report = clip_report(await try_feature(self.host, code, rest))
         if code is not None and report["ok"] and report["steps"]:
             hash = _hash_of(code)
-            self._passed.pop(hash, None)
-            self._passed[hash] = rest
+            before = self._passed.pop(hash, None)
+            steps = len(report["steps"])
+            self._passed[hash] = before if before and before["steps"] > steps else {"args": rest, "steps": steps}
             if len(self._passed) > TRIED_KEEP:
                 del self._passed[next(iter(self._passed))]
         return {"content": [{"type": "text", "text": render_report(report)}], "structuredContent": report,
@@ -318,7 +345,7 @@ class McpServer:
             raise ValueError("migrate needs the feature's code in code")
         brief = await migration_brief(self.host, args["code"], asked=args.get("from"),
                                       contracts=await maybe_await(self.contracts()),
-                                      requests=await maybe_await(self.requests()))
+                                      requests=await maybe_await(self.requests()), with_code=False)
         return {"content": [{"type": "text", "text": brief["markdown"]}], "structuredContent": brief}
 
     async def _request_install(self, args):
@@ -326,7 +353,7 @@ class McpServer:
         if "code" not in args:
             raise ValueError("request_install needs the feature's code in code")
         made = await request_of(self.host, args["code"], args.get("grant"), args.get("why"),
-                                self._passed.get(_hash_of(args["code"])))
+                                (self._passed.get(_hash_of(args["code"])) or {}).get("args"))
         where = await maybe_await(self.save(made))
         name, scopes = made["request"]["name"], made["request"]["grant"]
         return {

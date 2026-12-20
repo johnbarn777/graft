@@ -1564,6 +1564,203 @@
       ]
     },
     {
+      "name": "what a deprecation note names is described in the brief, unless it's in what's new",
+      "spec": "12, Migrating a feature",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List items.",
+            "scope": "items:read",
+            "effect": "read",
+            "input": {
+              "query": "string?"
+            },
+            "behavior": {
+              "return": [
+                "a"
+              ]
+            }
+          },
+          "items.add": {
+            "does": "Add an item. amount is in dollars.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "amount": "number",
+              "tag": "string?"
+            },
+            "behavior": {
+              "echo": true
+            },
+            "deprecated": "Use items.create. The day is in graft.time.now"
+          },
+          "items.create": {
+            "does": "Create an item. cents is in cents.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "cents": "number"
+            },
+            "behavior": {
+              "echo": true
+            }
+          },
+          "items": {
+            "does": "Not this one.",
+            "scope": "items:write",
+            "input": {
+              "title": "string",
+              "cents": "number"
+            },
+            "behavior": {
+              "echo": true
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "2.0.0",
+            "capabilities": {
+              "items.list": {
+                "does": "List items.",
+                "scope": "items:read",
+                "effect": "read",
+                "input": {
+                  "query": "string?"
+                },
+                "behavior": {
+                  "return": [
+                    "a"
+                  ]
+                }
+              },
+              "items.create": {
+                "does": "Create an item. cents is in cents.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "cents": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              },
+              "items": {
+                "does": "Not this one.",
+                "scope": "items:write",
+                "input": {
+                  "title": "string",
+                  "cents": "number"
+                },
+                "behavior": {
+                  "echo": true
+                }
+              }
+            }
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+          "expect": {
+            "resultMatches": {
+              "changed": [
+                "`items.add` is gone"
+              ]
+            }
+          },
+          "includes": [
+            "`items.create` is: Create an item. cents is in cents. Takes",
+            "`graft.time.now` is: "
+          ],
+          "excludes": [
+            "Not this one."
+          ]
+        }
+      ]
+    },
+    {
+      "name": "a request is found for code that gained or lost its last newline",
+      "spec": "12, Migrating a feature",
+      "surface": {
+        "devMode": {
+          "user": "u"
+        }
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };"
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": "export const name = \"Lister\"; export const needs = [\"items.list\"]; export const commands = { go: () => graft.items.list({}) };\n"
+              }
+            }
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "1.5.0"
+          }
+        },
+        {
+          "release": true
+        },
+        {
+          "restart": {
+            "version": "2.0.0"
+          }
+        },
+        {
+          "migrate": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };\n",
+          "expect": {
+            "resultMatches": {
+              "from": "1.2.0"
+            }
+          }
+        },
+        {
+          "migrate": "export const name = \"Lister\"; export const needs = [\"items.list\"]; export const commands = { go: () => graft.items.list({}) };",
+          "expect": {
+            "resultMatches": {
+              "from": "1.2.0"
+            }
+          }
+        },
+        {
+          "migrate": "export const name = \"Lister\"; export const needs = [\"items.list\"]; export const commands = { go: () => graft.items.list({}) };//",
+          "expect": {
+            "resultMatches": {
+              "from": "1.5.0"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "the brief compares with the version asked for, or the newest before a breaking change",
       "spec": "12, Migrating a feature",
       "steps": [
@@ -1701,7 +1898,7 @@
       ]
     },
     {
-      "name": "over MCP, a request keeps the version and the steps it passed with, and migrate gives them back",
+      "name": "over MCP, a request keeps the version and the fullest steps it passed with, and migrate gives them back without the code it was sent",
       "spec": "12, Migrating a feature",
       "surface": {
         "devMode": {
@@ -1738,6 +1935,60 @@
         {
           "mcp": {
             "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+                "args": [
+                  "go",
+                  "--run",
+                  "go"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+                "args": [
+                  "go",
+                  "{}",
+                  "--run",
+                  "go"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 13,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
+                "args": [
+                  "--run",
+                  "go"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/call",
             "params": {
@@ -1745,6 +1996,10 @@
               "arguments": {
                 "code": "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };",
                 "args": [
+                  "go",
+                  "--run",
+                  "go",
+                  "--run",
                   "nope"
                 ]
               }
@@ -1779,8 +2034,8 @@
                     "tried": [
                       "go",
                       "{}",
-                      "--grant",
-                      "items:write"
+                      "--run",
+                      "go"
                     ]
                   }
                 }
@@ -1817,7 +2072,7 @@
           "requests": true,
           "includes": [
             "Written for: Test 1.2.0",
-            "graft try adder.js go '{}' --grant items:write",
+            "graft try adder.js go '{}' --run go",
             "named \"Adder\" so its saved data carries over"
           ]
         },
@@ -1875,9 +2130,13 @@
               }
             }
           },
+          "excludes": [
+            "export const name = \"Adder\"; export const needs = [\"items.add\"]; export const commands = { go: () => graft.items.add({ title: \"x\", amount: 5 }) };"
+          ],
           "includes": [
+            "The code you sent, sha256:",
             "written for Test 1.2.0 (the version its install request names)",
-            "graft try adder.js go '{}' --grant items:write"
+            "graft try adder.js go '{}' --run go"
           ],
           "expect": {
             "resultMatches": {
@@ -1889,8 +2148,8 @@
                   "tried": [
                     "go",
                     "{}",
-                    "--grant",
-                    "items:write"
+                    "--run",
+                    "go"
                   ]
                 }
               }

@@ -364,6 +364,10 @@ async def run_case(c, make_surface=graft.surface):
             return response["error"]["message"]
         return "\n".join(c["text"] for c in (response.get("result") or {}).get("content") or [])
 
+    def extra_text(words, text):
+        extra = next((w for w in words or [] if w in str(text or "")), None)
+        return None if extra is None else f'the text shouldn\'t contain "{extra}": {str(text)[:300]}'
+
     def missing_text(words, text):
         missing = next((w for w in words or [] if w.lower() not in str(text or "").lower()), None)
         return None if missing is None else f'the text should mention "{missing}": {str(text)[:300]}'
@@ -516,7 +520,9 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(step.get("expect"), await attempt(made))
             elif kind == "mcp":
                 outcome = await attempt(lambda: server_for(at).handle(mcp_line(step["mcp"])))
-                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text_of(outcome.get("value")))
+                problem = check_outcome(expect, outcome) or missing_text(
+                    step.get("includes"), text_of(outcome.get("value"))) or extra_text(
+                    step.get("excludes"), text_of(outcome.get("value")))
             elif kind == "release":
                 contracts.append(json.loads(json.dumps(at.contract)))
             elif kind == "migrate":
@@ -524,8 +530,9 @@ async def run_case(c, make_surface=graft.surface):
                 outcome = await attempt(lambda: versions.migration_brief(
                     at, step["migrate"], asked=step.get("from"), contracts=contracts,
                     requests=[r["request"] for r in requests]))
-                problem = check_outcome(expect, outcome) or missing_text(
-                    step.get("includes"), (outcome.get("value") or {}).get("markdown", ""))
+                text = (outcome.get("value") or {}).get("markdown", "")
+                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text) or \
+                    extra_text(step.get("excludes"), text)
             elif kind == "requests":
                 problem = check_outcome(expect, {"value": requests}) or missing_text(
                     step.get("includes"), "\n".join(r["markdown"] for r in requests))

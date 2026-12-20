@@ -248,6 +248,10 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
     return JSON.stringify({ ...message, params: { ...message.params, arguments: { ...message.params.arguments, code: code.join("\n") } } });
   };
   const textOf = (response) => response?.error?.message ?? (response?.result?.content ?? []).map((c) => c.text).join("\n");
+  const extraText = (words = [], text) => {
+    const extra = words.find((w) => String(text ?? "").includes(w));
+    return extra === undefined ? null : `the text shouldn't contain "${extra}": ${String(text).slice(0, 300)}`;
+  };
   const missingText = (words = [], text) => {
     const missing = words.find((w) => !String(text ?? "").toLowerCase().includes(w.toLowerCase()));
     return missing === undefined ? null : `the text should mention "${missing}": ${String(text).slice(0, 300)}`;
@@ -397,7 +401,7 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           break;
         case "mcp": {
           const outcome = await attempt(() => serverFor(on(step)).handle(mcpLine(step.mcp)));
-          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, textOf(outcome.value));
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, textOf(outcome.value)) ?? extraText(step.excludes, textOf(outcome.value));
           break;
         }
         case "release":
@@ -405,7 +409,8 @@ export async function runCase(c, { surface = referenceSurface, devmode = referen
           break;
         case "migrate": {
           const outcome = await attempt(() => versions.migrationBrief(on(step), step.migrate, { from: step.from, contracts, requests: requests.map((r) => r.request) }));
-          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, outcome.value?.markdown ?? "");
+          const text = outcome.value?.markdown ?? "";
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, text) ?? extraText(step.excludes, text);
           break;
         }
         case "requests":

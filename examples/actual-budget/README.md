@@ -7,10 +7,12 @@ agent built here and how it held up.
 | File | What it is |
 | --- | --- |
 | [GRAFT.md](GRAFT.md) | The contract. The only thing a feature author (or their agent) needs. |
-| [surface.js](surface.js) | The surface: 11 capabilities and one event over Actual's API. |
+| [surface.js](surface.js) | The surface: 12 capabilities and one event over Actual's API, at version 1.1.0, and `next()`, the breaking 2.0.0. |
 | [graft.dev.js](graft.dev.js) | Developer mode for `graft try`: a fresh sample budget per run, a `--sync` step, balances and simulated ntfy notifications after each run. |
+| [graft.dev.v2.js](graft.dev.v2.js) | The same on surface 2.0.0, for moving features to it. |
+| [contracts/](contracts) | Each version's contract, from `graft contract`. `graft migrate` compares them. |
 | [host.js](host.js) | Opens Actual headless on a throwaway copy of the sample budget; simulates bank sync and ntfy.sh. |
-| [features/](features) | Six features an agent built from GRAFT.md for real Actual requests. |
+| [features/](features) | Features agents built from GRAFT.md for real Actual requests, and two that fresh agents moved to 2.0.0 (`-loan-reconcile-v3`, `-defer-prepaid-v4`). |
 | [verify.js](verify.js) | Independent checks of those features. |
 | [proposals/](proposals) | A feature given back to maintainers, with real usage. |
 
@@ -32,6 +34,10 @@ npx graft try features/9362-defer-prepaid.js "Defer transaction" '{"payee":"Stat
 
 ```bash
 npx graft try features/9362-defer-prepaid-v3.js --add-account '{"name":"Prepaid Expenses"}' --call budget.month '{"month":"2027-06"}' --run "Defer a payment" '{"payee":"State Farm","date":"2026-10-03","months":12}' --call budget.month '{"month":"2027-06"}'
+```
+
+```bash
+npx graft migrate features/8567-loan-reconcile-v2.js --host graft.dev.v2.js
 ```
 
 ```bash

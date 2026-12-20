@@ -532,9 +532,9 @@ these mistakes, introduced on purpose, fails at least one case:
   `GRAFT.md`, the audit log or `graft try`; a template that uses a
   deprecated capability; a brief against another app's contract, the wrong
   version, or without its deprecation notes or what's new; a request without
-  its version, or with steps from a run that failed.
+  its version, with steps from a run that failed, or without its fullest run.
 
-The Python SDK keeps 172 such broken copies as a standing test
+The Python SDK keeps 180 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -656,7 +656,10 @@ The server MUST:
     an MCP client doesn't refuse the result. A list keeps its first items
     whole and ends with a note of how many more there are; anything else
     becomes the start of its JSON text. Either way, the note says how to ask
-    for less;
+    for less. If the whole report is still over 10,000 characters as JSON,
+    every value is cut to 1,000 instead, and if that isn't enough to 250: each
+    step still shows, with whether it worked. Calls of the same capability in
+    a row, all `ok`, are one entry with `times` and their total `ms`;
   - `migrate` `{ code, from? }`: the migration brief for the feature's code
     (section 12), as text and as `structuredContent`. It changes nothing;
   - `request_install` `{ code, grant?, why? }`: install the feature on a
@@ -693,8 +696,9 @@ tried with:
 
 `file` is the feature's name in lowercase words joined by dashes.
 `surfaceVersion` is the version it was checked on, and `tried` the `args` of
-the last `try` of exactly this code, in this server's life, that ran steps and
-passed (`null` if none did); both are for migrating it later. The request
+the fullest `try` of exactly this code, in this server's life, in which every
+step worked: the one with the most steps, the later of two equals (`null` if
+there was none); both are for migrating it later. The request
 also comes as Markdown for the person: each scope with the calls it allows,
 their effect and whether each asks first, what the feature adds, and the
 code's hash, version and steps. It tells the person to install it under its
@@ -880,6 +884,11 @@ template MUST use one that isn't deprecated when there is one. An audit entry
 for a call to a deprecated capability carries `deprecated: true`, so the
 owner sees who still depends on it; `graft try`'s report gives the note.
 
+A note SHOULD name everything its replacement does differently, above all a
+default: shapes don't show it, so nothing can check it, and a feature that
+leaves the field out changes meaning without an error. Say "Use
+`transactions.create`; pass `cleared: true`, which was the default here".
+
 ### After a breaking version
 
 `restore()` compares each install's `surfaceVersion` with the surface's. When
@@ -924,7 +933,9 @@ host's `graft.dev.js`.
 two contracts of this surface (by name): the current one, and the one the
 feature was written for, which is, in order:
 1. the version given with `--from`;
-2. the `surfaceVersion` of the saved install request with the same hash;
+2. the `surfaceVersion` of the saved install request with the same hash, or
+   the hash of the same code with or without a last newline, which agents
+   drop when they copy it;
 3. the newest saved version with another breaking part, and older than the
    current one;
 4. the newest saved older version.
@@ -936,15 +947,16 @@ say:
 - both versions, why it compares with that one, and whether the feature still
   fits, with the problems as `restore()` words them;
 - each thing the feature uses that is gone, changed or newly deprecated, as it
-  was and as it is, with its deprecation note;
+  was and as it is, with its deprecation note and what that note names;
 - what's new in the current version, and that other things changed;
 - what to do: change only what's needed, or nothing if its calls already fit;
   keep the feature's `name`, its
-  commands and what it stores; look for changed units; try it; ask a person
+  commands and what it stores; look for changed units and defaults; try it; ask a person
   to install it;
 - the steps saved with its install request (`tried`), if any, as a
   `graft try` line, and its commands and events;
-- its code, and the code's hash.
+- its code, and the code's hash; over MCP, where the agent has just sent the
+  code, only the hash.
 
 The agent then edits the code, runs `graft try`, and requests an install
 (section 10). A person approves it, installs it under the same name, and

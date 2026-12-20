@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import * as actual from "@actual-app/api";
 import { openActual, USER, atUserTime, SAMPLE_NTFY_TOKEN, SAMPLE_DATADOG_KEY } from "./host.js";
-import { listTransactions, OWNER } from "./surface.js";
+import { listTransactions, NEXT, OWNER, VERSION } from "./surface.js";
 
 const read = (f) => readFile(new URL(`features/${f}`, import.meta.url), "utf8");
 const readExtension = (f) => readFile(new URL(`extensions/${f}`, import.meta.url), "utf8");
@@ -32,6 +32,30 @@ async function approveAndRerun(graft, feature, command, input = {}) {
 // Actual's balance excludes future-dated entries unless given a cutoff, so check as of the end of 2027.
 const balance = async (name) => actual.getAccountBalance((await actual.getAccounts()).find((a) => a.name === name).id, new Date("2028-01-01"));
 const spent = async (month, category) => (await actual.getBudgetMonth(month)).categoryGroups.flatMap((g) => g.categories).find((c) => c.name === category).spent;
+
+const STATE_FARM = { payee: "State Farm", date: "2026-10-03", months: 12 };
+const v1Commands = {};
+
+/** Four features a user installs and uses: two that 2.0.0 breaks, and two it doesn't. */
+async function useFeatures(graft, { loan = "8567-loan-reconcile-v2.js", defer = "9362-defer-prepaid-v3.js" } = {}) {
+  await actual.createAccount({ name: "Prepaid Expenses" }, 0);
+  const install = async (file, name, grant = ["*"]) => graft.install(await read(file), { user: USER, name, grant });
+  const writes = ["budget:read", "transactions:write"];
+  const f = {
+    "Loan Reconcile": await install(loan, "Loan Reconcile", writes),
+    "Defer prepaid expenses": await install(defer, "Defer prepaid expenses", writes),
+    "Payee learning": await install("8768-payee-learning-v2.js", "Payee learning"),
+    Alerts: await install("9400-attention-push.js", "Alerts", ["*", "net:ntfy.sh", "secret:ntfy"]),
+  };
+  const kept = ["Loan Reconcile", "Defer prepaid expenses"];
+  if (graft.version === VERSION) {
+    for (const { id, command, does, input } of graft.commands(USER)) if (kept.some((name) => f[name].id === id)) v1Commands[command] = { does, input };
+  }
+  const owed = -(await balance("Car Loan"));
+  await f["Loan Reconcile"].run("Loan Reconcile", { account: "Car Loan", balance: (owed + 7203) / 100 });
+  await f["Defer prepaid expenses"].run("Defer a payment", STATE_FARM);
+  return { kept, moved: ["Alerts", "Payee learning"], ids: Object.fromEntries(Object.entries(f).map(([name, x]) => [name, x.id])) };
+}
 
 const checks = {
   async "9362 defer a prepaid expense"(graft) {
@@ -314,6 +338,88 @@ const checks = {
     const synced = (await all()).filter((t) => t.date >= "2026-12-05");
     assert.equal(synced.filter((t) => t.payeeName === "Blue Door Cafe").length, 1);
     return "on one sync each feature asked for its own merge, apart; after a yes, Tip merge's command merged Blue Door";
+  },
+
+  async "Surface 2.0.0: features that still fit move to it, and the rest are kept, not run, and say to run graft migrate"(v1, app) {
+    const { kept, moved } = await useFeatures(v1);
+    assert.ok(v1.auditLog.filter((e) => e.capability === "transactions.add").every((e) => e.deprecated && e.surfaceVersion === VERSION), "1.1.0 says who still uses what it deprecated");
+    assert.ok(!v1.auditLog.some((e) => e.capability !== "transactions.add" && e.deprecated));
+    const before = await all();
+
+    const v2 = await app.upgrade(NEXT);
+    const results = Object.fromEntries((await v2.restore()).map((r) => [r.name, r]));
+    assert.match(results["Loan Reconcile"].error, /1\.1\.0, and 2\.0\.0 changed what it uses: "transactions\.add" is gone\..*graft migrate/);
+    assert.match(results["Defer prepaid expenses"].error, /"transactions\.add" is gone; "transactions\.update" takes different input: "clearCategory" is gone\..*graft migrate/);
+    for (const name of moved) assert.equal(results[name].ok, true, `${name}: ${results[name].error}`);
+    const running = v2.features(USER);
+    assert.deepEqual(running.map((f) => f.name).sort(), moved, "only what fits runs");
+    assert.ok(running.every((f) => f.surfaceVersion === NEXT), "and it moved to 2.0.0");
+    assert.ok(v2.commands(USER).every((c) => moved.includes(v2.features(USER).find((f) => f.id === c.id).name)), "a kept feature offers no commands");
+    assert.deepEqual(await all(), before, "the update changed nothing in the budget");
+    const { before: asked } = await app.bankSync();
+    assert.ok(asked.length === 1 && asked[0].ok, "a moved feature still answers a bank sync");
+
+    const back = await app.upgrade(VERSION);
+    assert.ok((await back.restore()).filter((r) => kept.includes(r.name)).every((r) => r.ok), "going back to 1.1.0 runs them again");
+    return "Loan Reconcile and Defer prepaid expenses are kept with no commands, and each error names what went; Payee learning and the alerts moved to 2.0.0 and still answer a bank sync; back on 1.1.0 the kept two run again";
+  },
+
+  async "Surface 2.0.0: both features, migrated by a fresh agent from graft migrate's brief, carry on where the old ones stopped"(v1, app) {
+    const paid = async () => (await all()).find((t) => t.payeeName === "State Farm" && t.date === STATE_FARM.date && t.amount === -120000);
+    const original = await paid();
+    const { ids } = await useFeatures(v1);
+    assert.notDeepEqual(await paid(), original, "deferred on 1.1.0");
+    const v2 = await app.upgrade(NEXT);
+    await v2.restore();
+    for (const [name, file] of [["Loan Reconcile", "8567-loan-reconcile-v3.js"], ["Defer prepaid expenses", "9362-defer-prepaid-v4.js"]]) {
+      await v2.install(await read(file), { user: USER, name, grant: ["budget:read", "transactions:write"] });
+      await v2.uninstall(ids[name]);
+    }
+    const find = (name) => v2.features(USER).find((f) => f.name === name);
+    const [loan, defer] = [find("Loan Reconcile"), find("Defer prepaid expenses")];
+    const commands = Object.fromEntries(v2.commands(USER).map(({ command, does, input }) => [command, { does, input }]));
+    for (const [command, was] of Object.entries(v1Commands)) assert.deepEqual(commands[command], was, `"${command}" looks the same`);
+
+    const count = (await all()).length;
+    await defer.run("Defer a payment", STATE_FARM);
+    assert.equal((await all()).length, count, "it knows the payment was deferred on 1.1.0");
+    const { payee, date } = STATE_FARM;
+    await defer.run("Undo a deferral", { payee, date });
+    assert.deepEqual(await paid(), original, "undo puts back the category and notes it saved on 1.1.0");
+    assert.equal(await spent("2027-06", "Insurance"), 0);
+    await defer.run("Defer a payment", STATE_FARM);
+    assert.equal((await all()).length, count, "and defers it again on the same rows");
+    assert.equal(await spent("2027-06", "Insurance"), -10000);
+    assert.equal(await balance("Prepaid Expenses"), 0);
+
+    const owed = -(await balance("Car Loan"));
+    const said = await loan.run("Loan Reconcile", { account: "Car Loan", balance: (owed + 5000) / 100, date: "2027-12-31" });
+    assert.match(JSON.stringify(said), /Since \d{4}-\d{2}-\d{2}/, "it remembers last month's balance, saved on 1.1.0");
+    assert.equal(await balance("Car Loan"), -(owed + 5000));
+    assert.ok(!v2.auditLog.some((e) => !e.ok || e.deprecated), "every call went through, none deprecated");
+    return "installed under the same names with the same two scopes: the deferral made on 1.1.0 is known, undone and redone on the same rows; the loan's next reconcile compares with the balance saved on 1.1.0; same commands and inputs";
+  },
+
+  async "Surface 2.0.0: on a fresh budget, the migrated features write exactly what the old ones did on 1.1.0"(v1, app) {
+    /** Every transaction with names for ids, which differ between budgets. */
+    const rows = async () => {
+      const names = new Map([...(await actual.getAccounts()), ...(await actual.getCategories())].map((x) => [x.id, x.name]));
+      return (await all()).map(({ id, accountId, payeeId, categoryId, transferAccountId, ...t }) =>
+        JSON.stringify({ ...t, notes: t.notes?.replace(/defer:\w+/, "defer:ID") ?? null, account: names.get(accountId), category: names.get(categoryId) ?? null })).sort();
+    };
+    await useFeatures(v1);
+    const then = await rows();
+    await app.close();
+    const updated = await openActual({ version: NEXT });
+    try {
+      await useFeatures(updated.graft, { loan: "8567-loan-reconcile-v3.js", defer: "9362-defer-prepaid-v4.js" });
+      const now = await rows();
+      assert.equal(now.filter((t) => /defer:|Loan Reconcile/.test(t)).length, 15, "the payment's note, 13 deferral rows and 1 interest charge");
+      assert.deepEqual(now, then, "same dates, amounts, payees, categories, notes and cleared state");
+    } finally {
+      await updated.close();
+    }
+    return "the loan's charge and the deferral's 13 rows match to the field, cleared state included";
   },
 
   async "Graft on Graft: Install guard, an extension, checks every install under its own needs, grants and audit"(graft, app) {

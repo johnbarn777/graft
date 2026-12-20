@@ -23,38 +23,60 @@ const strings = (description) => ({ type: "array", items: { type: "string" }, de
 /** The most of any one value try shows an agent, as JSON characters: an MCP client may refuse a bigger result. */
 export const SHOWN = 4000;
 
-/** A value cut to SHOWN characters of JSON, saying what was left out: a list keeps its first items whole. */
-export function clipValue(value) {
+/** The most of a whole report, in the same characters: a longer one has each value cut to less, down to the last of these. */
+const REPORT = 10000;
+const LESS = [SHOWN, 1000, 250];
+
+/** A value cut to `shown` characters of JSON, saying what was left out: a list keeps its first items whole. */
+export function clipValue(value, shown = SHOWN) {
   const text = JSON.stringify(value);
-  if (text === undefined || text.length <= SHOWN) return value;
-  const why = `${text.length.toLocaleString("en-US")} characters as JSON, over the ${SHOWN.toLocaleString("en-US")} try shows. Ask for less (a shorter date range, one account), or pick out what you need in a command.`;
+  if (text === undefined || text.length <= shown) return value;
+  const whole = shown === SHOWN ? "" : " in a report this long";
+  const why = `${text.length.toLocaleString("en-US")} characters as JSON, over the ${shown.toLocaleString("en-US")} try shows${whole}. Ask for less (a shorter date range, one account${whole && ", fewer steps"}), or pick out what you need in a command.`;
   if (Array.isArray(value)) {
     const kept = [];
     let size = 2;
     for (const item of value) {
       const length = (JSON.stringify(item) ?? "null").length + 1;
-      if (size + length > SHOWN) break;
+      if (size + length > shown) break;
       kept.push(item);
       size += length;
     }
     return [...kept, `… ${value.length - kept.length} more of ${value.length} items not shown: the list is ${why}`];
   }
-  return `${text.slice(0, SHOWN)}… The rest isn't shown: this is ${why}`;
+  return `${text.slice(0, shown)}… The rest isn't shown: this is ${why}`;
 }
 
-/** The report with every result, section and delivery clipped to what an agent's MCP client takes. */
+/** Calls with each run of the same one, all ok, as one entry: { …, times, ms: their total }. */
+function foldCalls(calls) {
+  const folded = [];
+  for (const call of calls) {
+    const last = folded.at(-1);
+    if (last?.ok && call.ok && last.capability === call.capability) Object.assign(last, { ms: last.ms + call.ms, times: (last.times ?? 1) + 1 });
+    else folded.push({ ...call });
+  }
+  return folded;
+}
+
+/** The report cut to what an agent's MCP client takes: every result, section and delivery clipped, repeated calls folded. */
 export function clipReport(report) {
-  const sections = (all) => all && Object.fromEntries(Object.entries(all).map(([k, v]) => [k, clipValue(v)]));
-  return {
-    ...report,
-    steps: report.steps.map((step) => ({
-      ...step,
-      ..."result" in step && { result: clipValue(step.result) },
-      ...step.sections && { sections: sections(step.sections) },
-      ...step.deliveries && { deliveries: step.deliveries.map((d) => ("result" in d ? { ...d, result: clipValue(d.result) } : d)) },
-    })),
-    ...report.sample && { sample: sections(report.sample) },
-  };
+  const folded = { ...report, ...(report.calls && { calls: foldCalls(report.calls) }) };
+  let clipped;
+  for (const shown of LESS) {
+    const sections = (all) => all && Object.fromEntries(Object.entries(all).map(([k, v]) => [k, clipValue(v, shown)]));
+    clipped = {
+      ...folded,
+      steps: report.steps.map((step) => ({
+        ...step,
+        ..."result" in step && { result: clipValue(step.result, shown) },
+        ...step.sections && { sections: sections(step.sections) },
+        ...step.deliveries && { deliveries: step.deliveries.map((d) => ("result" in d ? { ...d, result: clipValue(d.result, shown) } : d)) },
+      })),
+      ...report.sample && { sample: sections(report.sample) },
+    };
+    if (JSON.stringify(clipped).length <= REPORT) break;
+  }
+  return clipped;
 }
 
 const hashOf = (source) => `sha256:${createHash("sha256").update(source).digest("hex")}`;
@@ -122,7 +144,7 @@ export function renderRequest(contract, request, slug, where = contract.name) {
     `- Listens for: ${request.events.join(", ") || "nothing"}`,
     `- Code: ${request.file} (${request.hash})`,
     `- Written for: ${contract.name} ${request.surfaceVersion}`,
-    `- Tried with: ${request.tried ? `\`${triedLine(request.file, request.tried)}\`` : "nothing but installing it"}`,
+    `- Tried with: ${request.tried ? `\`${triedLine(request.file, request.tried)}\`` : "no run in which every step worked, only that it installs"}`,
     "",
     `To approve, install ${request.file} in ${where} for yourself, named ${JSON.stringify(request.name)} so its saved data carries over to later versions, granting exactly these scopes. If an older version of it is installed, uninstall that one. To refuse, delete ${slug}.js, ${slug}.json and ${slug}.md.`,
   ];
@@ -183,7 +205,7 @@ function toolList(host) {
     {
       name: "try",
       title: `Try a feature on ${app}'s sample data`,
-      description: `Try a feature on a fresh copy of ${app} with sample data, never the real app, and report what happened: graft try, as GRAFT.md describes it. code is the feature's source, what you would save in my-feature.js. args is what follows the file on graft try's command line, one item per word, like ["Do the thing"${first ? `, "--call", "${first}"` : ""}]. Leave code out to list ${app}'s own steps and sample data. The report comes as text and as JSON, and some clients show the JSON when the run works and the text when it fails: they are the same report.${forExtensions}`,
+      description: `Try a feature on a fresh copy of ${app} with sample data, never the real app, and report what happened: graft try, as GRAFT.md describes it. code is the feature's source, what you would save in my-feature.js. args is what follows the file on graft try's command line, one item per word, like ["Do the thing"${first ? `, "--call", "${first}"` : ""}]. Leave code and args out to list ${app}'s own steps and sample data. The report comes as text and as JSON, and some clients show the JSON when the run works and the text when it fails: they are the same report.${forExtensions}`,
       inputSchema: object({
         code: { type: "string", description: "The feature's source code." },
         args: strings("What follows the file on graft try's command line: steps and options, one per item."),
@@ -203,7 +225,7 @@ function toolList(host) {
     {
       name: "request_install",
       title: `Ask a person to install a feature in ${app}`,
-      description: `Ask a person to install a feature in ${app}. This never installs it: it checks the feature installs on the sample data with grant (default ["*"], as in try), then saves the code and a request listing exactly the scopes the feature uses, for a person to approve or refuse. Try it first.`,
+      description: `Ask a person to install a feature in ${app}. This never installs it: it checks the feature installs on the sample data with grant (default ["*"], as in try), then saves the code and a request listing exactly the scopes the feature uses, for a person to approve or refuse. Try it first, and end with one whole run in which every step works: the request shows the fullest such run of exactly this code, and whoever updates the feature later repeats it.`,
       inputSchema: object({
         code: { type: "string", description: "The feature's source code." },
         grant: strings('The scopes it was tried with, as in try\'s --grant: default ["*"]. Add net:<domain> and secret:<name> if it uses them.'),
@@ -237,8 +259,9 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
       const report = clipReport(await tryFeature(host, code ?? null, rest));
       if (code !== undefined && report.ok && report.steps.length) {
         const hash = hashOf(code);
+        const before = passed.get(hash);
         passed.delete(hash);
-        passed.set(hash, rest);
+        passed.set(hash, before?.steps > report.steps.length ? before : { args: rest, steps: report.steps.length });
         if (passed.size > TRIED_KEEP) passed.delete(passed.keys().next().value);
       }
       return { content: [{ type: "text", text: renderReport(report) }], structuredContent: report, isError: !report.ok };
@@ -246,13 +269,13 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
     async migrate(args) {
       const { code, from } = argumentsOf("migrate", args, { code: "string", from: "string" });
       if (code === undefined) throw new Error("migrate needs the feature's code in code");
-      const { markdown, ...brief } = await migrationBrief(host, code, { from, contracts: await contracts(), requests: await requests() });
+      const { markdown, ...brief } = await migrationBrief(host, code, { from, contracts: await contracts(), requests: await requests(), withCode: false });
       return { content: [{ type: "text", text: markdown }], structuredContent: { ...brief, markdown } };
     },
     async request_install(args) {
       const { code, grant, why } = argumentsOf("request_install", args, { code: "string", grant: "strings", why: "string" });
       if (code === undefined) throw new Error("request_install needs the feature's code in code");
-      const made = await requestOf(host, code, { grant, why, tried: passed.get(hashOf(code)) ?? null });
+      const made = await requestOf(host, code, { grant, why, tried: passed.get(hashOf(code))?.args ?? null });
       const where = await save(made);
       const { name, grant: scopes } = made.request;
       return {

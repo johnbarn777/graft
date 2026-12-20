@@ -1,0 +1,238 @@
+{
+  "spec": "graft/0.3",
+  "name": "Actual Budget",
+  "about": "Actual is an envelope budgeting app: every dollar of income is assigned to a category each month. All money amounts are integers in cents: -1250 means $12.50 spent, 300000 means $3,000.00 received. Dates are strings: days are \"YYYY-MM-DD\", months are \"YYYY-MM\". Actual stores no currency: show amounts with the symbol the user uses ($ in the sample budget). On-budget accounts feed the budget; off-budget (tracking) accounts, such as loans or assets, only track a balance and their transactions have no category.",
+  "version": "1.1.0",
+  "capabilities": [
+    {
+      "name": "app.today",
+      "does": "Today's date: { day: \"YYYY-MM-DD\", month: \"YYYY-MM\" }. The same as graft.time.now; kept for older features.",
+      "scope": "budget:read",
+      "input": {},
+      "effect": "read",
+      "approval": false,
+      "deprecated": "Use graft.time.now; this goes in 2.0"
+    },
+    {
+      "name": "accounts.list",
+      "does": "List accounts: [{ id, name, offBudget, closed, balance }]. balance is in cents as of Actual's real today: future-dated transactions are not included. For a balance on another day, sum transactions.list up to that day.",
+      "scope": "budget:read",
+      "input": {},
+      "effect": "read",
+      "approval": false
+    },
+    {
+      "name": "categories.list",
+      "does": "List categories: [{ id, name, group, isIncome }].",
+      "scope": "budget:read",
+      "input": {},
+      "effect": "read",
+      "approval": false
+    },
+    {
+      "name": "payees.list",
+      "does": "List payees: [{ id, name }].",
+      "scope": "budget:read",
+      "input": {},
+      "effect": "read",
+      "approval": false
+    },
+    {
+      "name": "payees.merge",
+      "does": "Merge payees into one: every transaction of the mergeIds payees moves to targetId, and those payees are deleted.",
+      "scope": "payees:write",
+      "input": {
+        "targetId": "string",
+        "mergeIds": "array"
+      },
+      "effect": "destructive",
+      "approval": true
+    },
+    {
+      "name": "transactions.list",
+      "does": "List transactions between two days (inclusive), oldest first, from one account or all of them. For everything, use from: \"1900-01-01\". Returns [{ id, accountId, date, amount, payeeId, payeeName, importedPayee, categoryId, notes, cleared, transferAccountId }]. importedPayee is the raw text the bank sent; payeeName is what the user calls the payee. transferAccountId is set when the transaction is a transfer to or from another account, otherwise null. notes is null when there are none (an empty note too). A pending charge the bank hasn't settled yet has cleared: false.",
+      "scope": "budget:read",
+      "input": {
+        "from": "string",
+        "to": "string",
+        "accountId": "string?"
+      },
+      "effect": "read",
+      "approval": false
+    },
+    {
+      "name": "transactions.create",
+      "does": "Create a transaction in an account. Returns { id }, the new transaction's id. amount is in cents. cleared defaults to false, as for one typed into Actual: pass cleared: true for one that's settled. payee reuses the payee with that name if one exists, otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). Leave categoryId out for off-budget accounts. On an on-budget account, a transaction without a category counts toward no category and doesn't change toBudget.",
+      "scope": "transactions:write",
+      "input": {
+        "accountId": "string",
+        "date": "string",
+        "amount": "number",
+        "payee": "string?",
+        "categoryId": "string?",
+        "notes": "string?",
+        "cleared": "boolean?"
+      },
+      "effect": "write",
+      "approval": false
+    },
+    {
+      "name": "transactions.add",
+      "does": "Add a transaction to an account. Returns { ok: true, id }, the new transaction's id. cleared defaults to true. payeeName reuses the payee with that name if one exists, otherwise creates it; an account's name makes an ordinary payee, not a transfer (this surface can't make transfers). Leave categoryId out for off-budget accounts. On an on-budget account, a transaction without a category counts toward no category and doesn't change toBudget.",
+      "scope": "transactions:write",
+      "input": {
+        "accountId": "string",
+        "date": "string",
+        "amount": "number",
+        "payeeName": "string?",
+        "categoryId": "string?",
+        "notes": "string?",
+        "cleared": "boolean?"
+      },
+      "effect": "write",
+      "approval": false,
+      "deprecated": "Use transactions.create, with cleared: true to keep the default here; this goes in 2.0"
+    },
+    {
+      "name": "transactions.update",
+      "does": "Change fields of a transaction. Returns { ok: true }. To remove its category, pass clearCategory: true. payeeId must be a payee from payees.list: this surface can't create or change transfers.",
+      "scope": "transactions:write",
+      "input": {
+        "id": "string",
+        "date": "string?",
+        "amount": "number?",
+        "payeeId": "string?",
+        "categoryId": "string?",
+        "clearCategory": "boolean?",
+        "notes": "string?",
+        "cleared": "boolean?"
+      },
+      "effect": "write",
+      "approval": false
+    },
+    {
+      "name": "transactions.merge",
+      "does": "Merge two transactions that are the same real purchase (for example a pending one and its cleared version). If their amounts differ (a pending charge and its tipped version), pass amount: the amount to keep. Both take it only as part of the merge, so nothing changes until the merge happens. Actual keeps the one the bank imported (else the one with an importedPayee, else the earlier one), with its own date and amount, fills its empty payee, category and notes from the other, marks it cleared if either was, and deletes the other. Returns { keptId }.",
+      "scope": "transactions:write",
+      "input": {
+        "firstId": "string",
+        "secondId": "string",
+        "amount": "number?"
+      },
+      "effect": "destructive",
+      "approval": true
+    },
+    {
+      "name": "budget.month",
+      "does": "Get one month of the budget: { month, toBudget, categories: [{ id, name, group, budgeted, spent, balance }] }. spent is negative when money went out. Overspending carries forward: money a category overspent in one month comes out of the next month's toBudget.",
+      "scope": "budget:read",
+      "input": {
+        "month": "string"
+      },
+      "effect": "read",
+      "approval": false
+    },
+    {
+      "name": "budget.set",
+      "does": "Set how much is budgeted (in cents) for a category in a month. Returns { ok: true }.",
+      "scope": "budget:write",
+      "input": {
+        "month": "string",
+        "categoryId": "string",
+        "amount": "number"
+      },
+      "effect": "write",
+      "approval": false
+    }
+  ],
+  "events": [
+    {
+      "name": "transactions.imported",
+      "means": "New transactions arrived from the bank. Payload: `{ accountId, accountName, transactions: [...] }`, each transaction shaped like transactions.list returns."
+    },
+    {
+      "name": "every.hour",
+      "means": "Fires once per hour, soon after it starts (the app checks about every minute). Payload: `{ at, day, month, hour, timeZone, previous }`, in the user's time zone except `at` (UTC): `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null)."
+    },
+    {
+      "name": "every.day",
+      "means": "Fires once per day, soon after it starts. Payload: `{ at, day, month, hour, timeZone, previous }`, in the user's time zone except `at` (UTC): `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null)."
+    },
+    {
+      "name": "every.month",
+      "means": "Fires once per month, soon after it starts. Payload: `{ at, day, month, hour, timeZone, previous }`, in the user's time zone except `at` (UTC): `day`/`month` are the period that just started, `hour` is a two-digit string, `previous` is the last period this event fired for this feature (or null)."
+    }
+  ],
+  "before": [
+    {
+      "name": "transactions.import",
+      "means": "Transactions from the bank are about to be imported, before any payee is created. Payload: `{ accountId, accountName, transactions: [{ date, amount, payee_name, imported_payee, imported_id, cleared }] }`. To change any of them, return the full list: transactions you leave out are skipped. Each keeps its imported_id; you may change payee_name, date, amount, cleared and notes, and add no transactions. payee_name is matched to an existing payee's exact name; any other name creates a new payee. If Actual can't accept the list, it imports the original.",
+      "scope": "transactions:write",
+      "changes": {
+        "transactions": "array"
+      }
+    }
+  ],
+  "builtins": [
+    {
+      "name": "time.now",
+      "does": "The current time: { at, day: \"YYYY-MM-DD\", month: \"YYYY-MM\", hour: \"HH\", timeZone }. day, month and hour are in the user's time zone; at is UTC (ISO 8601). Use this instead of new Date(), which may be UTC.",
+      "input": {}
+    },
+    {
+      "name": "storage.get",
+      "does": "Read a value this feature saved, or null.",
+      "input": {
+        "key": "string"
+      }
+    },
+    {
+      "name": "storage.set",
+      "does": "Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature.",
+      "input": {
+        "key": "string",
+        "value": "any"
+      }
+    },
+    {
+      "name": "storage.delete",
+      "does": "Delete a saved key.",
+      "input": {
+        "key": "string"
+      }
+    },
+    {
+      "name": "storage.keys",
+      "does": "List the keys this feature saved.",
+      "input": {}
+    },
+    {
+      "name": "net.fetch",
+      "does": "Make an HTTPS request to a domain this feature declared in `network` and the user granted. Returns { status, ok, headers, body } with body as text (parse JSON yourself). Redirects are not followed: a 3xx comes back with headers.location. Pass `secret` to have the app add the user's stored key for that secret's domain (see Secrets); you never see the key.",
+      "input": {
+        "url": "string",
+        "method": "string?",
+        "headers": "object?",
+        "body": "string?",
+        "secret": "string?"
+      }
+    }
+  ],
+  "network": [
+    "ntfy.sh"
+  ],
+  "secrets": [
+    {
+      "name": "ntfy",
+      "does": "Your ntfy access token (tk_...), for push notifications to your phone through ntfy.sh. Send to `https://ntfy.sh/<topic>` with the message as the body; ntfy's own headers (Title, Priority, Tags, Click) work. The user stores the token in Actual's settings.",
+      "domain": "ntfy.sh",
+      "header": "Authorization"
+    }
+  ],
+  "limits": {
+    "ms": 5000,
+    "memoryMB": 32,
+    "calls": 1000
+  },
+  "devMode": true
+}

@@ -106,7 +106,8 @@ function hush() {
   return () => Object.assign(console, original);
 }
 
-export async function openActual() {
+/** Opens Actual on a fresh sample budget, with the surface at release `version`. */
+export async function openActual({ version } = {}) {
   const restore = hush();
   const dataDir = await mkdtemp(join(tmpdir(), "graft-actual-"));
   await actual.init({ dataDir });
@@ -116,10 +117,22 @@ export async function openActual() {
   const ntfy = fakeNtfy(sent);
   const datadog = fakeDatadog(logs);
   const fetch = (url, init) => (new URL(url).hostname === "http-intake.logs.datadoghq.com" ? datadog : ntfy)(url, init);
-  const graft = actualSurface({ timeZone: (user) => (user === USER ? USER_ZONE : undefined), fetch });
-  await graft.setSecret(USER, "ntfy", SAMPLE_NTFY_TOKEN);
-  await graft.extensions.setSecret(OWNER, "ntfy", SAMPLE_NTFY_TOKEN);
-  await graft.extensions.setSecret(OWNER, "datadog", SAMPLE_DATADOG_KEY);
+  const store = new Map();
+  const open = async (version) => {
+    const opened = actualSurface({ timeZone: (user) => (user === USER ? USER_ZONE : undefined), fetch, store, version });
+    await opened.setSecret(USER, "ntfy", SAMPLE_NTFY_TOKEN);
+    await opened.extensions.setSecret(OWNER, "ntfy", SAMPLE_NTFY_TOKEN);
+    await opened.extensions.setSecret(OWNER, "datadog", SAMPLE_DATADOG_KEY);
+    return opened;
+  };
+  let graft = await open(version);
+
+  /** Restart Actual with its surface at another release: the same budget, installs and storage. Returns the new surface. */
+  async function upgrade(to) {
+    await graft.flush();
+    graft.close();
+    return (graft = await open(to));
+  }
 
   /**
    * Simulate a bank sync: ask the user's features first (they may change or stop the import),
@@ -140,7 +153,10 @@ export async function openActual() {
     return { before: asked.deliveries, changes, ignoredChange: problem, imported: transactions, deliveries };
   }
 
+  let closed = false;
   async function close() {
+    if (closed) return;
+    closed = true;
     await graft.flush();
     graft.close();
     await actual.shutdown();
@@ -148,5 +164,5 @@ export async function openActual() {
     restore();
   }
 
-  return { graft, bankSync, close, sent, logs };
+  return { graft, upgrade, bankSync, close, sent, logs };
 }

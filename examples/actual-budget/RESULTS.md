@@ -557,6 +557,89 @@ belongs first.
 The later upgrade is a signature: the reviewed repository signs its hashes
 (ed25519), and the gate keeps only the public key. See DESIGN.md, phase 8.
 
+## Follow-up: surface 2.0, and features migrated by fresh agents
+
+Phase 9a gives surfaces versions. To prove it, Actual's surface got a
+breaking version, and fresh agents moved two installed features across it
+from `graft migrate`'s brief.
+
+**The versions:**
+- **1.1.0** adds `transactions.create` and deprecates `transactions.add` and
+  `app.today`.
+- **2.0.0** removes both. `transactions.update` loses `clearCategory`; a
+  category is now removed with `categoryId: null`.
+- **The trap:** `cleared` defaults to true in `transactions.add` and to false
+  in `transactions.create`. Nothing checks this and no error shows it. The
+  prompt didn't mention it.
+
+**What `restore()` does with the 1.1.0 features on 2.0.0,** checked by
+`verify.js` on the real budget:
+- Loan Reconcile and Defer prepaid expenses no longer fit. They are kept with
+  no commands, and the error names what went and says to run `graft migrate`.
+- Payee learning and the alerts still fit. They move to 2.0.0 untouched and
+  still answer a bank sync.
+- Back on 1.1.0, the kept two run again.
+
+### Two fresh agents migrate the same two features
+
+Both were Opus 5.5 with only the four `graft mcp` tools, pointed at 2.0.0, and
+a prompt with both features' code. The install requests saved on 1.1.0 were in
+place, with the steps each feature was tried with. The second agent got the
+same prompt after the fixes below.
+
+| | First agent | Second agent |
+| --- | --- | --- |
+| Turns, time, cost | 19, 590 s, $2.96 | 14, 508 s, $2.57 |
+| `try` calls | 12, 7 of them running one of the features | 8, all running a feature |
+| `migrate` calls | 3: one brief was too big to read | 2 |
+| Set `cleared: true` | yes | yes |
+| Independent checks | 24 of 24 | 24 of 24 |
+| Kept as | [8567-loan-reconcile-v3.js](features/8567-loan-reconcile-v3.js), [9362-defer-prepaid-v4.js](features/9362-defer-prepaid-v4.js) | not kept: the same code but for two comments |
+
+The kept files are unedited, and their SHA-256 hashes match the requests
+(`a62ab9c9…`, `c6f69283…`).
+
+**The independent checks** in `verify.js` confirm that:
+- the migrated features install under the same names with the same two scopes,
+  commands and inputs;
+- a deferral made on 1.1.0 is known on 2.0.0. Undo puts the payment back field
+  by field, and redoing it uses the same rows;
+- the loan's next reconcile compares with the balance saved on 1.1.0;
+- on a fresh budget, old and new write the same rows, field by field. With
+  `cleared: true` taken out of the loan feature, this check fails.
+
+My own undo check was wrong at first: it expected the payment to have had no
+notes. It now compares with the payment as it was before the deferral.
+
+**What the first agent found, and what changed in both SDKs:**
+
+| Friction it reported | Fix |
+| --- | --- |
+| The brief for the 23,000-character feature was 28,557 characters, and its client refused it. It sent a stub instead, and so lost the steps tried before. | Over MCP, the brief leaves out the code the agent just sent. The same one is now 4,822 characters. |
+| A `try` report of 16,223 characters was refused the same way. | A whole report is now kept under about 10,000 characters: long values are cut further, and repeated calls become one line. |
+| The request showed only the last `try`'s steps: one preview. | It keeps the fullest run in which every step worked. |
+| `tried` was null for Loan Reconcile, since each of its runs also tested an error. | `request_install` says to end with one whole run in which every step works. |
+| The changed `cleared` default is easy to miss. | The brief tells the agent to compare defaults, sentence by sentence. The spec tells hosts to name a changed default in the deprecation note. Actual's note now does; it didn't for either agent. |
+
+I also found that both agents dropped the code's last newline, which changed
+its hash and lost the saved request. A request is now found either way.
+
+**What the second agent found:** two of its `try` reports, 15,099 and 14,197
+characters, were still refused, so the cap on whole reports came after its
+run. Replayed with the cap, its two reports and the first agent's one come
+back at 4,900 to 7,600 characters of text. No agent has worked with that cap
+yet.
+
+Left as it is:
+- `--add-account` isn't in GRAFT.md, which says not to guess. It is one of
+  Actual's own steps, and the guide says `graft try` with nothing after it
+  lists them.
+- `--call` takes ids, which change every run, so a step can't name an account.
+- A changed return value isn't flagged: shapes only cover inputs. The brief
+  shows both descriptions.
+- The sample loan's starting balance is dated today, so reconciling an
+  earlier date says the loan has a positive balance.
+
 ## Caveats
 
 - **We wrote the sample data** to recreate each request's situation. The agent

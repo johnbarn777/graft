@@ -17,11 +17,11 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 335 tests, 278 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 278 of 278; `python -m unittest discover -s python/tests`: 34 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); Graft's own surface for extensions | `npm test`: 338 tests, 281 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` answers what `npx graft mcp` answers | `python python/conformance_runner.py`: 281 of 281; `python -m unittest discover -s python/tests`: 34 tests |
 | Spec | `graft/0.3` draft, sections 1–12; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12 | [SPEC.md](SPEC.md) |
-| Conformance suite | 278 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 278, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 254 of 254 for Node (ad hoc), 172 of 172 for Python (a standing test, `python/tests/test_mutations.py`) |
-| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check | `node examples/actual-budget/verify.js`: 21 of 21 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
+| Conformance suite | 281 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 281, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 263 of 263 for Node (ad hoc), 180 of 180 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check; two features moved across a breaking surface version by fresh agents, from `graft migrate`'s brief | `node examples/actual-budget/verify.js`: 24 of 24 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Three independent reviews: v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
 
@@ -56,7 +56,8 @@ Commits so far, oldest first:
 - a fresh agent writes an extension over `graft mcp --extensions`, and the fixes it led to;
 - a fresh agent writes an install check, and the fixes it led to;
 - installs, refusals and uninstalls in the audit log, and reviewed hashes for Install gate (phase 8 done);
-- surface versions: deprecations, what `restore()` does after a breaking version, `graft contract` and `graft migrate` (phase 9a's code).
+- surface versions: deprecations, what `restore()` does after a breaking version, `graft contract` and `graft migrate` (phase 9a's code);
+- Actual's surface 2.0, two features moved to it by fresh agents, and the fixes that led to (phase 9a done).
 
 ## 2. Code map
 
@@ -86,9 +87,10 @@ python/
 examples/notes/  smallest end-to-end demo: one helpful feature, one malicious one (demo.js, and demo.py with a Python host);
                  graft.dev.js and graft.dev.py open its developer mode
 examples/actual-budget/
-  surface.js     11 capabilities over @actual-app/api, 1 event, scheduling on
+  surface.js     12 capabilities over @actual-app/api at 1.1.0, 1 event, scheduling on; next() is the breaking 2.0.0
   host.js        opens a local budget headless; bank-sync simulation
-  graft.dev.js   developer mode for graft try: a fresh budget per run, --sync, balances and ntfy after a run
+  graft.dev.js   developer mode for graft try: a fresh budget per run, --sync, balances and ntfy after a run; graft.dev.v2.js is the same on 2.0.0
+  contracts/     each version's contract, for graft migrate
   verify.js      independent checks of the agent-built features
   features/      agent-written features (evidence: don't edit them to make checks pass)
   extensions/    two extensions on Graft's own surface (install guard, audit export to Datadog) and their GRAFT.md
@@ -581,8 +583,8 @@ pieces of Graft code touch the extensions, and neither is a special case:
 
 #### Phase 9: Surface versioning, then remote surfaces
 
-> Drafted 2026-12-17, approved as written by the owner 2026-12-19. 9a's code,
-> spec and cases are done; its proof on Actual is next. 9b hasn't started.
+> Drafted 2026-12-17, approved as written by the owner 2026-12-19. 9a is done
+> (2026-12-19). 9b hasn't started and waits for the owner's go-ahead.
 > The answers to the five questions are at the end.
 
 The old phase 9 named two separate projects: remote surfaces and versioning.
@@ -742,6 +744,26 @@ What is new:
 - **`version` must be three numbers,** refused otherwise, since it now decides
   something.
 
+**9a against its done-when:**
+- *Kept and refused, or moved untouched:* `cases/versions.json` (30) and
+  `verify.js`, on the real budget.
+- *A fresh agent migrates two features from the brief alone:* two agents did,
+  with only `graft mcp`, and `verify.js` passes 24 of 24 on each one's code.
+  Both kept `cleared: true`, a changed default that no shape shows.
+- *The ten-line example:* unchanged. `version` was already optional.
+
+**What the proof taught us:**
+- **Size is part of an MCP tool's contract.** Clients refused a brief of
+  28,557 characters and reports of 14,000 to 16,000. Over MCP the brief now
+  leaves out the code it was sent, and a whole report stays under about
+  10,000. No agent has worked with the report cap yet.
+- **Agents drop a file's last newline,** which changes its hash. A saved
+  request is found either way.
+- **The last run isn't the best record.** A request keeps the fullest run in
+  which every step worked.
+- **A changed default is invisible to shapes.** Hosts should name it in the
+  deprecation note (SPEC section 12).
+
 #### Phase 10: UI slots
 
 Features add buttons, panels and views in named places, described
@@ -769,7 +791,7 @@ order above, this is newer.
 | Record a hash and origin per install, also in audit entries | Done: `cases/provenance.json` (6) | An audit entry says which code ran |
 | Human approval for single writes (capabilities marked read, write, destructive) | Done: `effect`, `approve`, `approvals()`, `cases/approvals.json` (16); Actual's merges need a yes | The call fails with "waiting for approval" and succeeds on retry. It never waits inside a run |
 | `graft try` never touches real data | Done in phase 7: it runs only on the surface `devMode` returns; `cases/devmode.json` | The shared runner only uses sample data |
-| MCP server for a surface | Done (developer mode): `graft mcp`, `cases/mcp.json` (13). Serving the real app over MCP stays in phase 9 | An agent can read the guide, try and request install; a person approves grants |
+| MCP server for a surface | Done (developer mode): `graft mcp`, `cases/mcp.json` (15). Serving the real app over MCP stays in phase 9 | An agent can read the guide, try and request install; a person approves grants |
 | Surface generator from code, OpenAPI or MCP | New, before phase 11 | A generated Actual surface is compared with the hand-written one |
 | Sharing: `inspect`, install from Git at a commit, update, roll back | Phase 11, before the registry | A second user installs a shared feature with their own grants |
 | Second host | Phase 11: try the ADOPTION.md shortlist (Ghostfolio next) before Excalidraw | One feature built from GRAFT.md alone |

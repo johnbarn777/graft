@@ -397,6 +397,295 @@
       ]
     },
     {
+      "name": "try cuts each value further when the whole report is over 10,000 characters, and folds repeated calls into one line",
+      "spec": "10, Over MCP",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 40,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Many\";\nexport const needs = [\"app.who\"];\nexport const commands = {\n  \"List\": async () => Array.from({ length: 250 }, (_, i) => ({ n: i })),\n  \"Ask\": async () => { for (let i = 0; i < 30; i++) await graft.app.who(); return \"asked\"; },\n};",
+                "args": [
+                  "Ask",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "app.who ×30 (",
+            "\"n\": 249"
+          ],
+          "excludes": [
+            "not shown"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false,
+                "structuredContent": {
+                  "ok": true,
+                  "steps": [
+                    {
+                      "command": "Ask",
+                      "result": "asked"
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 41,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Many\";\nexport const needs = [\"app.who\"];\nexport const commands = {\n  \"List\": async () => Array.from({ length: 250 }, (_, i) => ({ n: i })),\n  \"Ask\": async () => { for (let i = 0; i < 30; i++) await graft.app.who(); return \"asked\"; },\n};",
+                "args": [
+                  "Ask",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "more of 250 items not shown",
+            "over the 1,000 try shows in a report this long",
+            "fewer steps"
+          ],
+          "excludes": [
+            "\"n\": 249",
+            "over the 250"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false,
+                "structuredContent": {
+                  "ok": true,
+                  "steps": [
+                    {
+                      "command": "Ask",
+                      "result": "asked"
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": "export const name = \"Many\";\nexport const needs = [\"app.who\"];\nexport const commands = {\n  \"List\": async () => Array.from({ length: 250 }, (_, i) => ({ n: i })),\n  \"Ask\": async () => { for (let i = 0; i < 30; i++) await graft.app.who(); return \"asked\"; },\n};",
+                "args": [
+                  "Ask",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List",
+                  "--run",
+                  "List"
+                ]
+              }
+            }
+          },
+          "includes": [
+            "over the 250 try shows in a report this long"
+          ],
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false,
+                "structuredContent": {
+                  "ok": true,
+                  "steps": [
+                    {
+                      "command": "Ask",
+                      "result": "asked"
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    },
+                    {
+                      "command": "List",
+                      "ok": true
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "try with no code lists the host's own steps and sample data",
       "surface": {
         "devMode": {

@@ -2,11 +2,11 @@
 // folder, the sample user "me" (time zone Pacific/Pago_Pago), a stored sample ntfy token, and a simulated
 // ntfy.sh and Datadog intake: requests are recorded with the answer each would give, never sent; --down takes one down.
 import * as actual from "@actual-app/api";
-import { actualSurface } from "./surface.js";
+import { actualSurface, VERSION } from "./surface.js";
 import { openActual, USER } from "./host.js";
 
-async function devMode() {
-  const app = await openActual();
+const devMode = (version) => async () => {
+  const app = await openActual({ version });
   const { graft } = app;
   return {
     surface: graft,
@@ -97,6 +97,9 @@ async function devMode() {
     },
     close: app.close,
   };
-}
+};
 
-export default actualSurface({ devMode });
+/** Actual's surface at a release, with developer mode: 2.0's is graft.dev.v2.js. */
+export const devSurface = (version = VERSION) => actualSurface({ version, devMode: devMode(version) });
+
+export default devSurface();
