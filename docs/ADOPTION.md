@@ -9,6 +9,80 @@ Writing a feature is easy for an agent: it is plain JavaScript, and GRAFT.md is
 the whole API. The work is on the host's side: embedding the library, designing
 the surface, and building the install, grant and command screens.
 
+## What adopting Graft takes today
+
+Read on 2026-12-21 from each app's source, at the commits below. **Nothing was
+wired in or run**, so where Graft plugs in is traced, and the effort is a
+judgment. Line counts are of comparable code already in each app.
+
+| | Actual (`5e4727c`) | Karakeep (`9283ea4`) | Ghostfolio (`f954fab`) | Linkwarden (`9c83eff`) |
+| --- | --- | --- | --- | --- |
+| Where the core runs | The browser, in a worker; also Electron and Node | A web process and a workers process | One Node process (NestJS) | A web process and a worker process |
+| Ready-made list of operations | Yes: about 79 `api/*` handlers | **Best:** 19 tRPC routers, about 149 procedures, with zod inputs | Services that take a `userId`; 9 MCP tools, already described | About 48 controller files taking a `userId`, returning `{ response, status }` |
+| Scopes to reuse | None | **Yes:** API keys already have `tags:read`-style scopes | About 70 permissions | None |
+| Acting as a user | One person per budget | **Ready:** the workers already build a caller for any user | `userId` argument | `userId` argument, a number |
+| Events | None ready; one function to add them to | **Ready:** rule-engine events go through one function and one queue | `portfolio.changed`, which says only whose | None |
+| Before hook | **One place** covers bank sync and file import: `reconcileTransactions` | Not traced | Not traced | Not traced |
+| Where commands show | Command bar with sections | Search box and settings pages | None | None |
+| Main blocker | Graft in a browser; installs that follow the budget between devices | Graft across two processes | Little demand | No events; two processes |
+| **Effort, relative** | Medium | **Low** on the server | Low to medium | Medium to high |
+
+**The surface isn't the big cost. The screens are.** Every host has to build
+screens for install requests, grants, commands, approvals and the log, and
+Graft gives it none. Comparable settings screens already in these apps are
+667 lines (Karakeep's webhooks), 455 (Actual's theme installer) and 319 at
+least (Ghostfolio's access page). Actual's whole surface in our example is
+323 lines.
+
+### What stands in the way, in Graft
+
+Each was checked against commit b43a1f3 unless it says otherwise.
+
+| Gap | Who it stops | What we saw |
+| --- | --- | --- |
+| **Two processes on one store aren't safe** | Karakeep, Linkwarden, anyone running replicas | A feature installed in one process is missing in the other. One uninstalled in one **keeps running in the other**. Of two simultaneous installs, one was lost without an error. A daily handler wrote twice |
+| **No TypeScript types** | All four are TypeScript | `import` fails under `strict` (TS7016), as Karakeep and Linkwarden are set. The others compile but get no help from the editor |
+| **No screens** | All four | See above |
+| **Input shapes are written twice** | Karakeep, Ghostfolio, Linkwarden | All three have zod 4 schemas. Graft takes only its own flat shapes |
+| **No host guide** | All four | Feature authors get GRAFT.md. Hosts get a README |
+| **Not proven in a browser** | Actual | Phase 10a. Actual's content policy already allows WebAssembly (`'unsafe-eval'`) |
+| **One person, several devices** | Actual | Each device is a host. Installs would need to travel with the budget, and a scheduled event would fire on each device |
+
+Runtime cost isn't in the way: 100 installed features took 0.2 s to load and
+about 60 MB, on one Mac.
+
+### What this says about order
+
+- **Karakeep is the best second host,** ahead of Ghostfolio. It needs the least
+  code, and its most-wanted requests look like features: reminders
+  ([#705](https://github.com/karakeep-app/karakeep/issues/705), 18 votes,
+  approved but unbuilt) and archive.org as a middle-man
+  ([#1652](https://github.com/karakeep-app/karakeep/issues/1652), 17).
+- **Actual is still the best first conversation.** Its maintainers want
+  plugins, and it is redesigning them now (below).
+- **Ghostfolio is easy to connect, but nobody is asking.** Its one plugin
+  request has no votes and is closed.
+
+### How these projects take contributions
+
+- **Karakeep** closes feature pull requests nobody asked for, and blocks
+  accounts that use autonomous agents to answer issues. The way in is an
+  issue written by a person, linking to a working demo.
+- **Actual** accepts AI-written code but wants a person in every
+  conversation, and a summary written by a person.
+
+So an agent can build the demo. The owner has to do the talking.
+
+### Actual's plugin work, December 2026
+
+The loader pull request
+([#8546](https://github.com/actualbudget/actual/pull/8546)) was closed as stale
+on 2026-12-19. A maintainer said there that they will take it over, "early Jan I
+think", modeled on Obsidian: a `main.js`, a manifest and a stylesheet, with no
+shared components. They will share a design first. Graft could be the sandbox
+under it, or a second kind of plugin for code nobody has reviewed. Neither has
+been suggested to them.
+
 ## Start with open-source apps
 
 Open-source stand-ins for paid products get a steady stream of "the paid one
@@ -73,13 +147,13 @@ and an issue search, not that none exists.
 
 | App | License | Extensions today | Sign of demand | Verdict |
 | --- | --- | --- | --- | --- |
-| [Actual Budget](https://github.com/actualbudget/actual) (budgeting) | MIT | A plugin loader is [in review](https://github.com/actualbudget/actual/pull/8546) and does not run code yet | [Frontend plugins request](https://github.com/actualbudget/actual/issues/5950), open, 13 reactions | **First.** Proof of concept already works |
-| [Ghostfolio](https://github.com/ghostfolio/ghostfolio) (wealth tracking) | AGPL-3.0 | None found; has a public API | A [plugin request for broker imports](https://github.com/ghostfolio/ghostfolio/issues/6712) was closed as completed | Second |
-| [Linkwarden](https://github.com/linkwarden/linkwarden) (bookmarks) | AGPL-3.0 | None found; has API keys | [Add-on system request](https://github.com/linkwarden/linkwarden/issues/1746), open, 1 reaction | Third |
-| [Karakeep](https://github.com/karakeep-app/karakeep) (read it later) | AGPL-3.0 | A rule engine, no user code; has a REST API | None found | Backup |
+| [Actual Budget](https://github.com/actualbudget/actual) (budgeting) | MIT | None yet. The first plugin loader was [closed as stale](https://github.com/actualbudget/actual/pull/8546) on 2026-12-19; a redesign is planned for January | [Frontend plugins request](https://github.com/actualbudget/actual/issues/5950), open, 13 reactions | **First.** Proof of concept already works |
+| [Ghostfolio](https://github.com/ghostfolio/ghostfolio) (wealth tracking) | AGPL-3.0 | None found; has a public API | A [plugin request for broker imports](https://github.com/ghostfolio/ghostfolio/issues/6712) was closed, with no votes | Third (was second) |
+| [Linkwarden](https://github.com/linkwarden/linkwarden) (bookmarks) | AGPL-3.0 | None found; has API keys | [Add-on system request](https://github.com/linkwarden/linkwarden/issues/1746), open, 1 reaction | Fourth (was third) |
+| [Karakeep](https://github.com/karakeep-app/karakeep) (read it later) | AGPL-3.0 | A rule engine, no user code; has a REST API | No plugin request with many votes, but popular requests that look like features | **Second** (was backup; see above) |
 
-All four run a Node or Next.js server. Only Actual shows clear demand, so treat
-the others as experiments.
+All four run a Node or Next.js server. Only Actual shows clear demand for
+plugins, so treat the others as experiments.
 
 Not now:
 
@@ -98,10 +172,11 @@ Not now:
 | Installed features survive a restart | Done: saved in the host's store, `restore()` at startup | Phase 6 |
 | `graft try` on sample data | A trial must never change real data | Phase 7 |
 | Surface generator | Cuts host setup | New |
-| Inspect a feature before granting | Needed to [share features](SHARING.md) safely | New; sharing itself fits phase 11 |
+| Inspect a feature before granting | Needed to [share features](SHARING.md) safely | New; sharing itself fits phase 12 |
 | Versions: record, update, roll back | Shared features change under people | New; [scoped in SHARING.md](SHARING.md#versions-to-scope-later) |
 | Approval of single writes | Done: `effect: "destructive"` calls wait for the user's yes | Phase 6 |
 | MCP server for a surface | Agents reach a surface without being handed a file | Done: `graft mcp` on sample data, `graft serve` on the real app |
+| Types, a shared store, screens, a host guide | Found by reading four apps (above) | Phase 10 |
 
 Then talk to Actual's maintainers, offering Graft as a complement to their
 plugin work. That conversation will teach more than further research. It is

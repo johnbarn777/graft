@@ -702,7 +702,7 @@ bug:
 - **"Closed" doesn't mean rejected.** Actual's bot moves every request to a
   vote-ranked backlog. These are *unbuilt* requests, not refused ones.
 - **Nothing has been sent to Actual's maintainers.** They have their own plugin
-  effort in progress ([#8546](https://github.com/actualbudget/actual/pull/8546)).
+  effort, being redesigned as of December 2026 ([#8546](https://github.com/actualbudget/actual/pull/8546)).
   Graft should be offered as complementary to it: a sandboxed runtime for agent-
   and AI-written plugins, which they've said belong outside the core.
 

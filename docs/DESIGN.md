@@ -858,16 +858,55 @@ Guides now come in parts, over `graft mcp` too.
 Left to the host, and said so in SPEC section 13: TLS, good tokens, limits on
 guessing, and lower CPU limits where many people share one process.
 
-#### Phase 10: UI slots
+#### Phase 10: Someone else's app
+
+> The owner approved starting 10a on 2026-12-21. 10b to 10d are proposed: they
+> were revised that day after reading four real apps (ADOPTION.md, "What
+> adopting Graft takes today").
+
+**Goal:** connecting Graft to an app we didn't write is easy, and we have
+measured how easy. Everything so far was proven with us as the host.
+
+1. **10a. Ready for a stranger.** The core runs in a browser and a web worker,
+   proven with the conformance cases there. The packages ship only what a host
+   needs, and install from a tarball.
+2. **10b. What every host hits.** In this order:
+   - **Several processes on one store.** An install, an uninstall and an
+     answer in one process hold in the others, simultaneous installs both
+     survive, and a scheduled event fires once. Today none of these is true.
+     The uninstall is a safety bug: revoked code keeps running. `store` has
+     only `get`, `set` and `delete`, so this needs a design first: an atomic
+     step in the store, or one process that owns the features.
+   - **TypeScript types** for the public API.
+   - **Schemas a host already has.** `input` also takes a zod schema or JSON
+     Schema, so nothing is written twice.
+   - **A host guide** that is enough for an agent to open a surface alone, as
+     GRAFT.md is for writing a feature.
+3. **10c. Karakeep, opened by a fresh agent** in a local clone, with only the
+   package and the guide. Record time, lines, files touched and friction. A
+   second fresh agent then builds one of its real requests.
+4. **10d. Ready-made screens** for install requests, grants, commands,
+   approvals and the log, which any app can place in its settings. They are
+   the largest cost we found. Try them in Karakeep, then in Actual.
+
+The surface generator waits: build it only if 10c shows that writing the
+surface is slow.
+
+**Done when:**
+- both agents succeed without reading Graft's source;
+- Karakeep changes only where the surface plugs in, and independent checks
+  pass;
+- two processes on one store pass new conformance cases in both SDKs;
+- a host gets every screen without writing one.
+
+#### Phase 11: UI slots
 
 Features add buttons, panels and views in named places, described
 declaratively and rendered by the host. No feature code runs in the host's UI
 thread.
 
-#### Phase 11: Second real app, registry, outreach
+#### Phase 12: Registry and outreach
 
-- A second open-source host. Excalidraw was scoped at 6/10. Prove the protocol
-  generalizes beyond finance.
 - A registry for sharing features in a team or org, with review and approval.
 - **First contact with maintainers.** Offer Actual the surface and the
   proposals in `examples/actual-budget/proposals/`. **This is outward-facing:
@@ -886,9 +925,9 @@ order above, this is newer.
 | Human approval for single writes (capabilities marked read, write, destructive) | Done: `effect`, `approve`, `approvals()`, `cases/approvals.json` (16); Actual's merges need a yes | The call fails with "waiting for approval" and succeeds on retry. It never waits inside a run |
 | `graft try` never touches real data | Done in phase 7: it runs only on the surface `devMode` returns; `cases/devmode.json` | The shared runner only uses sample data |
 | MCP server for a surface | Done (developer mode): `graft mcp`, `cases/mcp.json` (15). Serving the real app: `graft serve` (phase 9b), `cases/serve.json` (55) | An agent can read the guide, try and request install; a person approves grants |
-| Surface generator from code, OpenAPI or MCP | New, before phase 11 | A generated Actual surface is compared with the hand-written one |
-| Sharing: `inspect`, install from Git at a commit, update, roll back | Phase 11, before the registry | A second user installs a shared feature with their own grants |
-| Second host | Phase 11: try the ADOPTION.md shortlist (Ghostfolio next) before Excalidraw | One feature built from GRAFT.md alone |
+| Surface generator from code, OpenAPI or MCP | After phase 10c, if it shows the need | A generated Actual surface is compared with the hand-written one |
+| Sharing: `inspect`, install from Git at a commit, update, roll back | Phase 12, before the registry | A second user installs a shared feature with their own grants |
+| Second host | Phase 10c: Karakeep, the easiest to connect of the four apps read | One feature built from GRAFT.md alone |
 | Rust SDK | After protocol 0.3 settles, or when a real Rust host asks | It passes every conformance case |
 
 ## 5. Working agreements for agents in this repo
