@@ -45,7 +45,7 @@ Each was checked against commit b43a1f3 unless it says otherwise.
 | **No screens** | All four | See above |
 | **Input shapes are written twice** | Karakeep, Ghostfolio, Linkwarden | All three have zod 4 schemas. Graft takes only its own flat shapes |
 | **No host guide** | All four | Feature authors get GRAFT.md. Hosts get a README |
-| **Not proven in a browser** | Actual | Phase 10a. Actual's content policy already allows WebAssembly (`'unsafe-eval'`) |
+| **Not proven in Actual's own worker** | Actual | Graft's core now runs in a browser worker (phase 10a), but not yet inside Actual. Actual's content policy already allows WebAssembly (`'unsafe-eval'`) |
 | **One person, several devices** | Actual | Each device is a host. Installs would need to travel with the budget, and a scheduled event would fire on each device |
 
 Runtime cost isn't in the way: 100 installed features took 0.2 s to load and

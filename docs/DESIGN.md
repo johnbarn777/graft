@@ -17,7 +17,7 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 403 tests, 338 of them conformance cases |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 407 tests, 338 of them conformance cases; 287 of those cases also pass in a browser page and a web worker |
 | Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 338 of 338; `python -m unittest discover -s python/tests`: 42 tests |
 | Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
 | Conformance suite | 338 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 338, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 273 of 273 for Python (a standing test, `python/tests/test_mutations.py`) |
@@ -60,13 +60,19 @@ Commits so far, oldest first:
 - Actual's surface 2.0, two features moved to it by fresh agents, and the fixes that led to (phase 9a done);
 - `graft serve`: the real app over MCP, signed in by the host, with install
   requests a person answers; a fresh agent's #8598 through it, and guides in
-  parts (phase 9b).
+  parts (phase 9b);
+- the core in a browser and a web worker, and packages with only what a host
+  needs (phase 10a).
 
 ## 2. Code map
 
 ```
 src/
-  index.js       public entry: surface(), SPEC
+  index.js       public entry: surface(), SPEC, serve(), endpoint()
+  browser.js     the same entry in a browser, where serve() and endpoint() say they need Node
+  sha256.js      hashes in plain JavaScript, the same in Node and browsers
+  read-source.js, read-source.browser.js   reading a feature from a file, and why a browser can't
+  stdio.js       graft mcp's transport over stdin and stdout
   surface.js     Surface (install, emit, tick, call checks, audit) and Feature (run, giveBack, uninstall)
   sandbox.js     one QuickJS WebAssembly instance per feature; the JSON bridge; limits and kill
   builtins.js    time.now, storage.*, net.fetch, secret checks and redaction, scheduled-event clock, limiter
@@ -82,7 +88,7 @@ src/
   extensions.js  Graft's own surface on an app: its definition, and what before.feature.install sees
 bin/graft.js     the graft command: try, new, guide (--extensions), contract, migrate, mcp and serve; finds the host through graft.dev.js and graft.serve.js
 test/            node:test suites; conformance.test.js runs conformance/cases
-conformance/     language-neutral cases (JSON), Node runner, format docs
+conformance/     language-neutral cases (JSON), JavaScript runner (run.js for Node, browser/ for a browser), format docs
 python/
   graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
   graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
@@ -867,9 +873,22 @@ guessing, and lower CPU limits where many people share one process.
 **Goal:** connecting Graft to an app we didn't write is easy, and we have
 measured how easy. Everything so far was proven with us as the host.
 
-1. **10a. Ready for a stranger.** The core runs in a browser and a web worker,
-   proven with the conformance cases there. The packages ship only what a host
-   needs, and install from a tarball.
+1. **10a. Ready for a stranger. Done (2026-12-21).** The core runs in a browser
+   page and a web worker from the same source: 289 of 289 checks in each
+   (Chromium 156; `npm run conformance:browser`). 51 cases that need
+   `endpoint()` are left out, because it is Node's. The npm package is 23 files
+   and 246 kB, down from 128 and 2.4 MB, and both packages install and run
+   outside the repo. Vite and webpack need no settings; esbuild needs
+   `emscripten-module.wasm` copied next to its output, and the error says so.
+   - *Browser limits:* a page's policy must allow `'wasm-unsafe-eval'`. A
+     feature that uses CPU freezes its thread for up to `limits.ms`, so run the
+     core in a worker. `net.fetch` obeys CORS, and a redirect fails, because
+     browsers hide where it goes.
+   - *Not checked:* Firefox, Safari, and Actual's own worker. The browser suite
+     is run by hand; `npm test` only checks that no Node code gets in.
+   - *Left open:* `quickjs-emscripten` brings four engine builds, and one is
+     used. Without `graft-sdk` installed, `npx graft` looks up a package that
+     isn't ours. The README links to files the package doesn't ship.
 2. **10b. What every host hits.** In this order:
    - **Several processes on one store.** An install, an uninstall and an
      answer in one process hold in the others, simultaneous installs both

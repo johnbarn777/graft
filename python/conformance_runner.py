@@ -2,7 +2,7 @@
 
 It reads the language-neutral cases in ../conformance/cases and runs them
 against a host SDK, the Python one by default. The case format is documented in
-../conformance/README.md; this file mirrors ../conformance/run.js.
+../conformance/README.md; this file mirrors ../conformance/runner.js.
 
     python python/conformance_runner.py            run every case
     python python/conformance_runner.py network    run the cases in cases/network.json

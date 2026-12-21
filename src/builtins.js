@@ -124,7 +124,7 @@ export function createStorage(store) {
       if (op === "storage.delete") delete data[input.key];
       if (op === "storage.set") data[input.key] = input.value;
       const text = JSON.stringify(data);
-      if (Buffer.byteLength(text) > STORAGE_MAX_BYTES) fail(`storage.set: this feature's storage would exceed ${STORAGE_MAX_BYTES / 1024} KB`);
+      if (new TextEncoder().encode(text).byteLength > STORAGE_MAX_BYTES) fail(`storage.set: this feature's storage would exceed ${STORAGE_MAX_BYTES / 1024} KB`);
       await hosts(() => store.set(namespace, text));
       return { ok: true };
     });
@@ -242,6 +242,9 @@ export async function runFetch(fetchImpl, { url, host, init }, ms) {
     const reason = error?.name === "TimeoutError" || error?.name === "AbortError" ? "timed out" : (error?.cause?.code ?? "failed");
     throw new Error(`net.fetch: request to ${host} ${reason}`);
   }
+  if (response.type === "opaqueredirect") {
+    throw new Error(`net.fetch: ${host} answered with a redirect, and this app runs in a browser, which hides where to. Request the final URL directly`);
+  }
   const body = await readCapped(response, FETCH_MAX_BYTES, host);
   const headers = {};
   response.headers.forEach((value, name) => {
@@ -253,7 +256,8 @@ export async function runFetch(fetchImpl, { url, host, init }, ms) {
 async function readCapped(response, max, host) {
   if (!response.body) return "";
   const reader = response.body.getReader();
-  const chunks = [];
+  const decoder = new TextDecoder();
+  let text = "";
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -263,7 +267,7 @@ async function readCapped(response, max, host) {
       await reader.cancel().catch(() => {});
       throw new Error(`net.fetch: response from ${host} is larger than ${max / 1024 / 1024} MB`);
     }
-    chunks.push(value);
+    text += decoder.decode(value, { stream: true });
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return text + decoder.decode();
 }

@@ -35,6 +35,10 @@ export const notes = surface({
 
 You expose *capabilities*, not code. Nothing has to be open-sourced.
 
+The same import works in Node, a browser page and a web worker. In a browser, a
+Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`, and
+`serve` stays on your server.
+
 ## For users: describe it, and let your agent write it
 
 `notes.describe()` writes **GRAFT.md**, the whole contract in one file. Give it

@@ -1,7 +1,7 @@
 // Graft's own surface on an app: extensions are ordinary features installed on it. Graft asks them before a
 // feature is installed on the app (before.feature.install) and sends them the app's audit entries
 // (audit.written). The app's surface does both through the same before() and emit() any host uses.
-import { readFile } from "node:fs/promises";
+import { readSource } from "#read-source";
 import { openDevMode } from "./devmode.js";
 
 /** Options a host may set for Graft's own surface, besides `user`. The rest of its definition is Graft's. */
@@ -89,9 +89,7 @@ async function extensionsDevMode(app) {
         if (extra.length) throw new Error(`--install takes file or source, grant, origin and name, not ${extra.join(", ")}`);
         if ((file === undefined) === (source === undefined)) throw new Error('--install needs the feature as "file" (a path) or "source" (its code), one of them');
         if (!Array.isArray(grant) || !grant.every((g) => typeof g === "string")) throw new Error("--install's grant is a list of scopes, like [\"*\"]");
-        const code = source ?? (await readFile(String(file), "utf8").catch(() => {
-          throw new Error(`Can't read ${file}. Give a path from the folder you run graft in, or pass the code as "source"`);
-        }));
+        const code = source ?? (await readSource(String(file)));
         check = null;
         try {
           const f = await dev.install(code, { user, grant, origin, name });

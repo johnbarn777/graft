@@ -76,7 +76,7 @@ export class Sandbox {
     // so setMemoryLimit never trips. Capping the instance's WebAssembly memory is
     // what actually holds: past it, allocation fails and the feature gets "out of memory".
     const wasmMemory = new WebAssembly.Memory({ initial: BASE_PAGES, maximum: BASE_PAGES + Math.ceil(limits.memoryMB * 16) });
-    const box = new Sandbox(await newQuickJSWASMModule(newVariant(RELEASE_SYNC, { wasmMemory })), limits);
+    const box = new Sandbox(await newQuickJSWASMModule(newVariant(RELEASE_SYNC, { wasmMemory })).catch(engineFailed), limits);
     box.#boot(source, filename, capabilityNames, onCall, onLog);
     return box;
   }
@@ -242,6 +242,18 @@ export class Sandbox {
     }
     this.#vm = this.#rt = null;
   }
+}
+
+/** The engine didn't start. In a browser that's nearly always one of two things about the page, so name the fix. */
+function engineFailed(error) {
+  const why = String(error?.message ?? error);
+  if (/content security policy|unsafe-eval/i.test(why)) {
+    throw new Error(`Graft's sandbox runs on WebAssembly, and this page's Content-Security-Policy blocks it. Add 'wasm-unsafe-eval' to its script-src`, { cause: error });
+  }
+  if (/fetching of the wasm|BufferSource|magic (word|number)/i.test(why)) {
+    throw new Error(`Graft's sandbox couldn't load its engine, emscripten-module.wasm. Serve that file where your bundle looks for it: copy it from node_modules/@jitl/quickjs-wasmfile-release-sync/dist to the folder your bundled JavaScript is in`, { cause: error });
+  }
+  throw error;
 }
 
 function describeError(error) {

@@ -19,9 +19,9 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { tryFeature, renderReport, newFeature, USAGE } from "../src/devmode.js";
 import { CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, findUp, loadSurface, readAll } from "../src/hostfile.js";
-import { serveStdio } from "../src/mcp.js";
 import { plain } from "../src/request.js";
 import { serve } from "../src/serve.js";
+import { serveStdio } from "../src/stdio.js";
 import { migrationBrief } from "../src/versions.js";
 
 /** Graft's own surface on the app, for --extensions. */

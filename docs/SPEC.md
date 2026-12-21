@@ -419,7 +419,9 @@ with `body` as text. Before each request, the host MUST check that:
 
 The host MUST NOT follow redirects (a 3xx is returned with its `location`), send
 cookies or ambient credentials, or return `Set-Cookie`. Responses are capped
-(1 MB in the reference) and bounded by the run's time limit. Requests in flight
+(1 MB in the reference) and bounded by the run's time limit. (A browser's
+`fetch` hides where a redirect goes, so in a browser the reference SDK fails
+that call and says so.) Requests in flight
 MUST be limited per feature and per surface (4 and 32 in the reference). Each
 request is audited like any capability call, with its method and host, and
 the name of any secret it used.

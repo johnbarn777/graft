@@ -10,12 +10,11 @@
 // Both kinds of MCP client are answered: those that start with initialize, and
 // since 2026-07-28 those that send their version with every request.
 
-import { createInterface } from "node:readline";
-import { createHash } from "node:crypto";
 import { current } from "./describe.js";
 import { openDevMode, renderReport, tryFeature } from "./devmode.js";
 import { SPEC } from "./surface.js";
 import { renderRequest } from "./request.js";
+import { sha256 } from "./sha256.js";
 import { migrationBrief } from "./versions.js";
 
 export const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -135,7 +134,7 @@ export function clipReport(report) {
   return clipped;
 }
 
-const hashOf = (source) => `sha256:${createHash("sha256").update(source).digest("hex")}`;
+const hashOf = (source) => `sha256:${sha256(source)}`;
 
 /** The file name a request is saved under: the feature's name in lowercase words joined by dashes. */
 export function slugOf(name) {
@@ -467,19 +466,4 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
   }
 
   return { handle };
-}
-
-/** Serve over stdio: one JSON-RPC message per line in, one per line out, answered in order. */
-export function serveStdio(host, { save, contracts, requests, input = process.stdin, output = process.stdout }) {
-  const server = mcpServer(host, { save, contracts, requests });
-  const lines = createInterface({ input, crlfDelay: Infinity });
-  let queue = Promise.resolve();
-  lines.on("line", (line) => {
-    if (!line.trim()) return;
-    queue = queue.then(async () => {
-      const response = await server.handle(line);
-      if (response) output.write(JSON.stringify(response) + "\n");
-    });
-  });
-  return new Promise((resolve) => lines.on("close", () => queue.then(resolve)));
 }

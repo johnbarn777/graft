@@ -9,10 +9,20 @@ npm run conformance
 python python/conformance_runner.py
 ```
 
-There are two runners over the same `cases/` folder: [run.js](run.js) for
-Node and [conformance_runner.py](../python/conformance_runner.py) for Python,
-540 and 700 lines. Both SDKs pass every case. A Go SDK writes its own
+There are two runners over the same `cases/` folder: [runner.js](runner.js) for
+JavaScript and [conformance_runner.py](../python/conformance_runner.py) for Python,
+500 and 700 lines. Both SDKs pass every case. A Go SDK writes its own
 runner the same way. Don't copy or fork the cases.
+
+[run.js](run.js) runs the JavaScript one in Node. To run it in a real browser, on
+the page and in a web worker, start this and open the address it prints:
+
+```bash
+npm run conformance:browser
+```
+
+It runs every case except the 51 in `serve.json` that need `endpoint()`, which
+is Node's, plus two of its own ([browser/suite.js](browser/suite.js)).
 
 ## Layout
 

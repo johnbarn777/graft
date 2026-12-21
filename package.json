@@ -1,6 +1,6 @@
 {
   "name": "graft-sdk",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "main": "src/index.js",
   "bin": {
     "graft": "bin/graft.js"
@@ -8,7 +8,8 @@
   "scripts": {
     "test": "node --test",
     "demo": "node examples/notes/demo.js",
-    "conformance": "node conformance/run.js"
+    "conformance": "node conformance/run.js",
+    "conformance:browser": "node conformance/browser/server.js"
   },
   "keywords": [
     "extensibility",
@@ -17,12 +18,25 @@
     "agents"
   ],
   "license": "Apache-2.0",
-  "description": "Let people grow their own features on your app. Keep your roots.",
+  "description": "Let people grow their own features on your app. Keep your roots. (Graft Protocol graft/0.3)",
   "dependencies": {
     "quickjs-emscripten": "^0.32.0"
   },
   "type": "module",
-  "exports": "./src/index.js",
+  "exports": {
+    "browser": "./src/browser.js",
+    "default": "./src/index.js"
+  },
+  "imports": {
+    "#read-source": {
+      "browser": "./src/read-source.browser.js",
+      "default": "./src/read-source.js"
+    }
+  },
+  "files": [
+    "src",
+    "bin"
+  ],
   "private": true,
   "engines": {
     "node": ">=20"

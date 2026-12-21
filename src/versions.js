@@ -1,8 +1,8 @@
 // Surface versions: what a feature uses of a contract, whether it still fits a newer one, and the brief
 // `graft migrate` writes for an agent when it doesn't. Works on contracts as JSON, so a saved one will do.
-import { createHash } from "node:crypto";
 import { isCovered } from "./builtins.js";
 import { Sandbox } from "./sandbox.js";
+import { sha256 } from "./sha256.js";
 import { renderShape } from "./shape.js";
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
@@ -123,7 +123,7 @@ function contractFor(host, saved, { from, request }) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const quote = (a) => (/^[\w./:*,-]+$/.test(a) ? a : /'/.test(a) ? JSON.stringify(a) : `'${a}'`);
 
-const hashOf = (source) => `sha256:${createHash("sha256").update(source).digest("hex")}`;
+const hashOf = (source) => `sha256:${sha256(source)}`;
 
 /** The graft try line a request was tried with. */
 export const triedLine = (file, args) => ["graft try", file, ...args].map((a, i) => (i ? quote(a) : a)).join(" ");

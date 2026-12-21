@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import { Sandbox } from "./sandbox.js";
+import { sha256 } from "./sha256.js";
 import {
   BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX, BEFORE_PREFIX,
   clockOf, timeNow, zoneProblem, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
@@ -520,7 +520,7 @@ class Surface {
     for (const record of records) {
       if ([...this.#features].some((f) => f.id === record.id)) continue;
       try {
-        const digest = typeof record.source === "string" ? createHash("sha256").update(record.source).digest("hex") : null;
+        const digest = typeof record.source === "string" ? sha256(record.source) : null;
         if (`sha256:${digest}` !== record.hash) throw new Error("Its saved code doesn't match its hash, so it wasn't run. Install it again from its origin");
         const f = await this.#install(record.source, { user: record.user, grant: record.grant, name: record.name ?? undefined, origin: record.origin ?? undefined, limits: record.limits ?? {} }, record);
         this.#kept.delete(record.id);
@@ -551,7 +551,7 @@ class Surface {
     });
     this.#kept.delete(id);
     if (!feature && gone && !gone.name && typeof gone.source === "string" && typeof this.#store.delete === "function") {
-      await this.#store.delete(JSON.stringify([gone.user, "source", createHash("sha256").update(gone.source).digest("hex")]));
+      await this.#store.delete(JSON.stringify([gone.user, "source", sha256(gone.source)]));
     }
     if (feature) this.#auditUninstall(feature, started);
     else if (gone) {
@@ -645,7 +645,7 @@ class Surface {
       throw new Error(`${name ?? shape?.name ?? "Feature"} ${error.message}`);
     }
 
-    const digest = createHash("sha256").update(source).digest("hex");
+    const digest = sha256(source);
     const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", digest]);
     const hash = `sha256:${digest}`;
     const kept = origin ? clip(origin, 500) : null;
