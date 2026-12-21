@@ -9,17 +9,19 @@ data, ask for an install and run what the user already installed. Installs and a
 from __future__ import annotations
 
 import asyncio
+import atexit
 import base64
 import binascii
 import errno
 import json
 import os
 import re
+import select
 import socket
 import sys
 import threading
 from collections.abc import Awaitable, Callable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -50,8 +52,25 @@ class Response:
     body: bytes = b""
 
 
+ANSWER_MAX = 4 * 1024 * 1024  # the most a developer-mode process may answer with: it cuts its report down first
+# What the developer-mode process gets from this one's environment: enough to run, and the variables named
+# GRAFT_DEV_*, but none of the real app's secrets.
+ENV_KEPT = ("PATH", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "SYSTEMROOT", "PYTHONPATH")
+_running: set = set()  # the developer-mode processes running now, stopped when this one exits
+
+
+@atexit.register
+def _stop_running() -> None:
+    for child in list(_running):
+        try:
+            child.kill()
+        except ProcessLookupError:
+            pass
+
+
 class _DevProcess:
-    """The app's graft.dev.py in a process per call, stopped after `seconds`."""
+    """The app's graft.dev.py in a process per call, stopped after `seconds`, when the caller hangs up (the call is
+    cancelled), or when this process exits."""
 
     def __init__(self, file: Path, seconds: float):
         self.file = file
@@ -62,15 +81,33 @@ class _DevProcess:
         try:
             child = await asyncio.create_subprocess_exec(
                 sys.executable, "-c", _WORKER.format(__package__), str(here.parent), str(self.file),
-                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+                stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+                env={k: v for k, v in os.environ.items() if k in ENV_KEPT or k.startswith("GRAFT_DEV_")})
         except OSError as error:
             raise HostError(f"the developer mode didn't start: {error}") from None
+        _running.add(child)
+
+        async def talk():
+            child.stdin.write(json.dumps({"op": op, "args": args}).encode())
+            await child.stdin.drain()
+            child.stdin.close()
+            out = bytearray()
+            while chunk := await child.stdout.read(65536):
+                out += chunk
+                if len(out) > ANSWER_MAX:
+                    raise GraftError(f"The developer mode answered with over {ANSWER_MAX // 1024 // 1024} MiB, so it "
+                                     "was stopped. Try fewer steps at a time")
+            return bytes(out)
+
         try:
-            out, _ = await asyncio.wait_for(child.communicate(json.dumps({"op": op, "args": args}).encode()), self.seconds)
+            out = await asyncio.wait_for(talk(), self.seconds)
         except (asyncio.TimeoutError, TimeoutError):
             raise GraftError(f"This took over {self.seconds:g} seconds on the sample data, so it was stopped. Try fewer "
                              "steps at a time, and look for a loop that doesn't end") from None
+        except (BrokenPipeError, ConnectionResetError):
+            out = b""
         finally:
+            _running.discard(child)
             if child.returncode is None:
                 child.kill()
                 await child.wait()
@@ -316,13 +353,31 @@ class _Handler(BaseHTTPRequestHandler):
             return await self.server.loop.run_in_executor(self.server.readers, read, most)
 
         try:
-            response = asyncio.run_coroutine_threadsafe(self.server.respond(self.command, headers, body),
-                                                        self.server.loop).result()
-        except ConnectionError:
+            asked = asyncio.run_coroutine_threadsafe(self.server.respond(self.command, headers, body), self.server.loop)
+            while True:
+                try:
+                    response = asked.result(timeout=0.5)
+                    break
+                except TimeoutError:
+                    if self._hung_up():
+                        asked.cancel()  # what it started on the sample data is stopped
+                        return
+        except (ConnectionError, CancelledError):
             return
         except Exception:
             response = Response(500, {})
         self._write(response)
+
+    def _hung_up(self) -> bool:
+        """Whether the caller closed the connection, once its whole body is read."""
+        if self._left:
+            return False
+        try:
+            if not select.select([self.connection], [], [], 0)[0]:
+                return False
+            return self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
 
     def _write(self, response: Response):
         self.send_response_only(response.status)

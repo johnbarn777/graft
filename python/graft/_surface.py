@@ -19,7 +19,7 @@ from ._builtins import (
 )
 from ._describe import render_guide
 from ._extensions import AUDIT_BATCH, EXTENSION_OPTIONS, graft_definition, install_payload, spec_entry
-from ._request import render_live_request
+from ._request import plain, render_live_request
 from ._sandbox import Sandbox
 from ._shape import (
     check_shape, command_input_problem, command_problem, forbidden_key, parse_input, render_shape, validate_shape,
@@ -406,8 +406,10 @@ class Surface:
         try:
             feature = await self._install(request["source"], user=request["user"], grant=request["grant"],
                                           name=request["name"], origin=f"install request {id}", tried=request["tried"])
-        except BaseException:
+        except BaseException as error:
             await self._update_requests(lambda all: {**all, "requests": [*all["requests"], request]})
+            if isinstance(error, Exception):
+                error.args = (plain(str(error)),)
             raise
         older = []
         await self._update_installs(lambda records: older.extend(

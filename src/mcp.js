@@ -91,21 +91,44 @@ function foldCalls(calls) {
   return folded;
 }
 
+/** The most steps one try takes over MCP: each runs on its own, so more of them only make the report longer. */
+export const TRY_STEPS = 50;
+
+const sectionsClipped = (all, shown) => all && Object.fromEntries(Object.entries(all).map(([k, v]) => [k, clipValue(v, shown)]));
+const textClipped = (text, shown) => (typeof text === "string" && text.length > shown ? `${text.slice(0, shown)}… (cut: ${text.length.toLocaleString("en-US")} characters in all)` : text);
+
+/** Over this many characters, a step's value is cut as soon as the step is done, not only once the report is. */
+const KEPT = 256 * 1024;
+
+/**
+ * One step of a report with each result, section, delivery and error over `over` characters cut to `shown`. A
+ * smaller `over` than the default is how try keeps long runs from filling memory.
+ */
+export function clipStep(step, shown = SHOWN, over = shown) {
+  const value = (v) => (over === shown || (JSON.stringify(v)?.length ?? 0) > over ? clipValue(v, shown) : v);
+  const text = (t) => (typeof t === "string" && t.length > over ? textClipped(t, shown) : t);
+  const sections = (all) => all && Object.fromEntries(Object.entries(all).map(([k, v]) => [k, value(v)]));
+  return {
+    ...step,
+    ..."result" in step && { result: value(step.result) },
+    ..."error" in step && { error: text(step.error) },
+    ...step.sections && { sections: sections(step.sections) },
+    ...step.deliveries && { deliveries: step.deliveries.map((d) => ({ ...d, ..."result" in d && { result: value(d.result) }, ..."error" in d && { error: text(d.error) } })) },
+  };
+}
+
+/** How try runs for an MCP client: the most steps, and each step's big values cut as soon as it's done. */
+export const MCP_TRY = { maxSteps: TRY_STEPS, clipStep: (step) => clipStep(step, SHOWN, KEPT) };
+
 /** The report cut to what an agent's MCP client takes: every result, section and delivery clipped, repeated calls folded. */
 export function clipReport(report) {
   const folded = { ...report, ...(report.calls && { calls: foldCalls(report.calls) }) };
   let clipped;
   for (const shown of LESS) {
-    const sections = (all) => all && Object.fromEntries(Object.entries(all).map(([k, v]) => [k, clipValue(v, shown)]));
     clipped = {
       ...folded,
-      steps: report.steps.map((step) => ({
-        ...step,
-        ..."result" in step && { result: clipValue(step.result, shown) },
-        ...step.sections && { sections: sections(step.sections) },
-        ...step.deliveries && { deliveries: step.deliveries.map((d) => ("result" in d ? { ...d, result: clipValue(d.result, shown) } : d)) },
-      })),
-      ...report.sample && { sample: sections(report.sample) },
+      steps: report.steps.map((step) => clipStep(step, shown)),
+      ...report.sample && { sample: sectionsClipped(report.sample, shown) },
     };
     if (JSON.stringify(clipped).length <= REPORT) break;
   }
@@ -268,7 +291,7 @@ function toolList(host, user) {
 
 /** The developer mode of a surface in this process: what try, migrate and request_install need from it. */
 export const localDev = (host, contracts = () => []) => ({
-  try: (code, args) => tryFeature(host, code, args),
+  try: (code, args) => tryFeature(host, code, args, MCP_TRY),
   request: (code, options) => requestOf(host, code, options),
   migrate: async (code, options) => migrationBrief(host, code, { ...options, contracts: await contracts() }),
 });

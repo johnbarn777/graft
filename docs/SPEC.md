@@ -397,6 +397,9 @@ feature a private JSON key-value store.
 - Storage keyed by a source hash SHOULD be deleted on uninstall, because no
   future version can reach it.
 - Operations on one store run one at a time.
+- When the host's store fails, the feature is told only that the app had an
+  internal error in that call. What the store said (a path, a database error)
+  goes to the audit log, never to the feature or the agent.
 - Hosts choose where storage lives. In-memory is allowed but SHOULD be
   documented as lost on restart.
 
@@ -544,7 +547,7 @@ these mistakes, introduced on purpose, fails at least one case:
   it replaces when the install fails; that tries a feature on the real app, or
   tells an agent the host's own errors.
 
-The Python SDK keeps 264 such broken copies as a standing test
+The Python SDK keeps 273 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -673,8 +676,12 @@ The server MUST:
     becomes the start of its JSON text. Either way, the note says how to ask
     for less. If the whole report is still over 10,000 characters as JSON,
     every value is cut to 1,000 instead, and if that isn't enough to 250: each
-    step still shows, with whether it worked. Calls of the same capability in
-    a row, all `ok`, are one entry with `times` and their total `ms`;
+    step still shows, with whether it worked. A step's error is cut the same
+    way, to its first characters and a note of how long it was. Calls of the
+    same capability in a row, all `ok`, are one entry with `times` and their
+    total `ms`. A `try` takes at most 50 steps, and more are refused, naming
+    the limit. A value over 256 KB as JSON is cut as soon as its step is done,
+    so a long run can't fill memory;
   - `migrate` `{ code, from? }`: the migration brief for the feature's code
     (section 12), as text and as `structuredContent`. It changes nothing;
   - `request_install` `{ code, grant?, why? }`: install the feature on a
@@ -1041,8 +1048,12 @@ user:
 - `guide` is the app's `GRAFT.md`, with how to try a feature;
 - `try`, `migrate` and the check in `request_install` run in the developer
   mode. The reference SDKs run each call in a process of its own, which holds
-  none of the real app's state. They stop it after 60 seconds, and run one at
-  a time for each user and two in all. `migrate` finds the version and the
+  none of the real app's state: of the environment it gets only what it needs
+  to run (`PATH`, `HOME`, the temporary folder, the locale and time zone) and
+  the variables named `GRAFT_DEV_*`. They stop it after 60 seconds, when the
+  caller hangs up, and when the server stops, and run one at a time for each
+  user and two in all. The process cuts its answer down itself, and the server
+  reads at most 4 MiB of it. `migrate` finds the version and the
   steps of the user's own installed features and requests;
 - `features` `{}`: the user's running features with their commands and scopes,
   the ones `restore()` kept without running and why, and their install
@@ -1093,8 +1104,17 @@ person's own screen. `approve` and `deny` (section 6) take it too.
 The name, the commands, the reason and the steps are the agent's words. In
 `markdown` each MUST be one line without control characters, with Markdown's
 own characters escaped, and cut to a bounded length, so that none can pass for
-what Graft says or bury it. The code sits in a fence longer than any run of
-backticks in it. This holds for section 10's requests too.
+what Graft says or bury it. Characters that show nothing or reorder text
+(Unicode's format characters) are removed, and ones that only look like a
+space become one. `&` and `@` are escaped, and so are `://` and `www.`, since
+GitHub's Markdown makes links of bare addresses. The code sits in a fence
+longer than any run of backticks in it. This holds for section 10's requests
+too.
+
+The error `approveInstall` gives is one plain line too, since a feature's own
+words can be in it (a load error, an install check's veto).
+`graft serve`'s terminal prints the agent's and the features' words as plain
+lines, and up to 500 characters of a waiting call's input.
 
 ### What the host still has to do
 

@@ -117,7 +117,7 @@ class Serving(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(done["structuredContent"]["result"], {"calls": 1, "pid": os.getpid()})
 
     async def test_a_try_that_takes_too_long_or_whose_process_dies_is_stopped_and_the_app_stays_up(self):
-        python_app(self.folder, 'if os.environ.get("GRAFT_TEST_DIE"): os._exit(3)')
+        python_app(self.folder, 'if os.environ.get("GRAFT_DEV_TEST_DIE"): os._exit(3)')
         respond = graft.endpoint(load_surface(self.folder / "graft.serve.py"), dev=self.folder / "graft.dev.py", dev_seconds=1.5)
 
         async def ask(args):
@@ -138,13 +138,57 @@ class Serving(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(slow["isError"])
         self.assertRegex(slow["content"][0]["text"], r"over 1\.5 seconds.*stopped.*loop")
         self.assertGreater(ticks, 30)
-        os.environ["GRAFT_TEST_DIE"] = "1"
+        os.environ["GRAFT_DEV_TEST_DIE"] = "1"
         try:
             died = await ask({"code": COUNTER, "args": ["go"]})
         finally:
-            del os.environ["GRAFT_TEST_DIE"]
+            del os.environ["GRAFT_DEV_TEST_DIE"]
         self.assertIn("stopped before it answered", died["content"][0]["text"])
         self.assertFalse((await ask({"code": COUNTER, "args": ["go"]}))["isError"])
+
+    async def test_the_dev_mode_gets_none_of_the_apps_environment_stops_on_hang_up_and_cant_flood_the_app(self):
+        pids = self.folder / "pid"
+        python_app(self.folder, 'if os.environ.get("GRAFT_TOKEN") or os.environ.get("DATABASE_URL"): os._exit(3)\n'
+                                'if os.environ.get("GRAFT_DEV_PIDS"): open(os.environ["GRAFT_DEV_PIDS"], "w").write(str(os.getpid()))')
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.update(GRAFT_TOKEN="a-secret-token-of-the-real-app", DATABASE_URL="postgres://real", GRAFT_DEV_PIDS=str(pids))
+        served = await graft.serve(load_surface(self.folder / "graft.serve.py"), dev=self.folder / "graft.dev.py", port=0)
+        self.addAsyncCleanup(served.close)
+        self.assertFalse((await asyncio.to_thread(tool, served.port, "try", {"code": COUNTER, "args": ["go"]}))["isError"])
+        pids.unlink()
+
+        def alive(pid):
+            try:
+                os.kill(pid, 0)
+                return True
+            except OSError:
+                return False
+
+        body = json.dumps(call("try", {"code": "export const commands = { go: async () => { for (;;); } };", "args": ["go"]})).encode()
+        client = socket.create_connection(("127.0.0.1", served.port))
+        client.sendall(b"POST /mcp HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer t-ana\r\nContent-Type: application/json\r\n"
+                       + f"Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        for _ in range(100):
+            if pids.exists() and pids.read_text():
+                break
+            await asyncio.sleep(0.05)
+        pid = int(pids.read_text())
+        self.assertTrue(alive(pid), "the developer mode is running")
+        client.close()
+        for _ in range(60):
+            if not alive(pid):
+                break
+            await asyncio.sleep(0.05)
+        self.assertFalse(alive(pid), "and stopped within 3 seconds of the hang-up")
+        cap = graft._serve.ANSWER_MAX
+        graft._serve.ANSWER_MAX = 100
+        try:
+            flooded = await asyncio.to_thread(tool, served.port, "try", {"code": COUNTER, "args": ["go"]})
+        finally:
+            graft._serve.ANSWER_MAX = cap
+        self.assertTrue(flooded["isError"])
+        self.assertRegex(flooded["content"][0]["text"], r"answered with over .*MiB.*fewer steps")
 
     async def test_the_http_server_survives_odd_requests_and_reads_no_body_before_sign_in_nor_past_the_limit(self):
         python_app(self.folder)

@@ -8,7 +8,7 @@ import {
 import { checkShape, renderShape, commandProblem, commandInputProblem, shapeProblem, forbiddenKey, FORBIDDEN } from "./shape.js";
 import { renderGuide } from "./describe.js";
 import { breakingPart, unfit, usesOf, versionProblem } from "./versions.js";
-import { renderLiveRequest } from "./request.js";
+import { plain, renderLiveRequest } from "./request.js";
 import { EXTENSION_OPTIONS, AUDIT_BATCH, graftDefinition, installPayload } from "./extensions.js";
 
 const DEFAULT_LIMITS = { ms: 5000, memoryMB: 32, calls: 1000 };
@@ -366,6 +366,7 @@ class Surface {
       feature = await this.#install(request.source, { user: request.user, grant: request.grant, name: request.name, origin: `install request ${id}` }, null, request.tried);
     } catch (error) {
       await this.#updateRequests((all) => ({ ...all, requests: [...all.requests, request] }));
+      error.message = plain(error.message);
       throw error;
     }
     let older = [];
@@ -975,7 +976,7 @@ class Surface {
       entry.ok = true;
       return text;
     } catch (error) {
-      const shareable = error instanceof Refusal || error?.constructor === Error;
+      const shareable = (error instanceof Refusal || error?.constructor === Error) && !error.hostOnly;
       entry.error = clip(shareable ? error.message : (error?.stack ?? String(error)), 2000);
       throw new Error(shareable ? clip(error.message, 500) : `${this.name} had an internal error in "${clip(capability, 100)}"`);
     } finally {

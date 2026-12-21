@@ -188,11 +188,14 @@ function sectionsOf(value) {
  * @param {object} host  A surface with devMode.
  * @param {string | null} source  The feature's code, or null to list.
  * @param {string[]} [args]  graft try's arguments after the file.
+ * @param {{ maxSteps?: number, clipStep?: (step: object) => object }} [limits]  For MCP: the most steps taken, and
+ *   how each step is cut down as soon as it's done.
  */
-export async function tryFeature(host, source, args = []) {
+export async function tryFeature(host, source, args = [], { maxSteps = Infinity, clipStep = (step) => step } = {}) {
   const session = await openDevMode(host);
   try {
     const options = parseTryArgs(args, session.actions);
+    if (options.steps.length > maxSteps) throw new Error(`try takes up to ${maxSteps} steps at a time, and this had ${options.steps.length}. Split them across several calls`);
     const { surface: s, user } = session;
     const sample = async () => (session.show ? sectionsOf(await session.show()) : null);
     if (source == null) {
@@ -221,6 +224,12 @@ export async function tryFeature(host, source, args = []) {
     const fail = () => (report.ok = false);
 
     for (const step of options.steps) {
+      const from = report.steps.length;
+      await runStep(step);
+      for (let i = from; i < report.steps.length; i++) report.steps[i] = clipStep(report.steps[i]);
+    }
+
+    async function runStep(step) {
       if (step.step === "run") {
         for (let round = 0; ; round++) {
           const done = { step: "run", command: step.command, input: step.input };

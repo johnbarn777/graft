@@ -94,6 +94,15 @@ export function timeNow(date = new Date(), zone = null) {
   return { at: payload.at, day: payload.day, month: payload.month, hour: payload.hour, timeZone: payload.timeZone };
 }
 
+/** A call into the host's store: what goes wrong there (a path, a database error) is the host's to read, not the feature's. */
+async function hosts(fn) {
+  try {
+    return await fn();
+  } catch (error) {
+    throw Object.assign(new Error(String(error?.message ?? error), { cause: error }), { hostOnly: true });
+  }
+}
+
 /** Per-feature key-value storage over a host-provided store with get(key) and set(key, text). */
 export function createStorage(store) {
   const locks = new Map();
@@ -102,7 +111,7 @@ export function createStorage(store) {
       if ("key" in input && (!KEY.test(input.key) || NO_KEYS.has(input.key))) {
         fail(`${op}: keys are 1–200 letters, digits, or . _ : -`);
       }
-      const raw = await store.get(namespace);
+      const raw = await hosts(() => store.get(namespace));
       let saved = {};
       try {
         saved = raw ? JSON.parse(raw) : {};
@@ -116,7 +125,7 @@ export function createStorage(store) {
       if (op === "storage.set") data[input.key] = input.value;
       const text = JSON.stringify(data);
       if (Buffer.byteLength(text) > STORAGE_MAX_BYTES) fail(`storage.set: this feature's storage would exceed ${STORAGE_MAX_BYTES / 1024} KB`);
-      await store.set(namespace, text);
+      await hosts(() => store.set(namespace, text));
       return { ok: true };
     });
     const tail = run.catch(() => {});

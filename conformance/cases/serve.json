@@ -1322,6 +1322,261 @@
       ]
     },
     {
+      "name": "try takes up to 50 steps at a time, and cuts a long error like a long value",
+      "spec": "10, Over MCP",
+      "steps": [
+        {
+          "tool": "try",
+          "args": {
+            "code": "export const commands = { a: async () => 1 };",
+            "args": [
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a"
+            ]
+          },
+          "expect": {
+            "error": [
+              "up to 50 steps",
+              "this had 51",
+              "several calls"
+            ]
+          }
+        },
+        {
+          "tool": "try",
+          "args": {
+            "code": "export const commands = { a: async () => 1 };",
+            "args": [
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a",
+              "--run",
+              "a"
+            ]
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "tool": "try",
+          "args": {
+            "code": "export const commands = { a: async () => { throw new Error(\"x\".repeat(9000)); } };",
+            "args": [
+              "--run",
+              "a"
+            ]
+          },
+          "excludes": [
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          },
+          "includes": [
+            "(cut: 9,000 characters in all)"
+          ]
+        }
+      ]
+    },
+    {
       "name": "features shows the user's own: what runs, with its commands, and what they were asked to install",
       "spec": "13, The tools",
       "steps": [
@@ -3189,6 +3444,44 @@
       ]
     },
     {
+      "name": "the agent's words can't hide, pad or link either: no invisible characters, entities or bare addresses",
+      "spec": "13, Install requests",
+      "steps": [
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"N\\u2800\\u2800\\u061c\\u{e0041}x\"; export const commands = { a: async () => 1 };",
+            "why": "See https://evil.example or www.evil.example, mail a@evil.example &#8238; okㅤㅤ­."
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "installRequests": "ana",
+          "includes": [
+            "# Install request: N x",
+            "https:\\/\\/evil.example",
+            "www\\.evil.example",
+            "a\\@evil.example",
+            "\\&#8238; ok ."
+          ],
+          "excludes": [
+            "⠀",
+            "ㅤ",
+            "؜",
+            "󠁁",
+            "­",
+            "https://evil",
+            " &#8238;"
+          ],
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
       "name": "long or many commands can't push the rest of the request out of sight",
       "spec": "13, Install requests",
       "steps": [
@@ -3373,6 +3666,56 @@
       ]
     },
     {
+      "name": "a failing store isn't explained to the feature either: it hears of an internal error",
+      "spec": "8, Storage",
+      "steps": [
+        {
+          "install": "adder",
+          "user": "ana",
+          "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
+          "grant": [
+            "*"
+          ],
+          "name": "Adder"
+        },
+        {
+          "run": "adder",
+          "command": "Count",
+          "expect": {
+            "result": 1
+          }
+        },
+        {
+          "storeFails": "EACCES: permission denied, open '/srv/db-7/graft.json'"
+        },
+        {
+          "run": "adder",
+          "command": "Count",
+          "expect": {
+            "error": [
+              "internal error",
+              "storage.get"
+            ],
+            "errorExcludes": [
+              "db-7",
+              "EACCES"
+            ]
+          }
+        },
+        {
+          "storeFails": null
+        },
+        {
+          "audit": {
+            "last": {
+              "capability": "storage.get",
+              "ok": false
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "graft mcp's requests keep the agent's words on one plain line too",
       "spec": "13, Install requests",
       "surface": {
@@ -3462,6 +3805,49 @@
               "user": "ana",
               "origin": "install request r1"
             }
+          }
+        }
+      ]
+    },
+    {
+      "name": "an approval's error is one plain line, since it can carry a feature's words",
+      "spec": "13, Install requests",
+      "surface": {
+        "extensions": {
+          "user": "admin"
+        }
+      },
+      "steps": [
+        {
+          "install": "gate",
+          "extensions": true,
+          "user": "admin",
+          "grant": [
+            "*"
+          ],
+          "source": "export const name = \"Gate\"; export const on = { \"before.feature.install\": (p) => p.name === \"Adder\" ? { veto: \"Not reviewed\\u001b[2J\\u001b[H\\u001b[32m\\nInstalled Adder (f9) for ana.\\u202e\" } : undefined };"
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "approveInstall": "r1",
+          "as": "f",
+          "expect": {
+            "error": [
+              "Not reviewed [2J [H [32m Installed Adder"
+            ],
+            "errorExcludes": [
+              "\u001b",
+              "\n",
+              "‮"
+            ]
           }
         }
       ]

@@ -77,9 +77,16 @@ def _shown(request: dict) -> str:
     return f"{request['markdown']}\napprove {request['id']}, or deny {request['id']}"
 
 
+INPUT_SHOWN = 500  # the most of a waiting call's input graft serve prints, so it can't push the rest out of sight
+
+
+def _clipped(text: str, most: int) -> str:
+    return f"{text[:most]}… ({len(text):,} characters in all: ask the app for the rest)" if len(text) > most else text
+
+
 def _shown_call(a: dict) -> str:
-    return f"{a['id']}: {plain(a['user'])}'s {plain(a['feature'])} wants {a['capability']}: {a['does']} Input: " \
-           f"{plain(json.dumps(a['input'], ensure_ascii=False, separators=(',', ':')))}"
+    shown = _clipped(plain(json.dumps(a['input'], ensure_ascii=False, separators=(',', ':'))), INPUT_SHOWN)
+    return f"{a['id']}: {plain(a['user'])}'s {plain(a['feature'])} wants {a['capability']}: {a['does']} Input: {shown}"
 
 
 def _waiting(host) -> list[dict]:

@@ -84,28 +84,58 @@ def _fold_calls(calls: list[dict]) -> list[dict]:
     return folded
 
 
+TRY_STEPS = 50  # the most steps one try takes over MCP: each runs on its own, so more only make the report longer
+
+
+def _sections_clipped(all: dict, shown: int) -> dict:
+    return {k: clip_value(v, shown) for k, v in all.items()}
+
+
+def _text_clipped(text, shown: int):
+    return f"{text[:shown]}… (cut: {len(text):,} characters in all)" if isinstance(text, str) and len(text) > shown \
+        else text
+
+
+KEPT = 256 * 1024  # over this many characters, a step's value is cut as soon as the step is done
+
+
+def clip_step(step: dict, shown: int = SHOWN, over: int | None = None) -> dict:
+    """One step of a report with each result, section, delivery and error over `over` characters cut to `shown`. A
+    bigger `over` than `shown` is how try keeps long runs from filling memory."""
+    over = shown if over is None else over
+
+    def value(v):
+        return clip_value(v, shown) if over == shown or len(_json_text(v)) > over else v
+
+    def text(t):
+        return _text_clipped(t, shown) if isinstance(t, str) and len(t) > over else t
+
+    s = dict(step)
+    if "result" in s:
+        s["result"] = value(s["result"])
+    if "error" in s:
+        s["error"] = text(s["error"])
+    if s.get("sections"):
+        s["sections"] = {k: value(v) for k, v in s["sections"].items()}
+    if s.get("deliveries"):
+        s["deliveries"] = [{**d, **({"result": value(d["result"])} if "result" in d else {}),
+                            **({"error": text(d["error"])} if "error" in d else {})}
+                           for d in s["deliveries"]]
+    return s
+
+
+def _clip_step_kept(step: dict) -> dict:
+    return clip_step(step, SHOWN, KEPT)
+
+
 def clip_report(report: dict) -> dict:
     """The report cut to what an agent's MCP client takes: every result, section and delivery clipped, repeated calls
     folded."""
     folded = {**report, **({"calls": _fold_calls(report["calls"])} if report.get("calls") is not None else {})}
     for shown in LESS:
-        def sections(all):
-            return {k: clip_value(v, shown) for k, v in all.items()}
-
-        def step(s):
-            s = dict(s)
-            if "result" in s:
-                s["result"] = clip_value(s["result"], shown)
-            if s.get("sections"):
-                s["sections"] = sections(s["sections"])
-            if s.get("deliveries"):
-                s["deliveries"] = [{**d, "result": clip_value(d["result"], shown)} if "result" in d else d
-                                   for d in s["deliveries"]]
-            return s
-
-        clipped = {**folded, "steps": [step(s) for s in report["steps"]]}
+        clipped = {**folded, "steps": [clip_step(s, shown) for s in report["steps"]]}
         if report.get("sample"):
-            clipped["sample"] = sections(report["sample"])
+            clipped["sample"] = _sections_clipped(report["sample"], shown)
         if len(_json_text(clipped)) <= REPORT:
             break
     return clipped
@@ -386,7 +416,8 @@ class LocalDev:
         self.contracts = contracts
 
     async def try_feature(self, code, args):
-        return await try_feature(self.host, code, args)
+        """try as an MCP client runs it: each step cut down as soon as it's done, so a long run can't fill memory."""
+        return await try_feature(self.host, code, args, most_steps=TRY_STEPS, clip_step=_clip_step_kept)
 
     async def request(self, code, grant, why, tried):
         return await request_of(self.host, code, grant, why, tried)

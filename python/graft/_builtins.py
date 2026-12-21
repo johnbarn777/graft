@@ -178,6 +178,17 @@ def to_json(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
+class _StoreFailed(Exception):
+    """The host's store failed: what it said (a path, a database error) is the host's to read, not the feature's."""
+
+
+async def _hosts(call):
+    try:
+        return await call
+    except Exception as error:
+        raise _StoreFailed(str(error)) from error
+
+
 class Storage:
     """Per-feature key-value storage. One operation at a time per feature, so each is atomic."""
 
@@ -199,7 +210,7 @@ class Storage:
     async def _run(self, namespace, op, value):
         if "key" in value and (not _KEY.fullmatch(value["key"]) or value["key"] in _NO_KEYS):
             raise Refusal(f"{op}: keys are 1–200 letters, digits, or . _ : -")
-        raw = await self.store.get(namespace)
+        raw = await _hosts(self.store.get(namespace))
         try:
             data = json.loads(raw) if raw else {}
             if not isinstance(data, dict):
@@ -217,7 +228,7 @@ class Storage:
         text = to_json(data)
         if len(text.encode("utf-8")) > STORAGE_MAX_BYTES:
             raise Refusal(f"storage.set: this feature's storage would exceed {STORAGE_MAX_BYTES // 1024} KB")
-        await self.store.set(namespace, text)
+        await _hosts(self.store.set(namespace, text))
         return {"ok": True}
 
 

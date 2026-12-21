@@ -6,6 +6,7 @@
 // sample data, ask for an install and run what the user already installed. Installs and approvals are answered on
 // the surface (approveInstall, approve), which nothing here calls.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { fork } from "node:child_process";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
@@ -25,19 +26,65 @@ const WORKER = fileURLToPath(new URL("./devworker.js", import.meta.url));
 
 const isSurface = (v) => typeof v?.install === "function" && typeof v?.describe === "function";
 
-/** The app's graft.dev.js in a process per call, at most DEV_AT_ONCE at a time and one for each user, stopped after `ms`. */
+/** The most a developer-mode process may answer with, in bytes: it cuts its report down, so this is far more than enough. */
+const ANSWER_MAX = 4 * 1024 * 1024;
+
+/**
+ * What the developer-mode process gets from this one's environment: enough to run, and the variables named
+ * GRAFT_DEV_*, but none of the real app's secrets.
+ */
+const ENV_KEPT = ["PATH", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "TZ", "SYSTEMROOT", "NODE_PATH"];
+const devEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => ENV_KEPT.includes(k) || k.startsWith("GRAFT_DEV_")));
+
+/** The developer-mode processes running now, stopped when this one exits. */
+const running = new Set();
+let stopsOnExit = false;
+
+/**
+ * The app's graft.dev.js in a process per call, at most DEV_AT_ONCE at a time and one for each user, stopped after
+ * `ms`, when the caller hangs up (`signal`), or when this process exits.
+ */
 function devProcess(file, ms) {
-  const run = (op, ...args) => new Promise((done, fail) => {
-    const child = fork(WORKER, [file], { stdio: ["ignore", "ignore", "inherit", "ipc"], execArgv: [] });
+  if (!stopsOnExit) {
+    stopsOnExit = true;
+    process.once("exit", () => running.forEach((child) => child.kill("SIGKILL")));
+  }
+  const run = (op, signal, ...args) => new Promise((done, fail) => {
+    if (signal?.aborted) return fail(new Error("The caller hung up before this started, so it didn't run"));
+    const child = fork(WORKER, [file], { stdio: ["ignore", "ignore", "inherit", "ipc", "pipe"], execArgv: [], env: devEnv() });
+    running.add(child);
+    const chunks = [];
+    let size = 0;
+    let settled = false;
     const stop = (act, value) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", hungUp);
+      running.delete(child);
       child.kill("SIGKILL");
       act(value);
     };
+    const hungUp = () => stop(fail, new Error("The caller hung up, so this was stopped"));
+    signal?.addEventListener("abort", hungUp);
     const timer = setTimeout(() => stop(fail, new Error(`This took over ${ms / 1000} seconds on the sample data, so it was stopped. Try fewer steps at a time, and look for a loop that doesn't end`)), ms);
-    child.once("message", ({ value, error, hostOnly }) => (error === undefined ? stop(done, value) : stop(fail, hostOnly ? hostError(error) : new Error(error))));
+    child.stdio[4].on("data", (chunk) => {
+      size += chunk.length;
+      if (size > ANSWER_MAX) stop(fail, new Error(`The developer mode answered with over ${ANSWER_MAX / 1024 / 1024} MiB, so it was stopped. Try fewer steps at a time`));
+      else chunks.push(chunk);
+    });
     child.on("error", (error) => stop(fail, hostError(`the developer mode didn't start: ${error.message}`)));
-    child.once("exit", () => stop(fail, new Error("The developer mode stopped before it answered. Try it again, with less at a time")));
+    child.once("close", () => {
+      let answer;
+      try {
+        answer = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      } catch {
+        return stop(fail, new Error("The developer mode stopped before it answered. Try it again, with less at a time"));
+      }
+      const { value, error, hostOnly } = answer;
+      if (error === undefined) stop(done, value);
+      else stop(fail, hostOnly ? hostError(error) : new Error(error));
+    });
     child.send({ op, args }, () => {});
   });
   return { try: (...a) => run("try", ...a), request: (...a) => run("request", ...a), migrate: (...a) => run("migrate", ...a) };
@@ -71,9 +118,10 @@ function mismatch(headers, message) {
 
 /**
  * A surface's MCP endpoint, to mount in your own web server: an async function that takes
- * `{ method, headers, body }` and returns `{ status, headers, body }`. `body` is the request's text or bytes, or a
- * function `(max) => Promise` of them, called only once the caller is signed in, which resolves to null when there
- * are more than `max` bytes.
+ * `{ method, headers, body, signal? }` and returns `{ status, headers, body }`. `body` is the request's text or bytes,
+ * or a function `(max) => Promise` of them, called only once the caller is signed in, which resolves to null when
+ * there are more than `max` bytes. `signal`, an AbortSignal, says the caller hung up: what it started on the sample
+ * data is stopped.
  *
  * @param {object} s  The real app's surface, with `authenticate`.
  * @param {{ dev: string | object, contracts?: () => object[], onRequest?: (request: object) => any }} options
@@ -90,7 +138,9 @@ export function endpoint(s, { dev, contracts, onRequest, devMs = DEV_MS } = {}) 
   if (typeof dev !== "string" && !isSurface(dev)) {
     throw new Error(`${s.name} can't be served without its developer mode, where agents try features on sample data. Pass its graft.dev.js: { dev: "graft.dev.js" }`);
   }
-  const tools = typeof dev === "string" ? devProcess(resolve(dev), devMs) : localDev(dev, contracts);
+  const local = typeof dev === "string" ? null : localDev(dev, contracts);
+  const tools = local ? { try: (signal, ...a) => local.try(...a), request: (signal, ...a) => local.request(...a), migrate: (signal, ...a) => local.migrate(...a) } : devProcess(resolve(dev), devMs);
+  const hangUps = new AsyncLocalStorage();
   const everyone = limiter(DEV_AT_ONCE);
   const people = new Map();
 
@@ -99,7 +149,10 @@ export function endpoint(s, { dev, contracts, onRequest, devMs = DEV_MS } = {}) 
     if (person) people.delete(user);
     else {
       const oneAtATime = limiter(1);
-      const queued = (op) => (...args) => oneAtATime(() => everyone(() => tools[op](...args)));
+      const queued = (op) => (...args) => {
+        const signal = hangUps.getStore();
+        return oneAtATime(() => everyone(() => tools[op](signal, ...args)));
+      };
       person = { active: 0, server: mcpServer(s, { user, dev: { try: queued("try"), request: queued("request"), migrate: queued("migrate") }, save: tell }) };
     }
     people.set(user, person);
@@ -135,7 +188,7 @@ export function endpoint(s, { dev, contracts, onRequest, devMs = DEV_MS } = {}) 
   });
   const refuse = (status, message, extra) => answer(status, { jsonrpc: "2.0", id: null, error: { code: -32000, message } }, extra);
 
-  return async function respond({ method, headers: given, body }) {
+  return async function respond({ method, headers: given, body, signal }) {
     if (method !== "POST") return refuse(405, "Send one JSON-RPC message in a POST. This endpoint has no streams or sessions", { allow: "POST" });
     const headers = plainHeaders(given);
     if (headers.origin !== undefined) return refuse(403, "Requests from web pages aren't served here: they carry an Origin header. Connect from an MCP client");
@@ -165,7 +218,7 @@ export function endpoint(s, { dev, contracts, onRequest, devMs = DEV_MS } = {}) 
       }
       const wrong = mismatch(headers, message);
       if (wrong) return answer(400, wrong);
-      const response = await person.server.handle(text);
+      const response = await hangUps.run(signal, () => person.server.handle(text));
       if (!response) return answer(202);
       const stateless = STATELESS_VERSIONS.includes(headers["mcp-protocol-version"]);
       const status = { [-32700]: 400, [-32600]: 400, [-32022]: 400, [-32601]: stateless ? 404 : 200 }[response.error?.code] ?? 200;
@@ -199,11 +252,13 @@ async function read(request, max) {
  */
 export async function serve(s, { port = 8484, listen = "127.0.0.1", ...options } = {}) {
   const respond = endpoint(s, options);
-  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000, maxHeaderSize: 16 * 1024 }, async (request, response) => {
+  const server = createServer({ requestTimeout: 30_000, headersTimeout: 10_000, connectionsCheckingInterval: 1000, maxHeaderSize: 16 * 1024 }, async (request, response) => {
     let answer;
     if (request.url.split("?")[0] !== "/mcp") answer = { status: 404, headers: { "content-type": "text/plain" }, body: "This server answers at /mcp\n" };
     else {
-      answer = await respond({ method: request.method, headers: request.headers, body: (max) => read(request, max) })
+      const hangUp = new AbortController();
+      response.once("close", () => response.writableFinished || hangUp.abort());
+      answer = await respond({ method: request.method, headers: request.headers, body: (max) => read(request, max), signal: hangUp.signal })
         .catch(() => ({ status: 500, headers: {}, body: "" }));
     }
     if (response.destroyed) return;

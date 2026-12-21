@@ -7,13 +7,22 @@ import { triedLine } from "./versions.js";
 /** The most commands a request lists by name, so that none push the rest of it out of sight. */
 const COMMANDS = 50;
 
-/** The agent's words on one line, without control characters or the ones that reorder text. */
-export const plain = (text) => String(text).toWellFormed().replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "").trim();
+/** Characters that show nothing or reorder text: Unicode's format characters, and marks that join or hide others. */
+const HIDDEN = /[\u00ad\u034f\u061c\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+
+/** Characters that look like a space but aren't one, so they could pad a line out to look like several. */
+const BLANK = /[\u115f\u1160\u2800\u3164\uffa0]/g;
+
+/** The agent's words on one line, without control characters, the ones that reorder text, or ones that show nothing. */
+export const plain = (text) => String(text).toWellFormed().replace(HIDDEN, "").replace(BLANK, " ").replace(/[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
 
 const clip = (text, max) => (text.length > max ? text.slice(0, max) + "…" : text);
 
-/** The same for Markdown, up to `max` characters: shown as written, never as a link, an image, HTML or code. */
-const words = (text, max = 100) => clip(plain(text), max).replace(/[\\`[<]/g, "\\$&");
+/**
+ * The same for Markdown, up to `max` characters: shown as written, never as a link, an image, HTML, an entity or
+ * code. Bare addresses are escaped too, since GitHub's Markdown makes links of them.
+ */
+const words = (text, max = 100) => clip(plain(text), max).replace(/[\\`[<&@]/g, "\\$&").replace(/:\/\//g, ":\\/\\/").replace(/\b(www)\./gi, "$1\\.");
 
 /** A line of code for Markdown, in a fence longer than any run of backticks in it. */
 function code(text) {

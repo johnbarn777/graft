@@ -217,13 +217,17 @@ def _sections_of(value) -> tuple[bool, dict]:
     return True, {} if value is None else {"Result": value}
 
 
-async def try_feature(host, source: str | None, args=()) -> dict:
+async def try_feature(host, source: str | None, args=(), *, most_steps=None, clip_step=None) -> dict:
     """Try a feature in the host's developer mode. Returns the report; raises (naming the fix) only when the
     arguments are wrong or the host has no working developer mode. With no source, lists the host's steps and
-    sample data."""
+    sample data. For MCP, `most_steps` is the most steps taken, and `clip_step` cuts each step down as soon as it's
+    done."""
     session = await open_dev_mode(host)
     try:
         options = parse_try_args(args, session["actions"])
+        if most_steps is not None and len(options["steps"]) > most_steps:
+            raise GraftError(f"try takes up to {most_steps} steps at a time, and this had {len(options['steps'])}. "
+                             "Split them across several calls")
         s, user = session["surface"], session["user"]
 
         async def sample():
@@ -258,6 +262,7 @@ async def try_feature(host, source: str | None, args=()) -> dict:
         steps = report["steps"]
         for step in options["steps"]:
             kind = step["step"]
+            before = len(steps)
             if kind == "run":
                 for round in range(MAX_ROUNDS + 1):
                     done = {"step": "run", "command": step["command"], "input": step["input"]}
@@ -319,6 +324,8 @@ async def try_feature(host, source: str | None, args=()) -> dict:
                     steps.append({**done, "ok": False, "error": str(error)})
             if kind != "run" and not steps[-1]["ok"]:
                 report["ok"] = False
+            if clip_step:
+                steps[before:] = [clip_step(s) for s in steps[before:]]
 
         report["waiting"] = [{"capability": a["capability"], "input": a["input"]} for a in waiting()]
         shown = await sample()

@@ -43,8 +43,12 @@ const SERVE_HELP = `Type here to answer for the app's users:
   approve <id>    say yes to one, like approve r1 or approve a1
   deny <id>       say no`;
 
+/** The most of a waiting call's input graft serve prints, so it can't push the rest out of sight. */
+const INPUT_SHOWN = 500;
+const clipped = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length.toLocaleString("en-US")} characters in all: ask the app for the rest)` : text);
+
 /** A call waiting for a person's yes, as graft serve shows it. */
-const shownCall = (a) => `${a.id}: ${plain(a.user)}'s ${plain(a.feature)} wants ${a.capability}: ${a.does} Input: ${plain(JSON.stringify(a.input))}`;
+const shownCall = (a) => `${a.id}: ${plain(a.user)}'s ${plain(a.feature)} wants ${a.capability}: ${a.does} Input: ${clipped(plain(JSON.stringify(a.input)), INPUT_SHOWN)}`;
 
 /** Print each call that starts waiting for a person's yes, whether an agent, an event or a schedule made it. Returns how to stop. */
 function announceCalls(host) {
@@ -172,7 +176,7 @@ async function main(argv) {
     const quiet = announceCalls(host);
     const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
     let queue = Promise.resolve();
-    lines.on("line", (line) => (queue = queue.then(() => answerTyped(host, line)).then((text) => text && console.log(text), (error) => console.log(error.message))));
+    lines.on("line", (line) => (queue = queue.then(() => answerTyped(host, line)).then((text) => text && console.log(text), (error) => console.log(plain(error.message)))));
     await new Promise((done) => ["SIGINT", "SIGTERM"].forEach((signal) => process.once(signal, done)));
     quiet();
     await served.close();

@@ -17,12 +17,12 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 398 tests, 334 of them conformance cases |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 334 of 334; `python -m unittest discover -s python/tests`: 41 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 403 tests, 338 of them conformance cases |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 338 of 338; `python -m unittest discover -s python/tests`: 42 tests |
 | Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
-| Conformance suite | 334 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 334, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: 350 of 350 for Node (ad hoc), 264 of 264 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 338 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 338, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 273 of 273 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check; two features moved across a breaking surface version by fresh agents, from `graft migrate`'s brief; one feature built, approved and run on a served budget by an agent with only a URL and a token (#8598) | `node examples/actual-budget/verify.js`: 25 of 25 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
-| Security reviews | Three independent reviews, and one of `graft serve` by the session that built it (5 findings fixed, phase 9b): v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
+| Security reviews | Four independent reviews, the last of `graft serve` after its builder's own (5 findings fixed, phase 9b): `graft serve`'s found 5 real ones and no sign-in bypass (see 9b), v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
 
 Commits so far, oldest first:
@@ -823,9 +823,33 @@ found is fixed in both SDKs, each with a case and a broken copy:
   on the served budget. Sam was played by the session that built this.
   RESULTS.md has the run, and `verify.js` replays it.
 - *Every case fails against a broken copy, in both SDKs:* `cases/serve.json`
-  (51), with 82 broken Node copies and 81 Python ones.
+  (55 now), with 90 broken Node copies and 90 Python ones.
 - *The security review finds nothing open:* the five findings above are
-  fixed. An independent reviewer hasn't looked, as the earlier reviews did.
+  fixed, and so are the five real ones of the independent review below.
+
+**The independent review (2026-12-21)**, by a reviewer that hadn't built
+it, against the same threat model, found no way to sign in without a token,
+reach another user's features, requests or approvals, or approve anything as
+an agent. It found five real problems, each reproduced before it was fixed,
+in both SDKs, with a case or a test that fails on a broken copy:
+
+| Found | Fix |
+| --- | --- |
+| One signed-in `try` could crash the real app: 100 steps of a 4 MB result made the app's process hold 1.4 GB (Node) or 1.75 GB (Python) and stall 2 s, and died at a 300 MB heap. The child sent everything; the parent clipped it | At most 50 steps; a step's big values cut as it finishes, the report cut in the child, and the parent reads at most 4 MiB of the answer. The same run now peaks at 65 MB |
+| A feature's error reached `graft serve`'s terminal with its escape codes (Node), so it could clear the screen and print a fake "Installed" or approval prompt | The terminal prints it as a plain line, as Python did; `approveInstall`'s error is one plain line in both, for hosts' UIs |
+| A store failure reached the agent through `run` (`EACCES … /srv/private/…`): storage passed the store's own error to the feature | Store failures in storage are the host's: the feature hears of an internal error, the audit log has the rest |
+| A `try` kept running for the full 60 s after its caller hung up, holding one of the two slots | The child is stopped on hang-up (`endpoint()` takes a `signal`), and when the server exits; a queued call whose caller left doesn't run |
+| Invisible and blank-looking characters (U+061C, U+2800, U+3164, tag characters) survived `plain()`, so an agent could pad its reason into lines that look like Graft's; `&` entities and bare URLs could render as text or links in a host's Markdown | Removed or made spaces; `&`, `@`, `://` and `www.` escaped; a waiting call's input printed to 500 characters |
+
+It also found the child got the server's whole environment, so a token in
+it, like the example's `GRAFT_TOKEN`, was within reach of a sandbox escape.
+The child now gets only what it needs to run and `GRAFT_DEV_*`. Node checks
+header and request timeouts every second instead of every 30.
+
+Left as they were: approval ids start again at `a1` after a restart, so a
+host page left open could name a different call by an old id. `approve`
+takes the person answering, so it can only be one of theirs. It predates 9b,
+and waits on a decision in section 7.
 
 **What the proof taught us:** a guide is an MCP result like any other. At
 17,471 characters Claude Code refused it, and the first agent worked blind.
@@ -861,7 +885,7 @@ order above, this is newer.
 | Record a hash and origin per install, also in audit entries | Done: `cases/provenance.json` (6) | An audit entry says which code ran |
 | Human approval for single writes (capabilities marked read, write, destructive) | Done: `effect`, `approve`, `approvals()`, `cases/approvals.json` (16); Actual's merges need a yes | The call fails with "waiting for approval" and succeeds on retry. It never waits inside a run |
 | `graft try` never touches real data | Done in phase 7: it runs only on the surface `devMode` returns; `cases/devmode.json` | The shared runner only uses sample data |
-| MCP server for a surface | Done (developer mode): `graft mcp`, `cases/mcp.json` (15). Serving the real app: `graft serve` (phase 9b), `cases/serve.json` (51) | An agent can read the guide, try and request install; a person approves grants |
+| MCP server for a surface | Done (developer mode): `graft mcp`, `cases/mcp.json` (15). Serving the real app: `graft serve` (phase 9b), `cases/serve.json` (55) | An agent can read the guide, try and request install; a person approves grants |
 | Surface generator from code, OpenAPI or MCP | New, before phase 11 | A generated Actual surface is compared with the hand-written one |
 | Sharing: `inspect`, install from Git at a commit, update, roll back | Phase 11, before the registry | A second user installs a shared feature with their own grants |
 | Second host | Phase 11: try the ADOPTION.md shortlist (Ghostfolio next) before Excalidraw | One feature built from GRAFT.md alone |
@@ -958,3 +982,7 @@ order above, this is newer.
 - Whether and when to show Actual's maintainers the proof of concept.
 - Package names on npm and PyPI (`graft` is likely taken; `graft-sdk` is used
   locally for both, in `package.json` and `python/pyproject.toml`).
+- Whether approval ids should never be used again after a restart, as install
+  request ids aren't. Today they start again at `a1`, which only matters to a
+  host page left open across a restart. Doing it means keeping a counter in
+  the host's store.

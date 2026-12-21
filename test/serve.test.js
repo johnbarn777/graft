@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
@@ -54,7 +54,7 @@ test("served over HTTP, try runs in another process than the app, and a run in t
 });
 
 test("a try that takes too long, or whose process dies, is stopped and says what to do, and the app stays up", async () => {
-  const dir = app({ dev: 'if (process.env.GRAFT_TEST_DIE) process.exit(3);' });
+  const dir = app({ dev: 'if (process.env.GRAFT_DEV_TEST_DIE) process.exit(3);' });
   const s = await load(dir);
   const respond = endpoint(s, { dev: join(dir, "graft.dev.js"), devMs: 1500 });
   const ask = async (name, args) => JSON.parse((await respond({ method: "POST", headers: { authorization: "Bearer t-ana", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) })).body).result;
@@ -66,13 +66,59 @@ test("a try that takes too long, or whose process dies, is stopped and says what
     assert.equal(slow.isError, true);
     assert.match(slow.content[0].text, /over 1\.5 seconds.*stopped.*loop/);
     assert.ok(ticks > 30, `the app kept running meanwhile (${ticks})`);
-    process.env.GRAFT_TEST_DIE = "1";
+    process.env.GRAFT_DEV_TEST_DIE = "1";
     const died = await ask("try", { code: COUNTER, args: ["go"] });
-    delete process.env.GRAFT_TEST_DIE;
+    delete process.env.GRAFT_DEV_TEST_DIE;
     assert.match(died.content[0].text, /stopped before it answered/);
     assert.equal((await ask("try", { code: COUNTER, args: ["go"] })).isError, false);
   } finally {
-    delete process.env.GRAFT_TEST_DIE;
+    delete process.env.GRAFT_DEV_TEST_DIE;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the developer mode gets none of the app's environment, stops when the caller hangs up, and can't flood the app", async () => {
+  const dir = app({ dev: `import { writeFileSync, writeSync } from "node:fs";
+if (process.env.GRAFT_TOKEN || process.env.DATABASE_URL) process.exit(3);
+if (process.env.GRAFT_DEV_PIDS) writeFileSync(process.env.GRAFT_DEV_PIDS, String(process.pid));
+if (process.env.GRAFT_DEV_FLOOD) writeSync(4, "x".repeat(5 * 1024 * 1024));` });
+  const pids = join(dir, "pid");
+  const saved = { ...process.env };
+  Object.assign(process.env, { GRAFT_TOKEN: "a-secret-token-of-the-real-app", DATABASE_URL: "postgres://real", GRAFT_DEV_PIDS: pids });
+  const served = await serve(await load(dir), { dev: join(dir, "graft.dev.js"), port: 0 });
+  const alive = (pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  try {
+    assert.equal((await tool(served.url, "try", { code: COUNTER, args: ["go"] })).isError, false);
+    rmSync(pids, { force: true });
+    const hangUp = new AbortController();
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "try", arguments: { code: "export const commands = { go: async () => { for (;;); } };", args: ["go"] } } });
+    const asked = fetch(served.url, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer t-ana" }, body, signal: hangUp.signal }).catch(() => "hung up");
+    let pid;
+    for (let i = 0; i < 100 && !pid; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      try {
+        pid = +readFileSync(pids, "utf8");
+      } catch {}
+    }
+    assert.ok(alive(pid), "the developer mode is running");
+    hangUp.abort();
+    assert.equal(await asked, "hung up");
+    for (let i = 0; i < 60 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(alive(pid), false, "and stopped within 3 seconds of the hang-up");
+    process.env.GRAFT_DEV_FLOOD = "1";
+    const flooded = await tool(served.url, "try", { code: COUNTER, args: ["go"] });
+    assert.equal(flooded.isError, true);
+    assert.match(flooded.content[0].text, /over 4 MiB.*fewer steps/);
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+    await served.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -12,13 +12,18 @@ from ._versions import tried_line
 
 COMMANDS = 50  # the most a request lists by name, so that none push the rest of it out of sight
 _SPACE = re.compile("[\\s\u0000-\u001f\u007f-\u009f\u2028\u2029\ufeff]+")
-_HIDDEN = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2069]")
+# Characters that show nothing or reorder text: Unicode's format characters, and marks that join or hide others.
+_HIDDEN = re.compile("[\u00ad\u034f\u061c\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff"
+                     "\ufff9-\ufffb\U000e0000-\U000e007f]")
+# Characters that look like a space but aren't one, so they could pad a line out to look like several.
+_BLANK = re.compile("[\u115f\u1160\u2800\u3164\uffa0]")
 
 
 def plain(text) -> str:
-    """The agent's words on one line, without control characters or the ones that reorder text."""
+    """The agent's words on one line, without control characters, the ones that reorder text, or ones that show
+    nothing."""
     text = re.sub("[\ud800-\udfff]", "\ufffd", str(text))
-    return _HIDDEN.sub("", _SPACE.sub(" ", text)).strip()
+    return _SPACE.sub(" ", _BLANK.sub(" ", _HIDDEN.sub("", text))).strip()
 
 
 def _clip(text: str, limit: int) -> str:
@@ -26,8 +31,10 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _words(text, limit: int = 100) -> str:
-    """The same for Markdown, up to `limit` characters: shown as written, never as a link, an image, HTML or code."""
-    return re.sub(r"[\\`\[<]", r"\\\g<0>", _clip(plain(text), limit))
+    """The same for Markdown, up to `limit` characters: shown as written, never as a link, an image, HTML, an entity
+    or code. Bare addresses are escaped too, since GitHub's Markdown makes links of them."""
+    text = re.sub(r"[\\`\[<&@]", r"\\\g<0>", _clip(plain(text), limit))
+    return re.sub(r"\b(www)\.", r"\1\\.", text.replace("://", ":\\/\\/"), flags=re.IGNORECASE)
 
 
 def _code(text) -> str:
