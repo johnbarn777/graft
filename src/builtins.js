@@ -94,46 +94,30 @@ export function timeNow(date = new Date(), zone = null) {
   return { at: payload.at, day: payload.day, month: payload.month, hour: payload.hour, timeZone: payload.timeZone };
 }
 
-/** A call into the host's store: what goes wrong there (a path, a database error) is the host's to read, not the feature's. */
-async function hosts(fn) {
-  try {
-    return await fn();
-  } catch (error) {
-    throw Object.assign(new Error(String(error?.message ?? error), { cause: error }), { hostOnly: true });
-  }
-}
-
-/** Per-feature key-value storage over a host-provided store with get(key) and set(key, text). */
-export function createStorage(store) {
-  const locks = new Map();
-  return (namespace, op, input, fail) => {
-    const run = (locks.get(namespace) ?? Promise.resolve()).then(async () => {
-      if ("key" in input && (!KEY.test(input.key) || NO_KEYS.has(input.key))) {
-        fail(`${op}: keys are 1–200 letters, digits, or . _ : -`);
-      }
-      const raw = await hosts(() => store.get(namespace));
-      let saved = {};
+/** Per-feature key-value storage in the host's store, opened with savedIn. */
+export function createStorage(saved) {
+  return async (namespace, op, input, fail) => {
+    if ("key" in input && (!KEY.test(input.key) || NO_KEYS.has(input.key))) {
+      fail(`${op}: keys are 1–200 letters, digits, or . _ : -`);
+    }
+    let result = { ok: true };
+    await saved.update(namespace, (raw) => {
+      let kept = {};
       try {
-        saved = raw ? JSON.parse(raw) : {};
+        kept = raw ? JSON.parse(raw) : {};
       } catch {
         fail(`${op}: this feature's saved data can't be read; ask the app's admin to reset it`);
       }
-      const data = Object.assign(Object.create(null), saved);
-      if (op === "storage.get") return Object.hasOwn(data, input.key) ? data[input.key] : null;
-      if (op === "storage.keys") return Object.keys(data);
+      const data = Object.assign(Object.create(null), kept);
+      if (op === "storage.get") return void (result = Object.hasOwn(data, input.key) ? data[input.key] : null);
+      if (op === "storage.keys") return void (result = Object.keys(data));
       if (op === "storage.delete") delete data[input.key];
       if (op === "storage.set") data[input.key] = input.value;
       const text = JSON.stringify(data);
       if (new TextEncoder().encode(text).byteLength > STORAGE_MAX_BYTES) fail(`storage.set: this feature's storage would exceed ${STORAGE_MAX_BYTES / 1024} KB`);
-      await hosts(() => store.set(namespace, text));
-      return { ok: true };
+      return text;
     });
-    const tail = run.catch(() => {});
-    locks.set(namespace, tail);
-    tail.then(() => {
-      if (locks.get(namespace) === tail) locks.delete(namespace);
-    });
-    return run;
+    return result;
   };
 }
 

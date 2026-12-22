@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { limiter } from "./builtins.js";
-import { hostError } from "./surface.js";
+import { hostError } from "./saved.js";
 import { localDev, mcpServer, unsupported, PROTOCOL_VERSIONS, STATELESS_VERSIONS } from "./mcp.js";
 
 /** The most a request's body may hold, in bytes. */

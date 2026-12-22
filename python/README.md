@@ -67,9 +67,9 @@ graft.json match the Node host's.
 | `surface({ name, capabilities, canGrant, ... })` | `graft.surface(name=..., capabilities=..., can_grant=..., ...)` |
 | `await s.install(source, { user, grant, name, origin, limits })` | `await s.install(source, user=..., grant=..., name=..., origin=..., limits=...)` |
 | `feature.hash`, `feature.origin`; audit `featureHash` | `feature.hash`, `feature.origin`; audit `feature_hash` |
-| `await s.restore()`, `await s.uninstall(id)` | the same |
+| `await s.restore()`, `await s.sync(user)`, `await s.uninstall(id)` | the same |
 | capability `effect: "destructive"`, `approve: ["destructive"]` | `"effect": "destructive"`, `approve=["destructive"]` |
-| `s.approvals(user)`, `s.approve(id)`, `s.deny(id)` | the same; fields in Python style (`feature_id`, `expires_at`) |
+| `await s.approvals(user)`, `await s.approve(id)`, `await s.deny(id)` | the same; fields in Python style (`feature_id`, `expires_at`) |
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
 | `timeZone: "Europe/Paris"` or `(user) => zone` | `time_zone="Europe/Paris"` or `lambda user: zone` (may be async) |
 | `before: {...}`, `await s.before(action, payload, { user })` | `before={...}`, `await s.before(action, payload, user=...)` |
@@ -102,12 +102,15 @@ Python-specific choices:
 - **Store.** A `dict` works, or any object with `get(key)` and
   `set(key, text)`, and optionally `delete(key)`, sync or async. It also
   keeps the list of installs, so use a lasting store and call
-  `await s.restore()` at startup to run them again.
+  `await s.restore()` at startup to run them again. If several processes use
+  one store, it also needs `swap(key, old, new)`: save `new` only if the saved
+  text is still `old` (`None`: nothing is saved), in one atomic step, and return
+  `True` if it did. `tests/test_processes.py` has one for SQLite.
 - **Fetch.** Pass `fetch=async (graft.FetchRequest) -> graft.FetchResponse`
   to route `net.fetch` through your own client. The default uses the
   standard library in a thread, with no redirects and no cookies.
 - **Scheduling.** With `schedule=True`, the once-a-minute clock starts with
-  the first `install` (which runs inside your event loop). `close()` stops it.
+  the first `restore` or `install` (which run inside your event loop). `close()` stops it.
 
 ## How the sandbox works
 

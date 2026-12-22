@@ -73,7 +73,7 @@ test("storage: works with an async store", async () => {
   const s = surface({ name: "S", store });
   const f = await s.install(feature(`export const commands = { go: async () => { await graft.storage.set({ key: "x", value: 5 }); return graft.storage.get({ key: "x" }); } };`), { user: "u", name: "n" });
   assert.equal(await f.run("go"), 5);
-  assert.deepEqual(Object.keys(data).sort(), ['["installs"]', '["u","name","n"]']);
+  assert.deepEqual(Object.keys(data).sort(), ['["installs","u"]', '["installs"]', '["u","name","n"]']);
   f.uninstall();
 });
 
@@ -297,11 +297,11 @@ test("review: storage of an unnamed feature is removed on uninstall", async () =
   const s = surface({ name: "S", store });
   const f = await s.install(feature(`export const commands = { put: () => graft.storage.set({ key: "k", value: 1 }) };`), { user: "u" });
   await f.run("put");
-  assert.equal(store.size, 2);
+  assert.equal(store.size, 3);
   await f.uninstall();
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual([...store.keys()], ['["installs"]']);
-  assert.equal(store.get('["installs"]'), "[]");
+  assert.deepEqual([...store.keys()].sort(), ['["installs","u"]', '["installs"]']);
+  assert.equal(store.get('["installs","u"]'), "[]");
 });
 
 test("secrets live in the host's secretStore, apart from feature storage, and a store without delete still works", async () => {
@@ -322,8 +322,8 @@ test("secrets live in the host's secretStore, apart from feature storage, and a 
   await f.run("go");
   assert.deepEqual(seen, ["Bearer sk-ana-12345678"]);
   assert.deepEqual(await f.run("keys"), []);
-  assert.deepEqual([...store.keys()], ['["installs"]'], "only the list of installs: no secret in the store");
-  assert.ok(!store.get('["installs"]').includes("sk-ana"));
+  assert.deepEqual([...store.keys()].sort(), ['["installs","ana"]', '["installs"]'], "only what's installed: no secret in the store");
+  assert.ok(![...store.values()].join().includes("sk-ana"));
   await s.setSecret("ana", "key", null);
   assert.deepEqual((await s.secrets("ana")).map((x) => x.stored), [false]);
   await assert.rejects(f.run("go"), /hasn't stored the "key" secret/);

@@ -236,17 +236,45 @@ async def run_case(c, make_surface=graft.surface):
     class Store(dict):
         """The host's store, which a storeFails step can break."""
 
-        def get(self, key, default=None):
-            if shared.get("storeFails"):
+        def _check(self, key):
+            if shared.get("storeFails") and key.startswith(shared.get("storeFailsFor") or ""):
                 raise Exception(shared["storeFails"])
+
+        def get(self, key, default=None):
+            self._check(key)
             return super().get(key, default)
 
         def __setitem__(self, key, text):
-            if shared.get("storeFails"):
-                raise Exception(shared["storeFails"])
+            self._check(key)
             super().__setitem__(key, text)
 
-    store = Store()
+    class SharedStore:
+        """With sharedStore, a store several processes use: slow enough that they get in each other's way, with an
+        atomic swap."""
+
+        def __init__(self, texts):
+            self.texts = texts
+
+        async def get(self, key):
+            await asyncio.sleep(0.001)
+            return self.texts.get(key)
+
+        async def set(self, key, text):
+            await asyncio.sleep(0.001)
+            self.texts[key] = text
+
+        async def delete(self, key):
+            await asyncio.sleep(0.001)
+            self.texts.pop(key, None)
+
+        async def swap(self, key, old, new):
+            await asyncio.sleep(0.001)
+            if self.texts.get(key) != old:
+                return False
+            self.texts[key] = new
+            return True
+
+    store = SharedStore(Store()) if c.get("sharedStore") else Store()
     fetch_log = {"calls": [], "in_flight": 0, "peak": 0}
     state = {"policy": c["surface"].get("policy", {}), "clock": local_time(c["surface"].get("clock", "2026-12-09T09:00"))}
     marks = {}
@@ -333,6 +361,48 @@ async def run_case(c, make_surface=graft.surface):
     s = build()
     features = {}
     ids = {}
+    # The host's processes: each its own surface and features over the one store. Steps act in "main" unless they
+    # name another.
+    processes = {}
+    current = "main"
+
+    def enter(name):
+        nonlocal s, features, current
+        if name == current:
+            return
+        processes[current] = (s, features)
+        current = name
+        if name not in processes:
+            processes[name] = (build(), {})
+        s, features = processes[name]
+
+    async def together(steps):
+        """Steps that different processes take at the same moment. Each one's outcome is a short value; they are
+        sorted, since any may come first."""
+        async def take(step, host, mine):
+            async def did():
+                if "install" in step:
+                    f = await host.install(source(step), user=step.get("user", "u"), grant=step.get("grant", []),
+                                           name=step.get("name"))
+                    mine[step["install"]], ids[step["install"]] = f, f.id
+                    return "installed"
+                if "tick" in step:
+                    return len(await host.tick())
+                if "run" in step:
+                    return await mine[step["run"]].run(step["command"], step.get("input", {}))
+                if "approveInstall" in step:
+                    f = await host.approve_install(step["approveInstall"])
+                    mine[step["as"]], ids[step["as"]] = f, f.id
+                    return "installed"
+                raise Exception(f"conformance runner: unknown step in together {json.dumps(step)}")
+            outcome = await attempt(did)
+            return "error" if "error" in outcome else outcome["value"]
+
+        started = []
+        for step in steps:
+            enter(step.get("process", "main"))
+            started.append(take(step, s, features))
+        return {"value": sorted(await asyncio.gather(*started), key=str)}
 
     def alias(fid):
         return next((a for a, i in ids.items() if i == fid), fid)
@@ -345,8 +415,12 @@ async def run_case(c, make_surface=graft.surface):
     def approval_id(name):
         return next((a for a, n in approval_names.items() if n == name), name)
 
-    def name_approvals():
-        for a in s.approvals():
+    async def name_approvals():
+        try:
+            listed = await s.approvals()
+        except Exception:
+            return
+        for a in listed:
             approval_names.setdefault(a["id"], f"#{len(approval_names) + 1}")
 
     def shown_approval(a):
@@ -423,7 +497,8 @@ async def run_case(c, make_surface=graft.surface):
 
     try:
         for i, step in enumerate(c["steps"]):
-            kind = next(k for k in step if k not in ("expect", "extensions"))
+            kind = next(k for k in step if k not in ("expect", "extensions", "process"))
+            enter(step.get("process", "main"))
             expect = step.get("expect")
             problem = None
             at = s.extensions if step.get("extensions") else s
@@ -590,12 +665,12 @@ async def run_case(c, make_surface=graft.surface):
                 who = None if step["approvals"] is True else step["approvals"]
 
                 async def listed():
-                    return [shown_approval(a) for a in s.approvals(who)]
+                    return [shown_approval(a) for a in await s.approvals(who)]
                 problem = check_outcome(expect, await attempt(listed))
             elif kind in ("approve", "deny"):
                 async def answer():
-                    return shown_approval(getattr(s, kind)(approval_id(step[kind]),
-                                                           **({"user": step["user"]} if "user" in step else {})))
+                    return shown_approval(await getattr(s, kind)(
+                        approval_id(step[kind]), **({"user": step["user"]} if "user" in step else {})))
                 problem = check_outcome(expect, await attempt(answer))
             elif kind == "serve":
                 async def serve():
@@ -654,19 +729,30 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(expect, await attempt(lambda: s.deny_install(step["denyInstall"],
                                                                                      user=step.get("user"))))
             elif kind == "storeFails":
-                shared["storeFails"] = step["storeFails"]
+                shared["storeFails"], shared["storeFailsFor"] = step["storeFails"], step.get("keys")
+            elif kind == "sync":
+                async def synced():
+                    await s.sync(step["sync"])
+                    found = s.features(step["sync"])
+                    features.update({alias(f.id): f for f in found})
+                    return [alias(f.id) for f in found]
+                problem = check_outcome(expect, await attempt(synced))
+            elif kind == "together":
+                problem = check_outcome(expect, await together(step["together"]))
             elif kind == "authenticated":
                 problem = check_outcome({"result": step["authenticated"]}, {"value": shared.get("authenticated", 0)})
             else:
                 problem = f"unknown step {json.dumps(step)}"
-            name_approvals()
+            await name_approvals()
             if problem:
                 return False, f"step {i + 1} ({kind}): {problem}"
         return True, None
     finally:
-        for f in features.values():
-            f.uninstall()
-        s.close()
+        processes[current] = (s, features)
+        for host, mine in processes.values():
+            for f in mine.values():
+                f.uninstall()
+            host.close()
 
 
 async def run_suite(only=None, make_surface=graft.surface):

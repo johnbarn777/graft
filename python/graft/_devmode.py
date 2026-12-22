@@ -256,8 +256,8 @@ async def try_feature(host, source: str | None, args=(), *, most_steps=None, cli
         }
         first_call = len(s.audit_log)
 
-        def waiting():
-            return [a for a in s.approvals(user) if a["status"] == "waiting"]
+        async def waiting():
+            return [a for a in await s.approvals(user) if a["status"] == "waiting"]
 
         steps = report["steps"]
         for step in options["steps"]:
@@ -273,10 +273,11 @@ async def try_feature(host, source: str | None, args=(), *, most_steps=None, cli
                     except Exception as error:
                         steps.append({**done, "ok": False, "error": str(error)})
                     answer = "approve" if options["approve"] else "deny" if options["deny"] and round == 0 else None
-                    if not answer or not waiting() or round == MAX_ROUNDS:
+                    calls = await waiting()
+                    if not answer or not calls or round == MAX_ROUNDS:
                         report["ok"] = False
                         break
-                    answered = [getattr(s, answer)(a["id"]) for a in waiting()]
+                    answered = [await getattr(s, answer)(a["id"]) for a in calls]
                     steps.append({"step": answer,
                                   "answered": [{"capability": a["capability"], "input": a["input"]} for a in answered]})
             elif kind == "call":
@@ -327,7 +328,7 @@ async def try_feature(host, source: str | None, args=(), *, most_steps=None, cli
             if clip_step:
                 steps[before:] = [clip_step(s) for s in steps[before:]]
 
-        report["waiting"] = [{"capability": a["capability"], "input": a["input"]} for a in waiting()]
+        report["waiting"] = [{"capability": a["capability"], "input": a["input"]} for a in await waiting()]
         shown = await sample()
         if shown:
             report["sample"] = shown[1]

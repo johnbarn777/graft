@@ -24,7 +24,7 @@ judgment. Line counts are of comparable code already in each app.
 | Events | None ready; one function to add them to | **Ready:** rule-engine events go through one function and one queue | `portfolio.changed`, which says only whose | None |
 | Before hook | **One place** covers bank sync and file import: `reconcileTransactions` | Not traced | Not traced | Not traced |
 | Where commands show | Command bar with sections | Search box and settings pages | None | None |
-| Main blocker | Graft in a browser; installs that follow the budget between devices | Graft across two processes | Little demand | No events; two processes |
+| Main blocker | Installs that follow the budget between devices (Graft in a browser: done) | None left in Graft's core (two processes: done) | Little demand | No events (two processes: done) |
 | **Effort, relative** | Medium | **Low** on the server | Low to medium | Medium to high |
 
 **The surface isn't the big cost. The screens are.** Every host has to build
@@ -40,7 +40,7 @@ Each was checked against commit b43a1f3 unless it says otherwise.
 
 | Gap | Who it stops | What we saw |
 | --- | --- | --- |
-| **Two processes on one store aren't safe** | Karakeep, Linkwarden, anyone running replicas | A feature installed in one process is missing in the other. One uninstalled in one **keeps running in the other**. Of two simultaneous installs, one was lost without an error. A daily handler wrote twice |
+| ~~Two processes on one store aren't safe~~ **Fixed 2026-12-22** (phase 10b): the store needs one more method, `swap` | Karakeep, Linkwarden, anyone running replicas | Before: a feature installed in one process is missing in the other. One uninstalled in one **keeps running in the other**. Of two simultaneous installs, one was lost without an error. A daily handler wrote twice |
 | **No TypeScript types** | All four are TypeScript | `import` fails under `strict` (TS7016), as Karakeep and Linkwarden are set. The others compile but get no help from the editor |
 | **No screens** | All four | See above |
 | **Input shapes are written twice** | Karakeep, Ghostfolio, Linkwarden | All three have zod 4 schemas. Graft takes only its own flat shapes |

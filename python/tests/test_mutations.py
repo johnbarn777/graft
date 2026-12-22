@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import multiprocessing
+import os
 import shutil
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -122,7 +125,8 @@ MUTATIONS = [
      [("_surface.py", '[*self.scopes, *(g for g in grant if g != "*")]',
        '[*self.scopes, *(f"net:{d}" for d in self.network), *(g for g in grant if g != "*")]')]),
     ("events go to every user's features", "events",
-     [("_surface.py", "if f.user == user and event in f.on]:\n            try:", "if event in f.on]:\n            try:")]),
+     [("_surface.py", 'for f in await self._listeners(user, event):\n            try:',
+       'for f in [f for f in self._features if event in f.on]:\n            try:')]),
     ("needs isn't checked on calls", "calls",
      [("_surface.py", "if capability not in feature.needs:", "if False:")]),
     ("revoked scopes keep working", "calls",
@@ -199,19 +203,24 @@ MUTATIONS = [
     ("install doesn't require a hook's scope", "before",
      [("_surface.py", 'if hook["scope"] not in granted:', "if False:")]),
     ("before hooks go to every user's features", "before",
-     [("_surface.py", "if f.user == user and event in f.on]:\n            delivery", "if event in f.on]:\n            delivery")]),
+     [("_surface.py", 'for f in await self._listeners(user, event):\n            delivery',
+       'for f in [f for f in self._features if event in f.on]:\n            delivery')]),
     ("prototype keys pass in a change", "before",
      [("_surface.py", 'bad = forbidden_key(answer["change"])', "bad = None")]),
     ("approval is never asked", "approvals",
-     [("_surface.py", "            if _effect_of(cap) in self.approval_effects:\n                self._approval(feature, capability, cap, value, entry)\n", "")]),
+     [("_surface.py", '            if _effect_of(cap) in self.approval_effects:\n                await self._approval(feature, capability, cap, value, entry)\n',
+       '')]),
     ("an approval is used more than once", "approvals",
-     [("_surface.py", '            del self._approvals[found["id"]]\n            return', "            return")]),
+     [("_surface.py", 'return {**all, "approvals": [a for a in all["approvals"] if a is not found]}',
+       'return None')]),
     ("a denial lets the call run", "approvals",
-     [("_surface.py", 'if found and found["status"] == "denied":', 'if found and found["status"] == "denied" and False:')]),
+     [("_surface.py", 'if found["status"] == "approved":\n            return',
+       'if found["status"] in ("approved", "denied"):\n            return')]),
     ("the input isn't part of the match", "approvals",
      [("_surface.py", "key = to_json([feature.id, capability, json.dumps(", "key = to_json([feature.id, capability, 0 and json.dumps(")]),
     ("approvals never expire", "approvals",
-     [("_surface.py", 'if a["_expires"] <= now]', "if False]")]),
+     [("_surface.py", 'if a["_expires"] > now]',
+       ']')]),
     ("no bound on waiting calls", "approvals",
      [("_surface.py", "if waiting >= APPROVALS_WAITING:", "if False:")]),
     ("an undeclared effect is read", "approvals",
@@ -227,12 +236,11 @@ MUTATIONS = [
     ("restored features get new ids", "restart",
      [("_surface.py", '            id = record["id"]\n', '            id = f"f{self._next_id}"\n')]),
     ("uninstall leaves the saved record", "restart",
-     [("_surface.py", "            return [r for r in records if r.get(\"id\") != id] if gone else None", "            return None"),
-      ("_surface.py", 'drop = self._update_installs(lambda records: [r for r in records if r.get("id") != feature.id])',
-       "drop = self._update_installs(lambda records: None)")]),
+     [("_surface.py", 'return [r for r in records if r.get("id") != id] if there else None',
+       'return None')]),
     ("new ids ignore the saved ones", "restart",
-     [("_surface.py", 'highest = max([self._next_id - 1, *(_id_number(r.get("id")) for r in records)])',
-       "highest = self._next_id - 1")]),
+     [("_surface.py", 'to_json({"next": index["next"] + 1, "users"',
+       'to_json({"next": index["next"], "users"')]),
     ('"*" is saved, so restore widens it', "restart",
      [("_surface.py", '"grant": list(granted), "limits"', '"grant": ["*"] if "*" in grant else list(granted), "limits"')]),
     ("audit entries don't name the code that ran", "provenance",
@@ -256,7 +264,8 @@ MUTATIONS = [
     ("a bad surface time zone is accepted", "timezones",
      [("_surface.py", '                raise GraftError(f"time_zone: {problem}")', "                pass")]),
     ("scheduled events re-fire in the same period", "schedule",
-     [("_surface.py", "periods[event] <= last", "periods[event] < last")]),
+     [("_surface.py", "periods[event] <= last", "periods[event] < last"),
+      ("_surface.py", "saved >= period", "saved > period")]),
     ("a timed-out feature keeps running", "sandbox",
      [("_sandbox.py", 'self._kill(f"This feature was stopped after running longer', '(lambda reason: None)(f"This feature was stopped after running longer')]),
     ("capability calls per run aren't capped", "sandbox",
@@ -279,9 +288,7 @@ MUTATIONS = [
     ("audit entries go to the calling user's extensions", "extensions",
      [("_surface.py", 'user=self.extensions_user)\n                except Exception:', 'user=entries[0]["user"])\n                except Exception:')]),
     ("audit entries go to every user's extensions", "extensions",
-     [("_surface.py", 'not any("audit.written" in f.on for f in ext.features(self.extensions_user))',
-       'not any("audit.written" in f.on for f in ext._features)'),
-      ("_surface.py", 'deliveries = await self.extensions.emit("audit.written", {"entries": entries, "dropped": dropped},\n'
+     [("_surface.py", 'deliveries = await self.extensions.emit("audit.written", {"entries": entries, "dropped": dropped},\n'
                       '                                                            user=self.extensions_user)',
        'deliveries = [d for u in dict.fromkeys(f.user for f in self.extensions._features) for d in await '
        'self.extensions.emit("audit.written", {"entries": entries, "dropped": dropped}, user=u)]')]),
@@ -323,8 +330,10 @@ MUTATIONS = [
      [("_surface.py", '                self._audit_install("install", started, user=user, name=label, id=None,',
        '                False and self._audit_install("install", started, user=user, name=label, id=None,')]),
     ("uninstalls aren't audit entries", "extensions",
-     [("_surface.py", "        if feature:\n            self._audit_uninstall(feature, started)\n        elif gone:",
-       "        if False:\n            pass\n        elif False:")]),
+     [("_surface.py", '        if there:\n            self._audit_install(',
+       '        if False:\n            self._audit_install('),
+      ("_surface.py", 'self._audit_install("uninstall", started, user=r.get("user")',
+       '(lambda *_, **__: None)("uninstall", started, user=r.get("user")')]),
     ("restore writes install entries", "extensions",
      [("_surface.py", "        if record is None:\n            self._audit_install(", "        if True:\n            self._audit_install(")]),
     ("installs are audit entries without Graft's own surface", "provenance",
@@ -495,12 +504,16 @@ MUTATIONS = [
      [('_mcp.py', 'for k in self.host._kept_for(self.user)),', 'for k in []),')]),
     ("features shows everyone's that aren't running", "serve",
      [('_surface.py', '[k for k in self._kept.values() if k["user"] == user]', 'list(self._kept.values())')]),
-    ('an uninstalled feature is still listed as kept', "serve",
-     [('_surface.py', '        self._kept.pop(id, None)\n', '')]),
+    ("an uninstalled feature is still listed as kept", "serve",
+     [("_surface.py", '        self._kept.pop(id, None)\n        await self._update_approvals(',
+       '        await self._update_approvals('),
+      ("_surface.py", 'self._kept.pop(k["id"], None)',
+       'pass')]),
     ("features shows everyone's requests", "serve",
      [('_mcp.py', 'for r in await self.host.install_requests(self.user)]', 'for r in await self.host.install_requests()]')]),
     ("approvals shows everyone's", "serve",
-     [('_mcp.py', 'for a in self.host.approvals(self.user)]', 'for a in self.host.approvals()]')]),
+     [("_mcp.py", 'for a in await self.host.approvals(self.user)]',
+       'for a in await self.host.approvals()]')]),
     ('run picks one of two features with a name', "serve",
      [('_mcp.py', 'if len(named) > 1:', 'if False:')]),
     ('run takes any input', "serve",
@@ -512,7 +525,8 @@ MUTATIONS = [
     ("migrate reads everyone's features", "serve",
      [('_surface.py', 'for r in [*records, *await self.install_requests(user)]]', 'for r in [*records, *await self.install_requests()]]')]),
     ("migrate reads everyone's installs", "serve",
-     [('_surface.py', 'records.extend(r for r in all if r["user"] == user))', 'records.extend(all))')]),
+     [("_surface.py", 'records = await self._installs_of([user])',
+       'records = await self._installs_of((await self._index())["users"])')]),
     ('an approved install forgets how it was tried', "serve",
      [('_surface.py', '**({"tried": tried} if tried else {})', '')]),
     ('request_install installs', "serve",
@@ -521,10 +535,12 @@ MUTATIONS = [
      [('_surface.py', 'for scope in request["grant"]:\n            if not await self._allowed(user, scope):', 'for scope in request["grant"]:\n            if False:')]),
     ('a request for another version is kept', "serve",
      [('_mcp.py', 'if at != self.host.version:', 'if False:')]),
-    ('a changed request keeps its id', "serve",
-     [('_surface.py', 'asked.append(f"r{all[\'next\']}")', 'asked.append(next((r["id"] for r in theirs if r["name"] == request["name"]), f"r{all[\'next\']}"))')]),
-    ('request ids are used again', "serve",
-     [('_surface.py', '{"next": all["next"] + 1,', '{"next": 1 + len(all["requests"]) - len(dropped),')]),
+    ("a changed request keeps its id", "serve",
+     [("_surface.py", 'asked[:] = [f"r{all[\'next\']}"]',
+       'asked[:] = [next((r["id"] for r in theirs if r["name"] == request["name"]), f"r{all[\'next\']}")]')]),
+    ("request ids are used again", "serve",
+     [("_surface.py", 'return {"next": all["next"] + 1,\n                    "requests"',
+       'return {"next": 1 + len(all["requests"]) - len(dropped),\n                    "requests"')]),
     ('asking twice makes two requests', "serve",
      [('_surface.py', '            if same:\n', '            if False:\n')]),
     ("a new reason doesn't change the request", "serve",
@@ -538,15 +554,18 @@ MUTATIONS = [
     ("anyone can answer a user's install request", "serve",
      [('_surface.py', 'r["status"] == "waiting" and (user is None or r["user"] == user):', 'r["status"] == "waiting":')]),
     ("anyone can answer a user's approval", "serve",
-     [('_surface.py', 'if approval is None or (user is not None and approval["user"] != user):', 'if approval is None:')]),
+     [("_surface.py", 'if a["id"] == id and (user is None or a["user"] == user)), None)\n            if found is None',
+       'if a["id"] == id), None)\n            if found is None')]),
     ('an approved install is granted everything', "serve",
      [('_surface.py', 'user=request["user"], grant=request["grant"]', 'user=request["user"], grant=["*"]')]),
     ('an approved install loses its name', "serve",
      [('_surface.py', 'name=request["name"], origin=f"install request', 'name=None, origin=f"install request')]),
-    ('an update leaves the old version running', "serve",
-     [('_surface.py', '            await self.uninstall(old)\n', '            pass\n')]),
+    ("an update leaves the old version running", "serve",
+     [("_surface.py", '                await self.uninstall(r["id"])\n',
+       '                pass\n')]),
     ("an update removes everyone's old version", "serve",
-     [('_surface.py', 'if r["user"] == request["user"] and r["name"] == request["name"] and r["id"]', 'if r["name"] == request["name"] and r["id"]')]),
+     [("_surface.py", 'for r in await self._installs_of([request["user"]]):',
+       'for r in await self._installs_of((await self._index())["users"]):')]),
     ('an approval that fails loses the request', "serve",
      [('_surface.py', '            await self._update_requests(lambda all: {**all, "requests": [*all["requests"], request]})\n', '')]),
     ('an update removes the old version before the new one installs', "serve",
@@ -580,7 +599,7 @@ MUTATIONS = [
     ('a failing store is explained to agents', "serve",
      [('_mcp.py', 'if self.user is not None and isinstance(error, HostError):', 'if False:')]),
     ("a store error isn't known as the host's", "serve",
-     [('_surface.py', 'raise HostError(str(error)) from error', 'raise')]),
+     [("_saved.py", "raise HostError(str(error)) from error", "raise")]),
     ("a feature's commands push the request out of sight", "serve",
      [("_request.py", "COMMANDS = 50 ", "COMMANDS = 10 ** 9 ")]),
     ("a command's name fills the request", "serve",
@@ -598,11 +617,31 @@ MUTATIONS = [
     ("a long error in try isn't cut", "serve",
      [("_mcp.py", '        s["error"] = text(s["error"])\n', '        pass\n')]),
     ("a failing store is explained to the feature", "serve",
-     [("_builtins.py", "raw = await _hosts(self.store.get(namespace))", "raw = await self.store.get(namespace)")]),
-    ("a store's failure reaches the feature as a plain error", "serve",
-     [("_builtins.py", "raise _StoreFailed(str(error)) from error", "raise Exception(str(error)) from error")]),
+     [("_saved.py", "raise HostError(str(error)) from error", "raise Exception(str(error)) from error")]),
     ("an approval's error keeps the feature's control characters", "serve",
      [("_surface.py", "                error.args = (plain(str(error)),)\n", "                pass\n")]),
+    ("a run doesn't check the store, so what another process uninstalled runs on", "processes",
+     [("_surface.py", "payload, lambda: self.surface._still_installed(self))", "payload)")]),
+    ("a feature runs when the store can't say whether it's installed", "processes",
+     [("_surface.py", 'raise HostError(f"{self.name} couldn\'t check that {feature.name} is still installed, so it didn\'t run: "\n'
+                      '                            f"{error}") from error', "pass")]),
+    ("events don't look for what other processes installed", "processes",
+     [("_surface.py", "            await self._look(user)\n        except GraftError:\n            pass\n        return [f for f",
+       "            pass\n        except GraftError:\n            pass\n        return [f for f")]),
+    ("a process starts saved features before restore()", "processes",
+     [("_surface.py", "for record in records if self._joined else []:", "for record in records:")]),
+    ("store.swap isn't used", "processes",
+     [("_saved.py", "if not self._store.can_swap:", "if True:")]),
+    ("a change that lost to another process isn't made again", "processes",
+     [("_saved.py", "if swapped is True:", "if swapped in (True, False):")]),
+    ("every process fires a scheduled event", "processes",
+     [("_surface.py", "previous = None if saved and saved >= period else saved or last", "previous = saved or last")]),
+    ("a yes is used without checking that another process didn't use it", "processes",
+     [("_saved.py", "if not self._store.can_swap:", 'if "approvals" in key:')]),
+    ("uninstalling leaves the feature's approvals", "processes",
+     [("_surface.py", '[a for a in all["approvals"] if a["feature_id"] != id]', 'all["approvals"]')]),
+    ("an install request can be answered in two processes", "serve",
+     [("_saved.py", "if not self._store.can_swap:", 'if "requests" in key:')]),
 ]
 
 
@@ -623,15 +662,24 @@ def broken_copy(index, edits, root: Path):
     return module
 
 
+def failures(index):
+    """The cases one broken copy fails."""
+    _, case_file, edits = MUTATIONS[index]
+    with tempfile.TemporaryDirectory() as tmp:
+        mutant = broken_copy(index, edits, Path(tmp))
+        results = asyncio.run(conformance_runner.run_suite(case_file, mutant.surface))
+    return [c["name"] for c, ok, _ in results if not ok and c.get("level") != "should"]
+
+
 class BrokenSdksAreCaught(unittest.TestCase):
     def test_each_broken_sdk_fails_its_cases(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            for i, (what, case_file, edits) in enumerate(MUTATIONS):
+        # The copies don't depend on each other. At most half the cores, so that cases with time limits stay honest.
+        workers = max(1, min(4, (os.cpu_count() or 2) // 2))
+        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+            running = [pool.submit(failures, i) for i in range(len(MUTATIONS))]
+            for (what, case_file, _), run in zip(MUTATIONS, running):
                 with self.subTest(what):
-                    mutant = broken_copy(i, edits, Path(tmp))
-                    results = asyncio.run(conformance_runner.run_suite(case_file, mutant.surface))
-                    failed = [c["name"] for c, ok, _ in results if not ok and c.get("level") != "should"]
-                    self.assertTrue(failed, f"{what}: cases/{case_file}.json still passes against this broken SDK")
+                    self.assertTrue(run.result(), f"{what}: cases/{case_file}.json still passes against this broken SDK")
 
 
 if __name__ == "__main__":

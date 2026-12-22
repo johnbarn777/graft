@@ -21,7 +21,10 @@ const WAITING = /waiting for approval/;
 async function approveAndRerun(graft, feature, command, input = {}) {
   let yeses = 0;
   for (let round = 0; round < 5; round++) {
-    for (const a of graft.approvals(USER).filter((a) => a.status === "waiting")) (graft.approve(a.id), yeses++);
+    for (const a of (await graft.approvals(USER)).filter((a) => a.status === "waiting")) {
+      await graft.approve(a.id);
+      yeses++;
+    };
     try {
       await feature.run(command, input);
       return yeses;
@@ -174,8 +177,8 @@ const checks = {
     await graft.install(await read("8768-payee-learning.js"), { user: USER, grant: ["*"] });
     const { deliveries } = await app.bankSync();
     assert.ok(deliveries.length === 1 && !deliveries[0].ok && WAITING.test(deliveries[0].error), JSON.stringify(deliveries));
-    const [asked, ...more] = graft.approvals(USER);
-    assert.ok(asked && !more.length && asked.capability === "payees.merge" && asked.status === "waiting", JSON.stringify(graft.approvals(USER)));
+    const [asked, ...more] = await graft.approvals(USER);
+    assert.ok(asked && !more.length && asked.capability === "payees.merge" && asked.status === "waiting", JSON.stringify(await graft.approvals(USER)));
     const names = (await actual.getPayees()).map((p) => p.name);
     assert.ok(names.includes("Starbucks 09876") && names.includes("Safeway #455"), "no payee merged without a yes");
     return "the variant payees' merge waits for the user's yes, and nothing is merged before it; v1 merges only from its event handler, so nothing runs it again after a yes (v2 creates no payees, so it needs none)";
@@ -296,7 +299,7 @@ const checks = {
     const blueDoor = async () => (await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01").map((t) => t.amount).sort((a, b) => a - b);
     const { deliveries } = await app.bankSync();
     assert.ok(deliveries.length === 1 && deliveries[0].ok, JSON.stringify(deliveries));
-    assert.deepEqual(graft.approvals(USER).map((a) => [a.capability, a.status]), [["transactions.merge", "waiting"]], "the sync itself asks for the yes");
+    assert.deepEqual((await graft.approvals(USER)).map((a) => [a.capability, a.status]), [["transactions.merge", "waiting"]], "the sync itself asks for the yes");
     assert.deepEqual(await blueDoor(), [-5040, -4200], "nothing merged and the pending amount put back while waiting");
     const yeses = await approveAndRerun(graft, f, "Merge tipped charges");
     assert.deepEqual(await blueDoor(), [-5040], "pending $42.00 + posted $50.40 became one $50.40");
@@ -311,10 +314,10 @@ const checks = {
   async "5651 v2: the user says no"(graft, app) {
     const f = await graft.install(await read("5651-tip-merge-v2.js"), { user: USER, grant: ["*"] });
     await app.bankSync();
-    for (const a of graft.approvals(USER)) graft.deny(a.id);
-    const pho = () => graft.approvals(USER).filter((a) => a.status === "waiting");
+    for (const a of await graft.approvals(USER)) await graft.deny(a.id);
+    const pho = async () => (await graft.approvals(USER)).filter((a) => a.status === "waiting");
     await assert.rejects(f.run("Merge tipped charges", {}), WAITING);
-    for (const a of pho()) graft.deny(a.id);
+    for (const a of await pho()) await graft.deny(a.id);
     const result = await f.run("Merge tipped charges", {});
     assert.equal(result.skipped.length, 2, JSON.stringify(result));
     assert.deepEqual((await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01").map((t) => t.amount).sort((a, b) => a - b), [-5040, -4200]);
@@ -334,7 +337,7 @@ const checks = {
     const input = { firstId: pending.id, secondId: posted.id, amount: posted.amount };
     const bare = { firstId: pending.id, secondId: posted.id };
     await assert.rejects(f.run("merge", bare), WAITING);
-    for (const a of graft.approvals(USER)) graft.approve(a.id);
+    for (const a of await graft.approvals(USER)) await graft.approve(a.id);
     await assert.rejects(f.run("merge", bare), /amounts differ\. Pass amount/);
     await assert.rejects(f.run("merge", input), WAITING);
     const amounts = async () => (await all()).filter((t) => t.payeeName === "Blue Door Cafe" && t.date >= "2026-12-01").map((t) => t.amount).sort((a, b) => a - b);
@@ -349,7 +352,7 @@ const checks = {
     await graft.install(await read("5651-tip-merge.js"), { user: USER, grant: ["*"] });
     const { deliveries } = await app.bankSync();
     assert.ok(deliveries.length === 2 && deliveries.every((d) => !d.ok && WAITING.test(d.error)), JSON.stringify(deliveries));
-    assert.deepEqual(graft.approvals(USER).map((a) => [a.feature, a.capability]).sort(), [["Payee learning", "payees.merge"], ["Tip merge", "transactions.merge"]]);
+    assert.deepEqual((await graft.approvals(USER)).map((a) => [a.feature, a.capability]).sort(), [["Payee learning", "payees.merge"], ["Tip merge", "transactions.merge"]]);
     const tips = graft.features(USER).find((f) => f.name === "Tip merge");
     await approveAndRerun(graft, tips, "Match tipped transactions");
     const synced = (await all()).filter((t) => t.date >= "2026-12-05");
@@ -637,8 +640,8 @@ const checks = {
       assert.deepEqual(await all(), now, "nothing is merged before Sam says yes");
       const [waiting] = (await agent("approvals")).structuredContent.approvals;
       assert.deepEqual((await other("approvals")).structuredContent.approvals, [], "Kim's agent doesn't see it");
-      assert.throws(() => graft.approve(waiting.id, { user: "kim" }), /No approval|no approval/, "and Kim can't answer it");
-      graft.approve(waiting.id, { user: "sam" });
+      await assert.rejects(graft.approve(waiting.id, { user: "kim" }), /No approval|no approval/, "and Kim can't answer it");
+      await graft.approve(waiting.id, { user: "sam" });
       assert.ok(!(await run("Merge duplicates", { ids })).isError);
     }
     assert.match((await run("Show possible duplicates", {})).structuredContent.result, /No possible duplicates/);

@@ -260,9 +260,9 @@ test("restart: saved code that doesn't match its hash isn't run, and a store tha
   const spec = { name: "S", store, capabilities: { echo: { does: "Echo.", scope: "basic", run: ({ text }) => text } } };
   const source = `export const commands = { hi: () => "hi" };`;
   await surface(spec).install(source, { user: "u", origin: "https://example.com/hi.js" });
-  const saved = JSON.parse(store.get('["installs"]'));
+  const saved = JSON.parse(store.get('["installs","u"]'));
   saved[0].source = `export const commands = { hi: () => "tampered" };`;
-  store.set('["installs"]', JSON.stringify(saved));
+  store.set('["installs","u"]', JSON.stringify(saved));
   const results = await surface(spec).restore();
   assert.equal(results.length, 1);
   assert.equal(results[0].ok, false);
@@ -281,11 +281,11 @@ test("approvals: the host lists, approves and denies; answers are copies, and th
   });
   const f = await s.install(`export const needs = ["note.wipe"]; export const commands = { w: (i) => graft.note.wipe(i) };`, { user: "u", grant: ["notes"] });
   await assert.rejects(f.run("w", { id: "1" }), /waiting for approval \(a1\)/);
-  const [listed] = s.approvals("u");
+  const [listed] = await s.approvals("u");
   listed.status = "approved";
-  assert.equal(s.approvals("u")[0].status, "waiting", "approvals() hands out copies");
+  assert.equal((await s.approvals("u"))[0].status, "waiting", "approvals() hands out copies");
   assert.ok(!("key" in listed));
-  assert.equal(s.approve(listed.id).status, "approved");
+  assert.equal((await s.approve(listed.id)).status, "approved");
   assert.equal(await f.run("w", { id: "1" }), "1");
   assert.deepEqual(seen, ["a1", "a1"]);
   assert.deepEqual(s.contract.capabilities[0], { name: "note.wipe", does: "Wipe.", scope: "notes", input: { id: "string" }, effect: "destructive", approval: true });
@@ -316,7 +316,7 @@ test("versions: an install saved by a host that didn't record versions runs if i
   const make = (version, input) => surface({ name: "Test", version, capabilities: { "x.read": { does: "Reads x.", scope: "x", input, run: () => 1 } }, store });
   const f = await make("1.0.0", { a: "string?" }).install('export const needs = ["x.read"]; export const commands = { hi: () => graft.x.read({}) };', { user: "u", grant: ["x"] });
   assert.equal(f.surfaceVersion, "1.0.0");
-  const [key] = [...store.keys()].filter((k) => k.includes("installs"));
+  const [key] = [...store.keys()].filter((k) => k === '["installs","u"]');
   const strip = (r) => { const { surfaceVersion, uses, ...old } = r; return old; };
   store.set(key, JSON.stringify(JSON.parse(store.get(key)).map(strip)));
 

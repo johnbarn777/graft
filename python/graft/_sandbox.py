@@ -221,9 +221,12 @@ class Sandbox:
 
     # ── runs ────────────────────────────────────────────────────────────────
 
-    async def invoke(self, kind, name, payload):
-        """Run a command or event handler. Runs are queued: one at a time per feature."""
+    async def invoke(self, kind, name, payload, check=None):
+        """Run a command or event handler. Runs are queued: one at a time per feature. `check` is awaited when this
+        one's turn comes; if it raises, nothing runs."""
         async with self._lock:
+            if check:
+                await check()
             try:
                 return await self._invoke_now(kind, name, payload)
             except CRASHES:

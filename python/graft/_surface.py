@@ -13,14 +13,16 @@ from datetime import datetime, timedelta
 
 from ._builtins import (
     BEFORE_PREFIX, BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
-    TIME_EVENTS, Refusal, Storage, StoreAdapter, clock_of, default_fetch, host_matches, is_covered, iso_utc,
-    is_host_pattern, maybe_await, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
+    TIME_EVENTS, Refusal, Storage, clock_of, default_fetch, host_matches, is_covered, iso_utc,
+    is_host_pattern, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
     zone_problem,
 )
 from ._describe import render_guide
+from ._errors import GraftError, HostError
 from ._extensions import AUDIT_BATCH, EXTENSION_OPTIONS, graft_definition, install_payload, spec_entry
 from ._request import plain, render_live_request
 from ._sandbox import Sandbox
+from ._saved import OneAtATime, Saved, StoreAdapter, maybe_await
 from ._shape import (
     check_shape, command_input_problem, command_problem, forbidden_key, parse_input, render_shape, validate_shape,
 )
@@ -37,15 +39,6 @@ APPROVALS_WAITING = 20
 REQUESTS_KEEP = 20
 REQUESTS_SIZE = 2 * 1024 * 1024
 _NAME = re.compile(r"^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$", re.ASCII)
-
-
-class GraftError(Exception):
-    """Something a host should show or log: a refused install, a failed run, a misconfigured surface.
-    The message says what to do next."""
-
-
-class HostError(GraftError):
-    """An error about the host's own store or files, which agents are never shown."""
 
 
 class CapabilityError(Exception):
@@ -84,8 +77,11 @@ def surface(**spec) -> "Surface":
         limits={"ms": 5000, "memory_mb": 32, "calls": 1000},  # per run of a command or event handler
         network=["api.example.com"],         # domains features may be granted; default none
         schedule=False,                      # run every.hour / every.day / every.month
-        store=None,                          # where feature storage and the list of installs live; a dict
-                                             # works; default in memory. Call restore() at startup
+        store=None,                          # where feature storage, installs and approvals live; a dict
+                                             # works; default in memory. Call restore() at startup. If several
+                                             # processes use one store, give it swap(key, old, new): save new
+                                             # only if the saved text is still old (None: nothing is saved), in
+                                             # one atomic step, and return whether it did
         approve=["destructive"],             # effects that need the user's yes for each call: the call fails
                                              # "waiting for approval"; answer with approvals(), approve(), deny()
         fetch=None,                          # async (FetchRequest) -> FetchResponse; default: the standard library
@@ -170,8 +166,6 @@ class Surface:
             raise GraftError('approve should list the effects that need the user\'s approval, from "read", "write" '
                              'and "destructive", like ["destructive"]')
         self.approval_effects = list(dict.fromkeys(approve))
-        self._approvals: dict[str, dict] = {}
-        self._next_approval = 1
         self._kept: dict[str, dict] = {}
         self._event_notes = {}
         for event, means in list(events.items()):
@@ -226,13 +220,14 @@ class Surface:
         self.fetch_impl = fetch or default_fetch
         self.now = now or datetime.now
         self.audit_log: list[dict] = []
-        self._store = StoreAdapter({} if store is None else store)
+        self._saved = Saved(StoreAdapter({} if store is None else store))
         self._secret_store = StoreAdapter({} if secret_store is None else secret_store)
-        self._storage = Storage(self._store)
+        self._storage = Storage(self._saved)
         self._features: list[Feature] = []
-        self._next_id = 1
-        self._installs_lock = None
-        self._installs_loop = None
+        self._in_order = OneAtATime()  # one look at a user's saved installs at a time
+        self._seen: dict = {}  # user -> the text of their saved installs, as last read here
+        self._mine: set[str] = set()  # ids being installed or already uninstalled here: never started from the store
+        self._joined = False  # whether restore() was called, so installs from other processes run here too
         self._net_slots = asyncio.Semaphore(NET_PER_SURFACE)
         self._last_fired: dict[str, str] = {}
         self._clock: asyncio.Task | None = None
@@ -315,67 +310,85 @@ class Surface:
 
     # ── approvals ───────────────────────────────────────────────────────────
 
-    def approvals(self, user: str | None = None) -> list[dict]:
+    async def approvals(self, user: str | None = None) -> list[dict]:
         """Calls waiting for a person's answer, and answers not yet used, oldest first. Show the user
         each one (`does` and `input` say what it will do), then call approve(id) or deny(id). An
         approval lasts 24 hours. Pass a user for only theirs."""
-        self._drop_expired_approvals()
-        return [_shown(a) for a in self._approvals.values() if user is None or a["user"] == user]
+        live = []
 
-    def approve(self, id: str, *, user: str | None = None) -> dict:
+        def look(all):
+            live[:] = all["approvals"]
+
+        await self._update_approvals(look)
+        return [_shown(a) for a in live if user is None or a["user"] == user]
+
+    async def approve(self, id: str, *, user: str | None = None) -> dict:
         """Let one waiting call go ahead: the next identical call from that feature runs, once. Pass `user`,
         the person answering, when the id comes from a request of theirs: only their own calls can be answered."""
-        return self._answer(id, "approved", user)
+        return await self._answer(id, "approved", user)
 
-    def deny(self, id: str, *, user: str | None = None) -> dict:
+    async def deny(self, id: str, *, user: str | None = None) -> dict:
         """Refuse one waiting call: the feature's identical calls fail with "said no" until it expires.
         Takes `user` as approve does."""
-        return self._answer(id, "denied", user)
+        return await self._answer(id, "denied", user)
 
-    def _answer(self, id, status, user):
-        self._drop_expired_approvals()
-        approval = self._approvals.get(id)
-        if approval is None or (user is not None and approval["user"] != user):
-            raise GraftError(f'No approval "{_clip(id, 100)}" is waiting. It may have expired (approvals last 24 hours) '
-                             "or been used. List them with approvals(user)")
-        approval["status"] = status
-        return _shown(approval)
+    async def _answer(self, id, status, user):
+        answered = {}
 
-    def _drop_expired_approvals(self):
-        now = self.now().timestamp()
-        for id in [id for id, a in self._approvals.items() if a["_expires"] <= now]:
-            del self._approvals[id]
+        def answer(all):
+            found = next((a for a in all["approvals"] if a["id"] == id and (user is None or a["user"] == user)), None)
+            if found is None:
+                raise GraftError(f'No approval "{_clip(id, 100)}" is waiting. It may have expired (approvals last 24 '
+                                 "hours) or been used. List them with approvals(user)")
+            answered.update({**found, "status": status})
+            return {**all, "approvals": [answered if a is found else a for a in all["approvals"]]}
 
-    def _approval(self, feature, capability, cap, value, entry):
-        """Use an approval for this exact call, or ask for one. Raises while there is no yes."""
-        self._drop_expired_approvals()
+        await self._update_approvals(answer)
+        return _shown(answered)
+
+    async def _update_approvals(self, change):
+        """Change the saved approvals; expired ones are left out."""
+        def live(all):
+            now = self.now().timestamp()
+            return change({**all, "approvals": [a for a in all["approvals"] if a["_expires"] > now]})
+
+        await self._update_list(APPROVALS_KEY, "approvals", "approvals", live)
+
+    async def _approval(self, feature, capability, cap, value, entry):
+        """Use an approval for this exact call, or ask for one. Returns once there is a yes, used up; raises while
+        there is none."""
         key = to_json([feature.id, capability, json.dumps(value, sort_keys=True, ensure_ascii=False,
                                                           separators=(",", ":"))])
-        found = next((a for a in self._approvals.values() if a["_key"] == key), None)
-        if found:
-            entry["approval"] = found["id"]
-        if found and found["status"] == "approved":
-            del self._approvals[found["id"]]
-            return
-        if found and found["status"] == "denied":
-            raise Refusal(f'The user said no to "{capability}" with this input (approval {found["id"]}), so it '
-                          "didn't run. Don't try it again; tell the user, and ask what they want instead")
-        if not found:
-            waiting = sum(1 for a in self._approvals.values() if a["user"] == feature.user and a["status"] == "waiting")
+        found = None
+
+        def use_or_ask(all):
+            nonlocal found
+            found = next((a for a in all["approvals"] if a["_key"] == key), None)
+            if found and found["status"] == "approved":
+                return {**all, "approvals": [a for a in all["approvals"] if a is not found]}
+            if found:
+                return None
+            waiting = sum(1 for a in all["approvals"] if a["user"] == feature.user and a["status"] == "waiting")
             if waiting >= APPROVALS_WAITING:
                 raise Refusal(f'"{capability}" needs the user\'s approval, and {APPROVALS_WAITING} calls are already '
                               "waiting for it. Ask them to approve or deny those first")
             now = self.now()
-            id = f"a{self._next_approval}"
-            self._next_approval += 1
-            self._approvals[id] = {
-                "id": id, "user": feature.user, "feature": feature.name, "feature_id": feature.id,
+            found = {
+                "id": f"a{all['next']}", "user": feature.user, "feature": feature.name, "feature_id": feature.id,
                 "feature_hash": feature.hash, "capability": capability, "does": cap["does"], "input": value,
                 "status": "waiting", "at": iso_utc(now), "expires_at": iso_utc(now + timedelta(hours=APPROVAL_HOURS)),
                 "_key": key, "_expires": (now + timedelta(hours=APPROVAL_HOURS)).timestamp(),
             }
-            entry["approval"] = id
-        raise Refusal(f'"{capability}" is waiting for approval ({entry["approval"]}): it needs the user\'s yes '
+            return {"next": all["next"] + 1, "approvals": [*all["approvals"], found]}
+
+        await self._update_approvals(use_or_ask)
+        entry["approval"] = found["id"]
+        if found["status"] == "approved":
+            return
+        if found["status"] == "denied":
+            raise Refusal(f'The user said no to "{capability}" with this input (approval {found["id"]}), so it '
+                          "didn't run. Don't try it again; tell the user, and ask what they want instead")
+        raise Refusal(f'"{capability}" is waiting for approval ({found["id"]}): it needs the user\'s yes '
                       f"each time, so it didn't run. {self.name} has asked them. Stop here; once they approve, run the "
                       "same command with the same input again")
 
@@ -385,13 +398,15 @@ class Surface:
         """Installs that agents asked for through `serve`, oldest first, waiting or denied. Show the user each
         one's `markdown`: why, every scope and what it allows, and what it `replaces`. Then call
         approve_install(id) or deny_install(id). Pass a user for only theirs."""
-        saved, records = [], []
-        await self._update_requests(lambda all: saved.extend(all["requests"]))
-        await self._update_installs(lambda all: records.extend(all))
+        saved = []
+
+        def look(all):
+            saved[:] = [r for r in all["requests"] if user is None or r["user"] == user]
+
+        await self._update_requests(look)
+        records = await self._installs_of(dict.fromkeys(r["user"] for r in saved))
         shown = []
         for r in saved:
-            if user is not None and r["user"] != user:
-                continue
             replaces = [{"id": i["id"], "hash": i["hash"], "grant": i["grant"]} for i in records
                         if i["user"] == r["user"] and i["name"] == r["name"]]
             shown.append({**r, "replaces": replaces, "markdown": render_live_request(self.contract, r, replaces)})
@@ -411,12 +426,10 @@ class Surface:
             if isinstance(error, Exception):
                 error.args = (plain(str(error)),)
             raise
-        older = []
-        await self._update_installs(lambda records: older.extend(
-            r["id"] for r in records
-            if r["user"] == request["user"] and r["name"] == request["name"] and r["id"] != feature.id))
-        for old in older:
-            await self.uninstall(old)
+        # Only older ones: two versions approved at the same moment must not remove each other.
+        for r in await self._installs_of([request["user"]]):
+            if r["name"] == request["name"] and _id_number(r["id"]) < _id_number(feature.id):
+                await self.uninstall(r["id"])
         return feature
 
     async def deny_install(self, id: str, *, user: str | None = None) -> None:
@@ -432,7 +445,7 @@ class Surface:
         taken = []
 
         def take(all):
-            taken.append(_waiting_request(all["requests"], id, user))
+            taken[:] = [_waiting_request(all["requests"], id, user)]
             return {**all, "requests": [r for r in all["requests"] if r is not taken[0]]}
 
         await self._update_requests(take)
@@ -454,14 +467,14 @@ class Surface:
             same = next((r for r in theirs if r["status"] == "waiting"
                          and [r[k] for k in same_if] == [request[k] for k in same_if]), None)
             if same:
-                asked.append(same["id"])
+                asked[:] = [same["id"]]
                 return None
             others = [r for r in theirs if r["name"] != request["name"]]
             if sum(1 for r in others if r["status"] == "waiting") >= REQUESTS_KEEP:
                 raise GraftError(f"{user} already has {REQUESTS_KEEP} install requests waiting. Ask them to answer "
                                  "those first")
             dropped = {r["id"] for r in theirs if r["name"] == request["name"]}
-            asked.append(f"r{all['next']}")
+            asked[:] = [f"r{all['next']}"]
             kept = {"id": asked[0], "user": user, "status": "waiting", "at": iso_utc(self.now()), **request,
                     "source": made["source"]}
             denied = [r for r in others if r["status"] == "denied"]
@@ -482,8 +495,7 @@ class Surface:
     async def _history(self, user: str) -> list[dict]:
         """For serve: what graft migrate reads about a user's features: each one's hash, version and the steps it
         was tried with."""
-        records = []
-        await self._update_installs(lambda all: records.extend(r for r in all if r["user"] == user))
+        records = await self._installs_of([user])
         return [{"hash": r.get("hash"), "surfaceVersion": r.get("surfaceVersion"), "tried": r.get("tried")}
                 for r in [*records, *await self.install_requests(user)]]
 
@@ -532,30 +544,76 @@ class Surface:
         moves to the new version.
 
         Returns [{"id", "name", "user", "ok", "error"?}]."""
-        records = []
-        await self._update_installs(lambda saved: records.extend(saved))
+        self._joined = True
+        self._start_clock()  # features to tick may come from another process
         results = []
-        for record in records:
-            if any(f.id == record.get("id") for f in self._features):
-                continue
-            try:
-                source = record.get("source")
-                digest = hashlib.sha256(source.encode("utf-8")).hexdigest() if isinstance(source, str) else None
-                if f"sha256:{digest}" != record.get("hash"):
-                    raise GraftError("Its saved code doesn't match its hash, so it wasn't run. Install it again from its origin")
-                f = await self._install(source, user=record["user"], grant=record.get("grant") or [],
-                                        name=record.get("name"), origin=record.get("origin"),
-                                        limits=record.get("limits"), record=record)
-                self._kept.pop(record["id"], None)
-                results.append({"id": record["id"], "name": f.name, "user": record["user"], "ok": True})
-            except Exception as error:
-                self._kept[record.get("id")] = {
-                    "id": record.get("id"), "name": record.get("name"), "user": record.get("user"),
-                    "error": f"{self.name} couldn't save it, so it isn't running. It's tried again when {self.name} "
-                             "restarts" if isinstance(error, HostError) else str(error)}
-                results.append({"id": record.get("id"), "name": record.get("name"), "user": record.get("user"),
-                                "ok": False, "error": str(error)})
-        return results
+        for user in (await self._index())["users"]:
+            results.extend(await self._look(user, again=True))
+        return sorted(results, key=lambda r: _id_number(r["id"]))
+
+    async def sync(self, user: str) -> None:
+        """Bring one user's features up to date with the store: stop those uninstalled in another process and, once
+        restore() was called, run those installed there. Events, before hooks, the schedule and runs do it
+        themselves. If several processes share the store, call it before commands(user) and features(user), which
+        only list."""
+        if not user:
+            raise GraftError("sync() needs the user whose features to look up: sync(user)")
+        await self._look(user)
+
+    async def _look(self, user, again=False) -> list[dict]:
+        """What sync does. With `again`, also try the ones kept earlier. Returns what became of each it started."""
+        async with self._in_order(user):
+            # Listed before reading: each was saved before it was listed, so one that isn't saved now is gone.
+            running = self.features(user)
+            raw = await self._saved.get(_installs_key(user))
+            if not again and user in self._seen and self._seen[user] == raw:
+                return []
+            records = _read_installs(raw, user)
+            saved = {r.get("id") for r in records}
+            for f in running:
+                if f.id not in saved:
+                    self._unload(f)
+            for k in list(self._kept.values()):
+                if k["user"] == user and k["id"] not in saved:
+                    self._kept.pop(k["id"], None)
+            results = []
+            for record in records if self._joined else []:
+                id = record.get("id")
+                if id in self._mine or (id in self._kept and not again) or any(f.id == id for f in self._features):
+                    continue
+                results.append(await self._start(record))
+            self._seen[user] = raw
+            return results
+
+    async def _start(self, record) -> dict:
+        """Run one saved install, or keep it with the reason it can't run."""
+        id, user = record.get("id"), record.get("user")
+        try:
+            source = record.get("source")
+            digest = hashlib.sha256(source.encode("utf-8")).hexdigest() if isinstance(source, str) else None
+            if f"sha256:{digest}" != record.get("hash"):
+                raise GraftError("Its saved code doesn't match its hash, so it wasn't run. Install it again from its origin")
+            f = await self._install(source, user=user, grant=record.get("grant") or [], name=record.get("name"),
+                                    origin=record.get("origin"), limits=record.get("limits"), record=record)
+            self._kept.pop(id, None)
+            return {"id": id, "name": f.name, "user": user, "ok": True}
+        except Exception as error:
+            self._kept[id] = {
+                "id": id, "name": record.get("name"), "user": user,
+                "error": f"{self.name} couldn't save it, so it isn't running. It's tried again when {self.name} "
+                         "restarts" if isinstance(error, HostError) else str(error)}
+            return {"id": id, "name": record.get("name"), "user": user, "ok": False, "error": str(error)}
+
+    async def _still_installed(self, feature: "Feature"):
+        """For Feature: raise unless it's still installed, here and in the store. No answer from the store is a no."""
+        try:
+            if feature in self._features:
+                await self._look(feature.user)
+        except Exception as error:
+            raise HostError(f"{self.name} couldn't check that {feature.name} is still installed, so it didn't run: "
+                            f"{error}") from error
+        if feature not in self._features:
+            raise GraftError(f"{feature.name} was uninstalled, so it can't run. Install it again to use it")
 
     async def uninstall(self, id: str) -> None:
         """Uninstall a feature by id, whether it's running or was kept by restore(). Returns once
@@ -563,27 +621,44 @@ class Surface:
         started = time.perf_counter()
         feature = next((f for f in self._features if f.id == id), None)
         if feature:
-            feature.sandbox.dispose()
             self._unload(feature)
-        gone = []
+            return await self._remove(feature, started)
+        r = next((r for r in await self._installs_of((await self._index())["users"]) if r.get("id") == id), None)
+        if r is None or not await self._drop(r["user"], id):
+            return
+        if not r.get("name") and isinstance(r.get("source"), str):
+            digest = hashlib.sha256(r["source"].encode("utf-8")).hexdigest()
+            await self._saved.remove(to_json([r["user"], "source", digest]))
+        self._audit_install("uninstall", started, user=r.get("user"), name=r.get("name"), id=id,
+                            hash=r.get("hash"), version=r.get("surfaceVersion"), origin=r.get("origin"),
+                            grant=sorted(r.get("grant") or []), outcome="uninstalled")
+
+    async def _remove(self, feature: "Feature", started):
+        """Take a feature that was just stopped here out of the store."""
+        there = await self._drop(feature.user, feature.id)
+        if json.loads(feature.storage_key)[1] == "source":
+            await self._saved.remove(feature.storage_key)
+        if there:
+            self._audit_install("uninstall", started, user=feature.user, name=feature.name, id=feature.id,
+                                hash=feature.hash, version=feature.surface_version, origin=feature.origin,
+                                grant=sorted(feature.grant), outcome="uninstalled")
+
+    async def _drop(self, user, id) -> bool:
+        """Take an install and its approvals out of the store. Returns whether it was there."""
+        self._mine.add(id)
+        there = False
 
         def drop(records):
-            gone.extend(r for r in records if r.get("id") == id)
-            return [r for r in records if r.get("id") != id] if gone else None
+            nonlocal there
+            there = any(r.get("id") == id for r in records)
+            return [r for r in records if r.get("id") != id] if there else None
 
-        await self._update_installs(drop)
+        await self._update_installs(user, drop)
         self._kept.pop(id, None)
-        if not feature and gone and not gone[0].get("name") and isinstance(gone[0].get("source"), str) \
-                and self._store.can_delete:
-            digest = hashlib.sha256(gone[0]["source"].encode("utf-8")).hexdigest()
-            await self._store.delete(to_json([gone[0]["user"], "source", digest]))
-        if feature:
-            self._audit_uninstall(feature, started)
-        elif gone:
-            r = gone[0]
-            self._audit_install("uninstall", started, user=r.get("user"), name=r.get("name"), id=id,
-                                hash=r.get("hash"), version=r.get("surfaceVersion"), origin=r.get("origin"),
-                                grant=sorted(r.get("grant") or []), outcome="uninstalled")
+        await self._update_approvals(
+            lambda all: {**all, "approvals": [a for a in all["approvals"] if a["feature_id"] != id]}
+            if any(a["feature_id"] == id for a in all["approvals"]) else None)
+        return there
 
     async def install(self, source: str, *, user: str, grant=(), name: str | None = None, origin: str | None = None,
                       limits=None) -> "Feature":
@@ -729,29 +804,22 @@ class Surface:
         installed_at = (record or {}).get("at") or _now_iso()
         made = {"surfaceVersion": self.version, "uses": uses_of(self.contract, shape)}
         if record is None:
-            ids = []
-
-            def add(records):
-                highest = max([self._next_id - 1, *(_id_number(r.get("id")) for r in records)])
-                ids.append(f"f{highest + 1}")
-                self._next_id = highest + 2
-                return [*records, {"id": ids[0], "user": user, "name": name, "origin": kept, "hash": hash,
-                                   "grant": list(granted), "limits": limits, "source": source, "at": installed_at, **made,
-                                   **({"tried": tried} if tried else {})}]
-
             try:
-                await self._update_installs(add)
+                id = await self._new_id(user)
+                self._mine.add(id)
+                await self._update_installs(user, lambda records: [
+                    *records, {"id": id, "user": user, "name": name, "origin": kept, "hash": hash,
+                               "grant": list(granted), "limits": limits, "source": source, "at": installed_at, **made,
+                               **({"tried": tried} if tried else {})}])
             except Exception as error:
                 sandbox.dispose()
                 label = name or shape.get("name") or "Feature"
                 raise HostError(f"{label} couldn't be saved, so it wasn't installed: {error}") from None
-            id = ids[0]
         else:
             id = record["id"]
-            self._next_id = max(self._next_id, _id_number(id) + 1)
             if moved:
                 try:
-                    await self._update_installs(lambda records: [{**r, **made} if r.get("id") == id else r
+                    await self._update_installs(user, lambda records: [{**r, **made} if r.get("id") == id else r
                                                                  for r in records])
                 except Exception as error:
                     sandbox.dispose()
@@ -764,6 +832,9 @@ class Surface:
                           installed_at=installed_at, surface_version=surface_version)
         holder.append(feature)
         self._features.append(feature)
+        # It may have been uninstalled elsewhere already, so the next look compares it with the store.
+        self._seen.pop(user, None)
+        self._mine.discard(id)
         if record is None:
             self._audit_install("install", started, user=user, name=feature.name, id=id, hash=hash,
                                 version=surface_version, origin=kept, grant=sorted([*(["*"] if "*" in grant else []), *granted]), outcome="installed",
@@ -773,14 +844,19 @@ class Surface:
         for event in feature.on:
             if event not in TIME_EVENTS:
                 continue
-            key = _schedule_key(storage_key, event)
-            last = await self._store.get(key)
-            if not last:
-                await self._store.set(key, periods[event])
-            self._last_fired[f"{feature.id}|{event}"] = last or periods[event]
+            await self._saved.update(_schedule_key(storage_key, event), lambda saved: saved or periods[event])
+            self._last_fired[f"{feature.id}|{event}"] = await self._saved.get(_schedule_key(storage_key, event))
         return feature
 
     # ── events ──────────────────────────────────────────────────────────────
+
+    async def _listeners(self, user, event) -> list["Feature"]:
+        """A user's features that listen for an event, oldest first. If the store can't be read, each run then says so."""
+        try:
+            await self._look(user)
+        except GraftError:
+            pass
+        return [f for f in self.features(user) if event in f.on]
 
     async def emit(self, event: str, payload=None, *, user: str | None = None) -> list[dict]:
         """Tell one user's features that something happened. Delivered only to features that
@@ -792,7 +868,7 @@ class Surface:
         if not user:
             raise GraftError(f'emit("{event}") needs the user it concerns: emit(event, payload, user="ana")')
         deliveries = []
-        for f in [f for f in self._features if f.user == user and event in f.on]:
+        for f in await self._listeners(user, event):
             try:
                 result = await f._invoke("event", event, {} if payload is None else payload)
                 deliveries.append({"feature": f.name, "id": f.id, "ok": True, "result": result})
@@ -818,7 +894,7 @@ class Surface:
         event = BEFORE_PREFIX + action
         current = payload
         deliveries = []
-        for f in [f for f in self._features if f.user == user and event in f.on]:
+        for f in await self._listeners(user, event):
             delivery = {"feature": f.name, "id": f.id, "ok": False}
             deliveries.append(delivery)
             try:
@@ -845,22 +921,34 @@ class Surface:
             {"feature": f.name, "id": f.id, "command": c, "does": f._command_specs[c]["does"],
              "input": None if f._command_specs[c]["input"] is None else dict(f._command_specs[c]["input"]),
              "run": (lambda input=None, f=f, c=c: f.run(c, input))}
-            for f in self._features if f.user == user for c in f.commands
+            for f in self.features(user) for c in f.commands
         ]
 
     def features(self, user: str) -> list["Feature"]:
-        """Features installed for a user."""
-        return [f for f in self._features if f.user == user]
+        """Features installed for a user, oldest first. Like commands(user), it lists what this process knows: see
+        sync(user)."""
+        return sorted((f for f in self._features if f.user == user), key=lambda f: _id_number(f.id))
 
     async def tick(self, now: datetime | None = None) -> list[dict]:
         """Fire any scheduled events that are due. Runs every minute on its own when
         `schedule=True` (inside a running event loop); call it yourself to drive time from your
         own scheduler or tests. Missed periods fire once, including periods missed while the
-        host was down (the last period fired is kept in the store)."""
+        host was down (the last period fired is kept in the store). If several processes share the
+        store, each may tick: one of them fires it."""
         now = now or self.now()
         deliveries = []
         zones = {}
-        for f in list(self._features):
+        users = [f.user for f in self._features]
+        try:
+            users = (await self._index())["users"] if self._joined else users
+        except GraftError:
+            pass
+        for user in dict.fromkeys(users):
+            try:
+                await self._look(user)
+            except GraftError:
+                pass
+        for f in sorted(self._features, key=lambda f: _id_number(f.id)):
             if not any(event in TIME_EVENTS for event in f.on):
                 continue
             if f.user not in zones:
@@ -873,14 +961,29 @@ class Surface:
                 last = self._last_fired.get(key)
                 if f not in self._features or last is None or periods[event] <= last:
                     continue
-                self._last_fired[key] = periods[event]
-                await self._store.set(_schedule_key(f.storage_key, event), periods[event])
                 try:
-                    result = await f._invoke("event", event, {**payload, "previous": last})
+                    previous = await self._claim(f, event, periods[event], last)
+                    self._last_fired[key] = periods[event]
+                    if previous is None:
+                        continue
+                    result = await f._invoke("event", event, {**payload, "previous": previous})
                     deliveries.append({"feature": f.name, "id": f.id, "event": event, "ok": True, "result": result})
                 except Exception as error:
                     deliveries.append({"feature": f.name, "id": f.id, "event": event, "ok": False, "error": str(error)})
         return deliveries
+
+    async def _claim(self, feature: "Feature", event, period, last) -> str | None:
+        """Take a period for this process to fire, before firing it. Returns the last one fired, or None if another
+        process has this one."""
+        previous = None
+
+        def take(saved):
+            nonlocal previous
+            previous = None if saved and saved >= period else saved or last
+            return None if previous is None else period
+
+        await self._saved.update(_schedule_key(feature.storage_key, event), take)
+        return previous
 
     def close(self):
         """Stop the scheduler, and Graft's own surface's."""
@@ -897,9 +1000,8 @@ class Surface:
             await asyncio.shield(self._exporting)
 
     def _export_audit(self, entry: dict):
-        """Queue an audit entry for extensions, if any listen; one delivery at a time, never blocking the call."""
-        ext = self.extensions
-        if ext is None or not any("audit.written" in f.on for f in ext.features(self.extensions_user)):
+        """Queue an audit entry for extensions, if there may be any; one delivery at a time, never blocking the call."""
+        if self.extensions is None:
             return
         self._audit_queue.append(spec_entry(entry))
         if len(self._audit_queue) > AUDIT_KEEP:
@@ -937,89 +1039,81 @@ class Surface:
             self._clock = asyncio.get_running_loop().create_task(every_minute())
 
     def _forget(self, feature: "Feature"):
-        """Unload a feature and drop it from the saved installs. Returns the task doing that, or None."""
+        """Stop a feature at once and take it out of the store. Returns the task doing that, or None."""
         if feature not in self._features:
             return None
         self._unload(feature)
+
+        async def remove():
+            await self._remove(feature, time.perf_counter())
+
         try:
-            self._audit_uninstall(feature, time.perf_counter())
-        except RuntimeError:
-            pass
-        drop = self._update_installs(lambda records: [r for r in records if r.get("id") != feature.id])
-        try:
-            task = asyncio.get_running_loop().create_task(drop)
+            task = asyncio.get_running_loop().create_task(remove())
             task.add_done_callback(lambda t: t.cancelled() or t.exception())
             return task
         except RuntimeError:
-            try:
-                asyncio.run(drop)
-            except Exception:
-                pass
-            return None
+            pass
 
-    async def _update_installs(self, change):
-        """Read the saved installs, let `change` return the new list (or None to keep it), and save it.
-        One at a time."""
-        async with self._saved_lock():
-            raw = await self._stored("get", INSTALLS_KEY)
-            try:
-                records = json.loads(raw) if raw else []
-                if not isinstance(records, list):
-                    raise ValueError("not a list")
-            except ValueError:
-                raise HostError(f"the saved list of installed features (store key {INSTALLS_KEY}) can't be read; "
-                                 "fix or remove it") from None
-            changed = change(records)
-            if changed is not None:
-                await self._stored("set", INSTALLS_KEY, to_json(changed))
+        async def remove_and_flush():
+            await remove()
+            await self.flush()
+
+        try:
+            asyncio.run(remove_and_flush())
+        except GraftError:
+            pass
+        return None
+
+    async def _index(self) -> dict:
+        """The next install's number, and every user who has had a feature."""
+        return _read_index(await self._saved.get(INSTALLS_KEY))
+
+    async def _new_id(self, user) -> str:
+        """An id no install has had, for one of this user's."""
+        id = None
+
+        def take(raw):
+            nonlocal id
+            index = _read_index(raw)
+            id = f"f{index['next']}"
+            users = index["users"]
+            return to_json({"next": index["next"] + 1, "users": users if user in users else [*users, user]})
+
+        await self._saved.update(INSTALLS_KEY, take)
+        return id
+
+    async def _installs_of(self, users) -> list[dict]:
+        """The saved installs of some users."""
+        return [r for user in users for r in _read_installs(await self._saved.get(_installs_key(user)), user)]
+
+    async def _update_installs(self, user, change):
+        """Read a user's saved installs, let `change` return the new list (or None to keep it), and save it."""
+        def text(raw):
+            changed = change(_read_installs(raw, user))
+            return None if changed is None else to_json(changed)
+
+        await self._saved.update(_installs_key(user), text)
 
     async def _update_requests(self, change):
-        """Read the saved install requests, let `change` return the new ones (or None to keep them), and save them.
-        One at a time."""
-        async with self._saved_lock():
-            raw = await self._stored("get", REQUESTS_KEY)
-            try:
-                all = json.loads(raw) if raw else {"next": 1, "requests": []}
-                if not isinstance(all["requests"], list) or not isinstance(all["next"], int):
-                    raise ValueError("not requests")
-            except (ValueError, KeyError, TypeError):
-                raise HostError(f"the saved install requests (store key {REQUESTS_KEY}) can't be read; fix or remove "
-                                 "them") from None
-            changed = change(all)
-            if changed is not None:
-                await self._stored("set", REQUESTS_KEY, to_json(changed))
+        """Read the saved install requests, let `change` return the new ones (or None to keep them), and save them."""
+        await self._update_list(REQUESTS_KEY, "requests", "install requests", change)
 
-    async def _stored(self, op, *args):
-        """Use the store for the host's own lists. What goes wrong there is for the host to see, not for an agent."""
-        try:
-            return await getattr(self._store, op)(*args)
-        except Exception as error:
-            raise HostError(str(error)) from error
+    async def _update_list(self, key, name, what, change):
+        """Change a saved {"next": n, name: [...]}, where `next` numbers the next entry."""
+        def text(raw):
+            changed = change(_read(raw, {"next": 1, name: []}, lambda v: isinstance(v[name], list)
+                                   and isinstance(v["next"], int), what, key))
+            return None if changed is None else to_json(changed)
 
-    def _saved_lock(self) -> asyncio.Lock:
-        """The lock around the saved installs and requests, for the loop now running."""
-        loop = asyncio.get_running_loop()
-        if self._installs_loop is not loop:
-            self._installs_loop, self._installs_lock = loop, asyncio.Lock()
-        return self._installs_lock
+        await self._saved.update(key, text)
 
     def _unload(self, feature: "Feature"):
+        """Stop a feature here, and leave the store alone."""
+        feature.sandbox.dispose()
         if feature in self._features:
             self._features.remove(feature)
-        for id in [id for id, a in self._approvals.items() if a["feature_id"] == feature.id]:
-            del self._approvals[id]
         for event in TIME_EVENTS:
             self._last_fired.pop(f"{feature.id}|{event}", None)
-        if json.loads(feature.storage_key)[1] == "source" and self._store.can_delete:
-            try:
-                loop = asyncio.get_running_loop()
-            except RuntimeError:
-                loop = None
-            if loop:
-                task = loop.create_task(self._store.delete(feature.storage_key))
-                task.add_done_callback(lambda t: t.cancelled() or t.exception())
-            else:
-                asyncio.run(self._store.delete(feature.storage_key))
 
     # ── the call path ───────────────────────────────────────────────────────
 
@@ -1089,7 +1183,7 @@ class Surface:
             if problem:
                 raise Refusal(f"{capability}: {problem}")
             if _effect_of(cap) in self.approval_effects:
-                self._approval(feature, capability, cap, value, entry)
+                await self._approval(feature, capability, cap, value, entry)
             who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
             text = _result_json(await maybe_await(cap["run"](value, who)))
             entry["ok"] = True
@@ -1137,11 +1231,6 @@ class Surface:
         if error:
             entry["error"] = error
         self._record(entry)
-
-    def _audit_uninstall(self, feature: "Feature", started):
-        self._audit_install("uninstall", started, user=feature.user, name=feature.name, id=feature.id,
-                            hash=feature.hash, version=feature.surface_version, origin=feature.origin, grant=sorted(feature.grant),
-                            outcome="uninstalled")
 
     async def _builtin(self, feature: "Feature", name: str, value, entry: dict):
         problem = check_shape(value, BUILTIN_CAPABILITIES[name]["input"])
@@ -1234,9 +1323,11 @@ class Feature:
         self.stats["last_run_at"] = _now_iso()
         self.stats["by_entry"][key] = self.stats["by_entry"].get(key, 0) + 1
         try:
-            return await self.sandbox.invoke(kind, name, payload)
+            return await self.sandbox.invoke(kind, name, payload, lambda: self.surface._still_installed(self))
         except Exception as error:
             self.stats["failures"] += 1
+            if isinstance(error, HostError):
+                raise
             raise GraftError(str(error)) from None
 
     def give_back(self, *, why: str | None = None, request: str | None = None) -> str:
@@ -1310,15 +1401,40 @@ class Feature:
     def uninstall(self):
         """Stop this feature and forget it, here and in the store. Inside an event loop, returns
         the task updating the store: await it to be sure it's gone before a restart."""
-        self.sandbox.dispose()
         return self.surface._forget(self)
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
 
-# Where the list of installed features is kept in the store. Feature storage keys are longer arrays.
+# Where the host's own lists are kept in the store: the index of installs, each user's installs, requests, approvals.
+# Feature storage keys are longer arrays.
 INSTALLS_KEY = to_json(["installs"])
 REQUESTS_KEY = to_json(["requests"])
+APPROVALS_KEY = to_json(["approvals"])
+
+
+def _installs_key(user) -> str:
+    return to_json(["installs", user])
+
+
+def _read(raw, empty, valid, what, key):
+    """Read one of the host's own lists."""
+    try:
+        value = json.loads(raw) if raw else empty
+        if valid(value):
+            return value
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise HostError(f"the saved {what} (store key {key}) can't be read; fix or remove them")
+
+
+def _read_index(raw) -> dict:
+    return _read(raw, {"next": 1, "users": []}, lambda v: isinstance(v["next"], int) and isinstance(v["users"], list),
+                 "installs' index", INSTALLS_KEY)
+
+
+def _read_installs(raw, user) -> list[dict]:
+    return _read(raw, [], lambda v: isinstance(v, list), f"installs of {user}", _installs_key(user))
 
 
 def _waiting_request(requests: list[dict], id, user: str | None) -> dict:

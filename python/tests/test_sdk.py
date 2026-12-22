@@ -502,7 +502,7 @@ class Surfaces(unittest.TestCase):
             return await f.run("get")
 
         self.assertEqual(run(go()), 1)
-        self.assertEqual(sorted(store.data), ['["installs"]', '["u","name","n"]'])
+        self.assertEqual(sorted(store.data), ['["installs","u"]', '["installs"]', '["u","name","n"]'])
 
     def test_give_back_describes_real_use(self):
         s = graft.surface(name="T", capabilities={"x.count": {"does": "Count.", "scope": "x", "input": {"n": "number?"},
@@ -540,9 +540,9 @@ class Restarts(unittest.TestCase):
 
         async def go():
             await graft.surface(**spec).install(source, user="u", origin="https://example.com/hi.js")
-            saved = json.loads(store['["installs"]'])
+            saved = json.loads(store['["installs","u"]'])
             saved[0]["source"] = 'export const commands = { hi: () => "tampered" };'
-            store['["installs"]'] = json.dumps(saved)
+            store['["installs","u"]'] = json.dumps(saved)
             results = await graft.surface(**spec).restore()
             self.assertEqual([r["ok"] for r in results], [False])
             self.assertRegex(results[0]["error"], "doesn't match its hash.*Install it again from its origin")
@@ -572,7 +572,7 @@ class Restarts(unittest.TestCase):
             f = await make("1.0.0", {"a": "string?"}).install(
                 'export const needs = ["x.read"]; export const commands = { hi: () => graft.x.read({}) };', user="u", grant=["x"])
             self.assertEqual(f.surface_version, "1.0.0")
-            key = '["installs"]'
+            key = '["installs","u"]'
             store[key] = json.dumps([{k: v for k, v in r.items() if k not in ("surfaceVersion", "uses")} for r in json.loads(store[key])])
             two = make("2.0.0", {"b": "string?"})
             self.assertEqual([r["ok"] for r in await two.restore()], [True])
@@ -598,11 +598,11 @@ class Approvals(unittest.TestCase):
                                 user="u", grant=["notes"])
             with self.assertRaisesRegex(graft.GraftError, r"waiting for approval \(a1\)"):
                 await f.run("w", {"id": "1"})
-            listed = s.approvals("u")[0]
+            listed = (await s.approvals("u"))[0]
             listed["status"] = "approved"
-            self.assertEqual(s.approvals("u")[0]["status"], "waiting")
+            self.assertEqual((await s.approvals("u"))[0]["status"], "waiting")
             self.assertNotIn("_key", listed)
-            self.assertEqual(s.approve(listed["id"])["status"], "approved")
+            self.assertEqual((await s.approve(listed["id"]))["status"], "approved")
             self.assertEqual(await f.run("w", {"id": "1"}), "1")
             self.assertEqual(seen, ["a1", "a1"])
             self.assertEqual(s.contract["capabilities"][0], {"name": "note.wipe", "does": "Wipe.", "scope": "notes",
@@ -667,8 +667,8 @@ class Secrets(unittest.TestCase):
             await f.run("go")
             self.assertEqual(seen, ["Bearer sk-ana-12345678"])
             self.assertEqual(await f.run("keys"), [])
-            self.assertEqual(list(store), ['["installs"]'], "only the list of installs: no secret in the store")
-            self.assertNotIn("sk-ana", store['["installs"]'])
+            self.assertEqual(sorted(store), ['["installs","ana"]', '["installs"]'], "only what's installed: no secret in the store")
+            self.assertNotIn("sk-ana", "".join(store.values()))
             await s.set_secret("ana", "key", None)
             self.assertEqual([x["stored"] for x in await s.secrets("ana")], [False])
             with self.assertRaisesRegex(graft.GraftError, 'hasn\'t stored the "key" secret'):

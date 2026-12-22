@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 407 tests, 338 of them conformance cases; 287 of those cases also pass in a browser page and a web worker |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 338 of 338; `python -m unittest discover -s python/tests`: 42 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 424 tests, 350 of them conformance cases; 298 of those cases also pass in a browser page and a web worker |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 350 of 350; `python -m unittest discover -s python/tests`: 46 tests |
 | Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
-| Conformance suite | 338 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 338, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 273 of 273 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 350 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 350, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 282 of 282 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check; two features moved across a breaking surface version by fresh agents, from `graft migrate`'s brief; one feature built, approved and run on a served budget by an agent with only a URL and a token (#8598) | `node examples/actual-budget/verify.js`: 25 of 25 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Four independent reviews, the last of `graft serve` after its builder's own (5 findings fixed, phase 9b): `graft serve`'s found 5 real ones and no sign-in bypass (see 9b), v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -62,7 +62,9 @@ Commits so far, oldest first:
   requests a person answers; a fresh agent's #8598 through it, and guides in
   parts (phase 9b);
 - the core in a browser and a web worker, and packages with only what a host
-  needs (phase 10a).
+  needs (phase 10a);
+- several processes on one store: `swap`, a check before every run, saved
+  approvals (phase 10b, first part).
 
 ## 2. Code map
 
@@ -70,6 +72,7 @@ Commits so far, oldest first:
 src/
   index.js       public entry: surface(), SPEC, serve(), endpoint()
   browser.js     the same entry in a browser, where serve() and endpoint() say they need Node
+  saved.js       every read-then-write on the host's store: one at a time, and with swap across processes
   sha256.js      hashes in plain JavaScript, the same in Node and browsers
   read-source.js, read-source.browser.js   reading a feature from a file, and why a browser can't
   stdio.js       graft mcp's transport over stdin and stdout
@@ -88,8 +91,10 @@ src/
   extensions.js  Graft's own surface on an app: its definition, and what before.feature.install sees
 bin/graft.js     the graft command: try, new, guide (--extensions), contract, migrate, mcp and serve; finds the host through graft.dev.js and graft.serve.js
 test/            node:test suites; conformance.test.js runs conformance/cases
-conformance/     language-neutral cases (JSON), JavaScript runner (run.js for Node, browser/ for a browser), format docs
+conformance/     language-neutral cases (JSON), JavaScript runner (run.js for Node, browser/ for a browser), format docs;
+                 sqlite-process.js is one host process for test/processes.test.js
 python/
+  graft/_saved.py, _errors.py   the store as in saved.js, and the errors a host sees
   graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
   graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
   graft/_surface.py      Surface and Feature, line for line with surface.js
@@ -866,9 +871,10 @@ guessing, and lower CPU limits where many people share one process.
 
 #### Phase 10: Someone else's app
 
-> The owner approved starting 10a on 2026-12-21. 10b to 10d are proposed: they
-> were revised that day after reading four real apps (ADOPTION.md, "What
-> adopting Graft takes today").
+> The owner approved starting 10a on 2026-12-21, and 10b with the two-process
+> fix on 2026-12-22. The rest of 10b, 10c and 10d are proposed: they were
+> revised after reading four real apps (ADOPTION.md, "What adopting Graft takes
+> today").
 
 **Goal:** connecting Graft to an app we didn't write is easy, and we have
 measured how easy. Everything so far was proven with us as the host.
@@ -890,12 +896,13 @@ measured how easy. Everything so far was proven with us as the host.
      used. Without `graft-sdk` installed, `npx graft` looks up a package that
      isn't ours. The README links to files the package doesn't ship.
 2. **10b. What every host hits.** In this order:
-   - **Several processes on one store.** An install, an uninstall and an
-     answer in one process hold in the others, simultaneous installs both
-     survive, and a scheduled event fires once. Today none of these is true.
-     The uninstall is a safety bug: revoked code keeps running. `store` has
-     only `get`, `set` and `delete`, so this needs a design first: an atomic
-     step in the store, or one process that owns the features.
+   - **Several processes on one store. Done (2026-12-22).** An install, an
+     uninstall and an answer in one process hold in the others, simultaneous
+     installs all survive, and a scheduled event fires once. 12 new cases, and
+     real processes over one SQLite file in both SDKs. Design below. *Not
+     checked:* Postgres or Redis, processes on several machines, and Node and
+     Python processes sharing one store, which isn't supported (approvals are
+     saved in each SDK's own style).
    - **TypeScript types** for the public API.
    - **Schemas a host already has.** `input` also takes a zod schema or JSON
      Schema, so nothing is written twice.
@@ -917,6 +924,38 @@ surface is slow.
   pass;
 - two processes on one store pass new conformance cases in both SDKs;
 - a host gets every screen without writing one.
+
+##### 10b design: several processes on one store
+
+Web and worker processes each build the same surface over one store. The
+store is the truth; what a process has loaded is a copy it checks.
+
+1. **One optional store method, `swap(key, from, to)`:** save `to` only if the
+   saved text is still `from` (null: nothing is saved), and say whether it
+   did. It's one statement in SQL. Every read-then-write goes through it and
+   tries again when it lost. Without it, one process must own the store.
+   *Rejected:* a lock the host provides (it must expire, and a process that
+   stalls past the expiry writes anyway); one process that owns the features
+   (every host then needs a way to call it).
+2. **Installs are saved per user,** under `["installs", user]`. `["installs"]`
+   holds the next id and the users. A process can then check one user's
+   features by reading one small text, and an id is never used twice.
+3. **Every run first reads that text,** with or without `swap`. A feature that
+   is gone from it stops and doesn't run. If the store can't be read, nothing
+   runs: like `canGrant`, it fails closed. A run already under way in another
+   process may finish, within its limits.
+4. **Installs from elsewhere are picked up** by `emit`, `before`, `tick`,
+   `restore()` and `sync(user)`, once the process has called `restore()`.
+   `commands(user)` and `features(user)` stay synchronous, so a host with
+   several processes calls `await s.sync(user)` before them.
+5. **A scheduled event is claimed before it fires,** by swapping the last
+   period in the store. A process that dies after claiming skips that period:
+   at most once, never twice.
+6. **Approvals are saved too,** so a yes given in one process lets the call
+   through in another, once. `approvals`, `approve` and `deny` become async.
+   Nothing is published, so this is the cheapest time to change them.
+7. **Still per process:** the audit log, a feature's logs and run counts, and
+   the limits on requests at once.
 
 #### Phase 11: UI slots
 
@@ -960,7 +999,7 @@ order above, this is newer.
   - Python (after `python3 -m venv python/.venv` and
     `python/.venv/bin/pip install wasmtime`):
     `python/.venv/bin/python -m unittest discover -s python/tests` runs the
-    suite, the Node-parity checks and the broken-SDK harness (about two minutes);
+    suite, the Node-parity checks and the broken-SDK harness (about a minute);
     `python/.venv/bin/python python/conformance_runner.py` prints the report.
 - **Both SDKs move together.** A behavior change lands in `src/` and
   `python/graft/` in the same change, with its conformance case and, for a
@@ -1022,6 +1061,8 @@ order above, this is newer.
   stack limit to 4 MB crashed the process, so don't.
 - **Python's `re` `$` matches before a trailing newline.** Use `fullmatch` for
   every allowlist pattern (header names, storage keys, hosts).
+- **`change` functions given to `update` may run several times,** once per lost
+  swap. Assign what they find; never append to it.
 - **Never cancel a capability call because its feature stopped.** The host's
   own work must finish; only the result is dropped (as Node does).
 - **`asyncio.to_thread` threads can't be cancelled.** Fetches run in Graft's own
@@ -1040,7 +1081,3 @@ order above, this is newer.
 - Whether and when to show Actual's maintainers the proof of concept.
 - Package names on npm and PyPI (`graft` is likely taken; `graft-sdk` is used
   locally for both, in `package.json` and `python/pyproject.toml`).
-- Whether approval ids should never be used again after a restart, as install
-  request ids aren't. Today they start again at `a1`, which only matters to a
-  host page left open across a restart. Doing it means keeping a counter in
-  the host's store.

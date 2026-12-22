@@ -220,12 +220,43 @@ the install fails and nothing is installed. Uninstalling removes it.
 - Saved code whose SHA-256 doesn't match its saved `hash` MUST NOT be run.
 - Grants are saved as resolved: `"*"` is saved as the scopes it covered, so a
   scope added to the surface later is never granted by a restore.
-- Ids of new installs MUST NOT repeat a saved id. A second `restore()` skips
+- An id MUST NOT be used again, even after its feature is uninstalled. A second `restore()` skips
   features already running.
 - A restored feature keeps its storage and its scheduled-event history, so its
   events carry on (`previous` is the last day it ran).
-- The list of installs MAY sit in the same store as feature storage, under a
-  key no feature namespace can take. It holds no secrets.
+- Installs, install requests and approvals MAY sit in the same store as feature
+  storage, under keys no feature namespace can take. They hold no secrets, but
+  an approval holds the input of the call it's for.
+
+### Several processes
+
+A host MAY run several processes over one store, such as a web server and a
+worker. The store then decides what's installed, approved, saved and fired;
+what a process has loaded is a copy.
+
+- The store then offers one atomic step, `swap(key, from, to)`: save `to` only
+  if the saved text is still `from` (null: nothing is saved), and return whether
+  it did. Every change that depends on what was saved MUST go through it, and
+  be made again on the newer text when it lost. Without `swap`, only one
+  process may use the store, and the host's documentation MUST say so.
+- Before each run of a command or handler, when its turn comes, the host MUST
+  check in the store that the feature is still installed, with or without
+  `swap`. One that isn't MUST NOT run, and stops in that process. If the store
+  can't be read, the feature MUST NOT run. A run already under way in another
+  process may finish, within its limits.
+- `emit`, `before` and `tick` first bring the users they concern up to date:
+  features uninstalled elsewhere stop, and ones installed elsewhere run, with
+  install's checks as in `restore()`. `sync(user)` does the same for one user,
+  for a host about to list commands or features. A process starts nothing it
+  finds in the store until `restore()` was called there.
+- Installs made at the same moment MUST all be kept, each with its own id. An
+  install request MUST be answered once, and an approval used once, whichever
+  processes try.
+- Each process may tick. One of them claims a period in the store before
+  firing it, so a scheduled event fires at most once per period. If that
+  process stops in between, the period is skipped.
+- The audit log, a feature's logs and run counts, and the limits on requests
+  at once are each process's own.
 
 ## 6. Capability calls
 
@@ -297,8 +328,9 @@ is time-limited:
   the approval.
 - Approvals expire 24 hours after they were asked for, by the surface's
   clock. At most 20 MAY wait per user; past that, calls fail and say so.
-- Uninstalling a feature drops its approvals. Approvals MAY be lost on
-  restart.
+- Approvals are kept in the host's store: they survive a restart, and a yes
+  given in one process lets the call through in another, once (section 5,
+  Several processes). Uninstalling a feature drops its approvals.
 
 A yes is used only by a call made again: an event handler isn't run again by
 the host, so a feature that does destructive work on an event SHOULD also
@@ -396,7 +428,8 @@ feature a private JSON key-value store.
   array, never a plain concatenation.
 - Storage keyed by a source hash SHOULD be deleted on uninstall, because no
   future version can reach it.
-- Operations on one store run one at a time.
+- Operations on one feature's storage run one at a time, across processes too
+  (section 5, Several processes).
 - When the host's store fails, the feature is told only that the app had an
   internal error in that call. What the store said (a path, a database error)
   goes to the audit log, never to the feature or the agent.
@@ -516,6 +549,11 @@ these mistakes, introduced on purpose, fails at least one case:
   notification, ignores `args`, hides a failed try, accepts unknown
   arguments, or doesn't clip a big result, keeps none of a clipped list, or
   doesn't say how to ask for less;
+- several processes on one store (section 5): a run that doesn't check the
+  store, or goes ahead when it can't be read; events that miss what another
+  process installed; features started before `restore()`; a `swap` that isn't
+  used, or whose loser doesn't try again; an event every process fires; a yes
+  or an install request used in two processes; approvals left by an uninstall;
 - extensions (section 11) that aren't asked before an install, whose veto is
   ignored, that are asked again on restore or asked as the installing user,
   that see the grant as the scopes used or don't see the code; audit entries
@@ -1168,6 +1206,10 @@ starts from GRAFT.md alone has built an Actual feature on each.
   host's store, and `restore()` runs them again after a restart with the same
   ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
   on the surface removes one, running or not.
+- **Several processes on one store:** with a store that has `swap`, an install,
+  an uninstall or an answer in one process holds in the others, and scheduled
+  events fire once (section 5, Several processes). Approvals are saved, so
+  listing and answering them became asynchronous.
 - **Which code ran:** each install records `hash` (SHA-256 of the source) and
   an optional `origin`, and every audit entry carries `featureHash`
   (section 5).
@@ -1220,8 +1262,6 @@ run one at a time in install order.
 
 - **Optional secrets:** a feature that works with or without a key (ntfy's
   public topics) must still be granted the secret to install.
-- **Approvals across restarts:** approvals live in memory. A host that
-  restarts often loses waiting calls; the feature asks again on its next run.
 - **Approval from event handlers:** a yes is used only when the same call is
   made again. A feature that merges on an event and has no command to rerun
   (Actual #8768 v1) never uses its yes. A fresh agent (#5651 v2) worked

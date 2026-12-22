@@ -134,10 +134,24 @@ const attempt = async (fn) => {
 export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
   const shared = { log: [] };
   /** The host's store, which a storeFails step can break. */
-  const store = new (class extends Map {
-    get(key) { if (shared.storeFails) throw new Error(shared.storeFails); return super.get(key); }
-    set(key, text) { if (shared.storeFails) throw new Error(shared.storeFails); return super.set(key, text); }
+  const failing = (key) => {
+    if (shared.storeFails && (shared.storeFailsFor === undefined || key.startsWith(shared.storeFailsFor))) throw new Error(shared.storeFails);
+  };
+  const texts = new (class extends Map {
+    get(key) { return failing(key), super.get(key); }
+    set(key, text) { return failing(key), super.set(key, text); }
   })();
+  /** With sharedStore, a store several processes use: slow enough that they get in each other's way, with an atomic swap. */
+  const slowly = async (fn) => {
+    await new Promise((r) => setTimeout(r, 1));
+    return fn();
+  };
+  const store = !c.sharedStore ? texts : {
+    get: (key) => slowly(() => texts.get(key)),
+    set: (key, text) => slowly(() => void texts.set(key, text)),
+    delete: (key) => slowly(() => void texts.delete(key)),
+    swap: (key, from, to) => slowly(() => ((texts.get(key) ?? null) === from ? Boolean(texts.set(key, to)) : false)),
+  };
   const secretStore = new Map();
   const fetchLog = { calls: [], inFlight: 0, peak: 0 };
   let policy = c.surface.policy ?? {};
@@ -218,14 +232,47 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
 
   let s = build();
   let features = {};
+  /** The host's processes: each its own surface and features over the one store. Steps act in "main" unless they name another. */
+  const processes = new Map();
+  let current = "main";
+  const enter = (name) => {
+    if (name === current) return;
+    processes.set(current, { s, features });
+    current = name;
+    if (!processes.has(name)) processes.set(name, { s: build(), features: {} });
+    ({ s, features } = processes.get(name));
+  };
+  /** Steps that different processes take at the same moment. Each one's outcome is a short value; they are sorted, since any may come first. */
+  const together = (steps) => {
+    const started = steps.map((step) => {
+      enter(step.process ?? "main");
+      const [host, mine] = [s, features];
+      return attempt(async () => {
+        if (step.install) {
+          const f = await host.install(source(step), { user: step.user ?? "u", grant: step.grant ?? [], name: step.name });
+          (mine[step.install] = f), (ids[step.install] = f.id);
+          return "installed";
+        }
+        if (step.tick) return (await host.tick()).length;
+        if (step.run) return await mine[step.run].run(step.command, step.input ?? {});
+        if (step.approveInstall) {
+          const f = await host.approveInstall(step.approveInstall);
+          (mine[step.as] = f), (ids[step.as] = f.id);
+          return "installed";
+        }
+        throw new Error(`conformance runner: unknown step in together ${JSON.stringify(step)}`);
+      });
+    });
+    return Promise.all(started).then((all) => ({ value: all.map((o) => ("error" in o ? "error" : o.value)).sort() }));
+  };
   const ids = {};
   const alias = (id) => Object.entries(ids).find(([, i]) => i === id)?.[0] ?? id;
   const deliveries = (list) => list.map((d) => ({ ...d, feature: alias(d.id) }));
   const approvalNames = new Map();
   const approvalName = (id) => approvalNames.get(id) ?? id;
   const approvalId = (name) => [...approvalNames].find(([, n]) => n === name)?.[0] ?? name;
-  const nameApprovals = () => {
-    for (const a of s.approvals()) if (!approvalNames.has(a.id)) approvalNames.set(a.id, `#${approvalNames.size + 1}`);
+  const nameApprovals = async () => {
+    for (const a of await s.approvals().catch(() => [])) if (!approvalNames.has(a.id)) approvalNames.set(a.id, `#${approvalNames.size + 1}`);
   };
   const shownApproval = (a) => ({ ...a, id: approvalName(a.id), featureId: alias(a.featureId) });
   const source = (step) => (Array.isArray(step.source) ? step.source.join("\n") : step.source);
@@ -274,7 +321,8 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
 
   try {
     for (const [i, step] of c.steps.entries()) {
-      const kind = Object.keys(step).find((k) => k !== "expect" && k !== "extensions");
+      const kind = Object.keys(step).find((k) => k !== "expect" && k !== "extensions" && k !== "process");
+      enter(step.process ?? "main");
       let problem = null;
       switch (kind) {
         case "install": {
@@ -433,11 +481,11 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
           problem = checkOutcome(step.expect, { value: requests }) ?? missingText(step.includes, requests.map((r) => r.markdown).join("\n"));
           break;
         case "approvals":
-          problem = checkOutcome(step.expect, await attempt(async () => s.approvals(step.approvals === true ? undefined : step.approvals).map(shownApproval)));
+          problem = checkOutcome(step.expect, await attempt(async () => (await s.approvals(step.approvals === true ? undefined : step.approvals)).map(shownApproval)));
           break;
         case "approve":
         case "deny":
-          problem = checkOutcome(step.expect, await attempt(async () => shownApproval(s[kind](approvalId(step[kind]), step.user === undefined ? undefined : { user: step.user }))));
+          problem = checkOutcome(step.expect, await attempt(async () => shownApproval(await s[kind](approvalId(step[kind]), step.user === undefined ? undefined : { user: step.user }))));
           break;
         case "serve":
           problem = checkOutcome(step.expect, await attempt(async () => void served()));
@@ -487,6 +535,18 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
           break;
         case "storeFails":
           shared.storeFails = step.storeFails;
+          shared.storeFailsFor = step.keys;
+          break;
+        case "sync":
+          problem = checkOutcome(step.expect, await attempt(async () => {
+            await s.sync(step.sync);
+            const found = s.features(step.sync);
+            for (const f of found) features[alias(f.id)] = f;
+            return found.map((f) => alias(f.id));
+          }));
+          break;
+        case "together":
+          problem = checkOutcome(step.expect, await together(step.together));
           break;
         case "authenticated":
           problem = checkOutcome({ result: step.authenticated }, { value: shared.authenticated ?? 0 });
@@ -494,12 +554,15 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
         default:
           problem = `unknown step ${JSON.stringify(step)}`;
       }
-      nameApprovals();
+      await nameApprovals();
       if (problem) return { ok: false, reason: `step ${i + 1} (${kind}): ${problem}` };
     }
     return { ok: true };
   } finally {
-    for (const f of Object.values(features)) f?.uninstall();
-    s.close();
+    processes.set(current, { s, features });
+    for (const p of processes.values()) {
+      for (const f of Object.values(p.features)) f?.uninstall();
+      p.s.close();
+    }
   }
 }

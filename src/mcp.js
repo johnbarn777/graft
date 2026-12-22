@@ -364,6 +364,7 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
     Object.assign(tools, {
       async features(args) {
         argumentsOf("features", args, {});
+        await host.sync(user);
         const commands = host.commands(user);
         return json({
           features: [
@@ -379,6 +380,7 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
       async run(args) {
         const { feature: wanted, command, input = {} } = argumentsOf("run", args, { feature: "string", command: "string", input: "object" });
         if (wanted === undefined || command === undefined) throw new Error("run needs feature and command. Call features for what there is");
+        await host.sync(user);
         const found = mine().filter((f) => f.id === wanted);
         const named = found.length ? found : mine().filter((f) => f.name === wanted);
         if (!named.length) throw new Error(`${user} has no running feature "${clip(wanted, 100)}". They have: ${mine().map((f) => `${f.name} (${f.id})`).join(", ") || "none"}. Call features for more`);
@@ -388,12 +390,13 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
         try {
           return json({ ok: true, ...done, result: clipValue((await feature.run(command, input)) ?? null, REPORT, "run") });
         } catch (error) {
+          if (error.hostOnly) throw error;
           return json({ ok: false, ...done, error: clip(error.message, SHOWN) }, true);
         }
       },
       async approvals(args) {
         argumentsOf("approvals", args, {});
-        return json({ approvals: host.approvals(user).map(({ id, feature, featureId, capability, does, input, status, at, expiresAt }) => ({ id, feature, featureId, capability, does, input: clipValue(input, LESS[1], "approvals"), status, at, expiresAt })) });
+        return json({ approvals: (await host.approvals(user)).map(({ id, feature, featureId, capability, does, input, status, at, expiresAt }) => ({ id, feature, featureId, capability, does, input: clipValue(input, LESS[1], "approvals"), status, at, expiresAt })) });
       },
     });
   }

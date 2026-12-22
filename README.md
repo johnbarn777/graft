@@ -121,6 +121,30 @@ Ana answers in your app, with `installRequests`, `approveInstall` and
 `approve`. To put it inside your own HTTP server, use
 `endpoint(surface, { dev: "graft.dev.js" })`.
 
+## Several processes
+
+If a web server and a worker share a store, give it one more method, `swap`:
+save the new text only if the saved one is still what Graft read. In SQL that's
+one statement. With SQLite:
+
+```js
+const store = {
+  get: (key) => db.prepare("SELECT value FROM graft WHERE key = ?").get(key)?.value,
+  set: (key, text) => db.prepare("INSERT INTO graft VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(key, text),
+  delete: (key) => db.prepare("DELETE FROM graft WHERE key = ?").run(key),
+  swap: (key, from, to) =>
+    (from === null
+      ? db.prepare("INSERT INTO graft VALUES (?, ?) ON CONFLICT (key) DO NOTHING").run(key, to)
+      : db.prepare("UPDATE graft SET value = ? WHERE key = ? AND value = ?").run(to, key, from)
+    ).changes === 1,
+};
+```
+
+Call `await s.restore()` in each process. An install, an uninstall or an approval
+in one then holds in the others, and a scheduled event fires in one of them. Call
+`await s.sync(user)` before `commands(user)` or `features(user)`, which only list
+what this process knows. Without `swap`, let only one process use the store.
+
 ## Safe by default
 
 - **Sealed.** Each feature runs in its own WebAssembly sandbox. No network, no
@@ -139,7 +163,10 @@ Ana answers in your app, with `installRequests`, `approveInstall` and
 - **Bounded and recorded.** CPU, time and memory limits. Every call audited,
   with the hash of the code that made it.
 - **Still there after a restart.** Installs are saved in your store; call
-  `await s.restore()` at startup and each runs again, its grants checked again.
+  `await s.restore()` at startup (and `await s.extensions.restore()` if you have
+  extensions) and each runs again, its grants checked again.
+- **Off means off.** Each run first checks the store, so a feature uninstalled in
+  one of your processes stops in all of them.
 - **Change your API without breaking them.** Mark something `deprecated` and
   the audit log shows who still uses it. After a breaking `version`,
   `restore()` runs the features that still fit and keeps the rest, unrun.

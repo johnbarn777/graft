@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, available_timezones
 from pathlib import Path
 
+from ._saved import Saved, maybe_await
+
 RESERVED_CAPABILITY_PREFIXES = ("net.", "storage.", "time.", "graft.")
 RESERVED_EVENT_PREFIX = "every."
 BEFORE_PREFIX = "before."
@@ -73,10 +75,6 @@ TIME_EVENTS = {
 
 class Refusal(Exception):
     """A refusal or plain failure whose message is safe to show the feature."""
-
-
-async def maybe_await(value):
-    return await value if inspect.isawaitable(value) else value
 
 
 # ── time ────────────────────────────────────────────────────────────────────
@@ -145,91 +143,47 @@ def time_now(dt: datetime, zone: str | None = None):
 # ── storage ─────────────────────────────────────────────────────────────────
 
 
-class StoreAdapter:
-    """A host store: a dict (or any MutableMapping), or an object with
-    get(key) and set(key, text), and optionally delete(key), sync or async."""
-
-    def __init__(self, store):
-        self.raw = store
-        self._mapping = isinstance(store, MutableMapping)
-
-    async def get(self, key):
-        return self.raw.get(key) if self._mapping else await maybe_await(self.raw.get(key))
-
-    async def set(self, key, text):
-        if self._mapping:
-            self.raw[key] = text
-        else:
-            await maybe_await(self.raw.set(key, text))
-
-    @property
-    def can_delete(self):
-        return self._mapping or callable(getattr(self.raw, "delete", None))
-
-    async def delete(self, key):
-        if self._mapping:
-            self.raw.pop(key, None)
-        else:
-            await maybe_await(self.raw.delete(key))
-
-
 def to_json(value) -> str:
     """JSON text as JavaScript's JSON.stringify writes it (no spaces, non-ASCII kept)."""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
-class _StoreFailed(Exception):
-    """The host's store failed: what it said (a path, a database error) is the host's to read, not the feature's."""
-
-
-async def _hosts(call):
-    try:
-        return await call
-    except Exception as error:
-        raise _StoreFailed(str(error)) from error
-
-
 class Storage:
-    """Per-feature key-value storage. One operation at a time per feature, so each is atomic."""
+    """Per-feature key-value storage in the host's store. Each operation is atomic."""
 
-    def __init__(self, store: StoreAdapter):
-        self.store = store
-        self._locks: dict[str, list] = {}
+    def __init__(self, saved: Saved):
+        self.saved = saved
 
     async def __call__(self, namespace, op, value):
-        entry = self._locks.setdefault(namespace, [asyncio.Lock(), 0])
-        entry[1] += 1
-        try:
-            async with entry[0]:
-                return await self._run(namespace, op, value)
-        finally:
-            entry[1] -= 1
-            if entry[1] == 0 and self._locks.get(namespace) is entry:
-                del self._locks[namespace]
-
-    async def _run(self, namespace, op, value):
         if "key" in value and (not _KEY.fullmatch(value["key"]) or value["key"] in _NO_KEYS):
             raise Refusal(f"{op}: keys are 1–200 letters, digits, or . _ : -")
-        raw = await _hosts(self.store.get(namespace))
-        try:
-            data = json.loads(raw) if raw else {}
-            if not isinstance(data, dict):
-                raise ValueError
-        except ValueError:
-            raise Refusal(f"{op}: this feature's saved data can't be read; ask the app's admin to reset it") from None
-        if op == "storage.get":
-            return data.get(value["key"])
-        if op == "storage.keys":
-            return list(data)
-        if op == "storage.delete":
-            data.pop(value["key"], None)
-        if op == "storage.set":
-            data[value["key"]] = value["value"]
-        text = to_json(data)
-        if len(text.encode("utf-8")) > STORAGE_MAX_BYTES:
-            raise Refusal(f"storage.set: this feature's storage would exceed {STORAGE_MAX_BYTES // 1024} KB")
-        await _hosts(self.store.set(namespace, text))
-        return {"ok": True}
+        result = {"ok": True}
+
+        def change(raw):
+            nonlocal result
+            try:
+                data = json.loads(raw) if raw else {}
+                if not isinstance(data, dict):
+                    raise ValueError
+            except ValueError:
+                raise Refusal(f"{op}: this feature's saved data can't be read; ask the app's admin to reset it") from None
+            if op == "storage.get":
+                result = data.get(value["key"])
+                return None
+            if op == "storage.keys":
+                result = list(data)
+                return None
+            if op == "storage.delete":
+                data.pop(value["key"], None)
+            if op == "storage.set":
+                data[value["key"]] = value["value"]
+            text = to_json(data)
+            if len(text.encode("utf-8")) > STORAGE_MAX_BYTES:
+                raise Refusal(f"storage.set: this feature's storage would exceed {STORAGE_MAX_BYTES // 1024} KB")
+            return text
+
+        await self.saved.update(namespace, change)
+        return result
 
 
 # ── network ─────────────────────────────────────────────────────────────────

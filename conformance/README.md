@@ -33,6 +33,7 @@ is Node's, plus two of its own ([browser/suite.js](browser/suite.js)).
 | `cases/provenance.json` | Section 5: each install's hash and origin, and `featureHash` in audit entries |
 | `cases/approvals.json` | Section 6, Approval: calls that wait for a person's yes, approve, deny, expiry, bounds |
 | `cases/restart.json` | Section 5, Restarts: installs saved, restored with the same ids and grants, checked again, kept on failure |
+| `cases/processes.json` | Section 5, Several processes: installs, uninstalls, approvals, storage and the schedule across processes that share one store |
 | `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
 | `cases/commands.json` | Section 3, Commands: declared inputs, checked at install and before each run |
 | `cases/before.json` | Section 7, Before hooks: features that stop or change a host action first |
@@ -173,8 +174,15 @@ the alias given in `install`.
 | `approveInstall: id, as?, user?` | A person approves a request. `as` is the alias the installed feature gets, and `user` the person answering. |
 | `denyInstall: id, user?` | A person denies one. |
 | `authenticated: n` | `authenticate` has been asked `n` times in this case. |
-| `storeFails: text \| null` | From now on the host's store throws an error with this text (`null`: it works again). |
+| `storeFails: text \| null, keys?` | From now on the host's store throws an error with this text (`null`: it works again), only for keys starting with `keys` if given. |
+| `sync: user` | Call `sync(user)`. The result is the aliases of the features that user then has in this process. |
+| `together: [step, ...]` | Take several steps at the same moment: `install`, `run`, `tick` or `approveInstall` (with `as`), each in its own `process`. The result is their outcomes, sorted: `"installed"`, what the command returned, how many deliveries the tick made, or `"error"`. |
 | `flush: true` | Wait for `flush()`: every audit entry so far has reached the extensions. |
+
+A step with `process: "name"` acts in that process of the host: a surface of its
+own, built when it's first named, over the same store. Steps without it act in
+`"main"`. Give such a case `"sharedStore": true`: its store then answers a
+moment later, so processes get in each other's way, and has an atomic `swap`.
 
 A step with `extensions: true` acts on Graft's own surface (`app.extensions`) instead of the app's: `install`, `secret`, `mark`, `audit`, `describe`, `contract`, `try`, `mcp`, `release` and `migrate`. A feature installed there is then run by its alias like any other.
 

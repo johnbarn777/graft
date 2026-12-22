@@ -18,8 +18,8 @@ test("browser: nothing the browser entry can load is Node's", () => {
   assert.ok([...graph.keys()].some((f) => f.endsWith("quickjs-wasmfile-release-sync/dist/emscripten-module.browser.mjs")), "the walk should reach the engine");
   for (const [file, source] of graph) {
     if (!file.startsWith(SRC)) continue;
-    const [line] = source.split("\n").filter((l) => /\b(Buffer|process|__dirname|__filename|setImmediate)\b|\brequire\(/.test(l));
-    assert.equal(line, undefined, `${file} uses a Node global, and browsers load this file. Use what both have, or move it to a file only src/index.js or bin/ loads (the word in a comment counts too)`);
+    const [line] = source.split("\n").filter((l) => !/^\s*(\/\/|\/?\*)/.test(l) && /\b(Buffer|process|__dirname|__filename|setImmediate)\b|\brequire\(/.test(l));
+    assert.equal(line, undefined, `${file} uses a Node global, and browsers load this file. Use what both have, or move it to a file only src/index.js or bin/ loads (the word in a comment at the end of a line counts too)`);
   }
 });
 

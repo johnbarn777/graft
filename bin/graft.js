@@ -53,10 +53,16 @@ const shownCall = (a) => `${a.id}: ${plain(a.user)}'s ${plain(a.feature)} wants 
 /** Print each call that starts waiting for a person's yes, whether an agent, an event or a schedule made it. Returns how to stop. */
 function announceCalls(host) {
   let shown = new Set();
-  const timer = setInterval(() => {
-    const waiting = host.approvals().filter((a) => a.status === "waiting");
+  let looking = false;
+  const look = async () => {
+    const waiting = (await host.approvals()).filter((a) => a.status === "waiting");
     for (const a of waiting) if (!shown.has(a.id)) console.log(`\n${shownCall(a)}\napprove ${a.id}, or deny ${a.id}`);
     shown = new Set(waiting.map((a) => a.id));
+  };
+  const timer = setInterval(() => {
+    if (looking) return;
+    looking = true;
+    look().catch(() => {}).finally(() => (looking = false));
   }, 500);
   return () => clearInterval(timer);
 }
@@ -70,7 +76,7 @@ async function answerTyped(host, line) {
     return waiting.map((r) => `${r.markdown}\napprove ${r.id}, or deny ${r.id}`).join("\n") || "No install requests are waiting.";
   }
   if (word === "approvals" && !id) {
-    return host.approvals().filter((a) => a.status === "waiting").map(shownCall).join("\n") || "No calls are waiting.";
+    return (await host.approvals()).filter((a) => a.status === "waiting").map(shownCall).join("\n") || "No calls are waiting.";
   }
   if ((word === "approve" || word === "deny") && id && !extra) {
     if (/^r\d+$/.test(id)) {
@@ -78,7 +84,7 @@ async function answerTyped(host, line) {
       const f = await host.approveInstall(id);
       return `Installed ${plain(f.name)} (${f.id}) for ${plain(f.user)}.`;
     }
-    const a = host[word](id);
+    const a = await host[word](id);
     return `${word === "approve" ? "Approved" : "Denied"} ${id}: ${a.capability} for ${plain(a.user)}'s ${plain(a.feature)}.${word === "approve" ? " It goes ahead when the same command runs again." : ""}`;
   }
   return SERVE_HELP;

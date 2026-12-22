@@ -22,8 +22,10 @@ export function graftDefinition(app) {
         scope: "features:read",
         effect: "read",
         input: { user: "string" },
-        run: ({ user }) =>
-          app.features(user).map((f) => ({ id: f.id, name: f.name, hash: f.hash, origin: f.origin, surfaceVersion: f.surfaceVersion, grant: [...f.grant].sort(), installedAt: f.stats.installedAt })),
+        run: async ({ user }) => {
+          await app.sync(user);
+          return app.features(user).map((f) => ({ id: f.id, name: f.name, hash: f.hash, origin: f.origin, surfaceVersion: f.surfaceVersion, grant: [...f.grant].sort(), installedAt: f.stats.installedAt }));
+        },
       },
     },
     events: {

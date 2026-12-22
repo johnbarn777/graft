@@ -1,0 +1,894 @@
+{
+  "about": "Section 5, Several processes: processes that share one store agree on what's installed, approved, saved and fired.",
+  "surface": {
+    "clock": "2026-12-09T09:00",
+    "schedule": false,
+    "capabilities": {
+      "note.add": {
+        "scope": "notes",
+        "input": {
+          "text": "string"
+        },
+        "behavior": {
+          "append": "text"
+        }
+      },
+      "note.wipe": {
+        "scope": "notes",
+        "effect": "destructive",
+        "input": {
+          "id": "string"
+        },
+        "behavior": {
+          "return": "wiped"
+        }
+      }
+    },
+    "events": {
+      "note.saved": "A note was saved. Payload: { text }."
+    }
+  },
+  "cases": [
+    {
+      "name": "a feature installed in one process runs in the others, without another restore()",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "f"
+        },
+        {
+          "process": "worker",
+          "emit": "note.saved",
+          "payload": {
+            "text": "a"
+          },
+          "user": "u",
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "f",
+                "ok": true,
+                "result": [
+                  "a"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "process": "worker",
+          "commands": "u",
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "command": "add",
+                "does": null,
+                "input": null
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "sync(user) brings in what other processes installed for that user, before commands are listed",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "f"
+        },
+        {
+          "install": "other",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "other",
+          "user": "v"
+        },
+        {
+          "process": "worker",
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "process": "worker",
+          "sync": "u",
+          "expect": {
+            "result": [
+              "f"
+            ]
+          }
+        },
+        {
+          "process": "worker",
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "x"
+          },
+          "expect": {
+            "result": [
+              "x"
+            ]
+          }
+        },
+        {
+          "process": "worker",
+          "commands": "v",
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a process that hasn't called restore() starts nothing it finds in the store",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "f"
+        },
+        {
+          "process": "worker",
+          "sync": "u",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "process": "worker",
+          "emit": "note.saved",
+          "payload": {
+            "text": "a"
+          },
+          "user": "u",
+          "expect": {
+            "deliveries": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "a feature uninstalled in one process doesn't run in another: not its commands, events or schedule",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };\n",
+          "grant": [
+            "notes"
+          ],
+          "name": "f"
+        },
+        {
+          "install": "d",
+          "source": "export const needs = [\"note.add\"];\nexport const on = { \"every.day\": (e) => graft.note.add({ text: e.day + \" after \" + e.previous }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "d"
+        },
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "f",
+                "ok": true
+              },
+              {
+                "feature": "d",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "process": "worker",
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "before"
+          },
+          "expect": {
+            "result": [
+              "before"
+            ]
+          }
+        },
+        {
+          "uninstall": "f"
+        },
+        {
+          "uninstall": "d"
+        },
+        {
+          "process": "worker",
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "after"
+          },
+          "expect": {
+            "error": [
+              "uninstalled"
+            ]
+          }
+        },
+        {
+          "process": "worker",
+          "emit": "note.saved",
+          "payload": {
+            "text": "after"
+          },
+          "user": "u",
+          "expect": {
+            "deliveries": []
+          }
+        },
+        {
+          "process": "worker",
+          "tick": "2026-12-10T09:00",
+          "expect": {
+            "deliveries": []
+          }
+        },
+        {
+          "process": "worker",
+          "commands": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ],
+      "surface": {
+        "schedule": true
+      }
+    },
+    {
+      "name": "a feature uninstalled in one process stays gone in one that kept it without running it",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "f"
+        },
+        {
+          "policy": {
+            "deny": [
+              {
+                "user": "*",
+                "scope": "notes"
+              }
+            ]
+          }
+        },
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "restoreErrors": {
+              "f": [
+                "notes"
+              ]
+            },
+            "resultMatches": [
+              {
+                "feature": "f",
+                "ok": false
+              }
+            ]
+          }
+        },
+        {
+          "uninstall": "f"
+        },
+        {
+          "policy": {}
+        },
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "when the store can't say whether a feature is still installed, it doesn't run",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "f",
+          "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "f"
+        },
+        {
+          "storeFails": "connection lost"
+        },
+        {
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "x"
+          },
+          "expect": {
+            "error": [
+              "couldn't check",
+              "still installed",
+              "connection lost"
+            ]
+          }
+        },
+        {
+          "emit": "note.saved",
+          "payload": {
+            "text": "x"
+          },
+          "user": "u",
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "f",
+                "ok": false
+              }
+            ]
+          }
+        },
+        {
+          "storeFails": null
+        },
+        {
+          "run": "f",
+          "command": "add",
+          "input": {
+            "text": "y"
+          },
+          "expect": {
+            "result": [
+              "y"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "features installed for one user in two processes at once both stay installed",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "together": [
+            {
+              "install": "a",
+              "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };",
+              "grant": [
+                "notes"
+              ],
+              "name": "a"
+            },
+            {
+              "process": "worker",
+              "install": "b",
+              "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };\n// another",
+              "grant": [
+                "notes"
+              ],
+              "name": "b"
+            },
+            {
+              "install": "c",
+              "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };",
+              "grant": [
+                "notes"
+              ],
+              "name": "c"
+            },
+            {
+              "process": "worker",
+              "install": "d",
+              "source": "export const needs = [\"note.add\"];\nexport const commands = { add: (i) => graft.note.add({ text: i.text }) };\nexport const on = { \"note.saved\": (e) => graft.note.add({ text: e.text }) };\n// another",
+              "grant": [
+                "notes"
+              ],
+              "name": "d"
+            }
+          ],
+          "expect": {
+            "result": [
+              "installed",
+              "installed",
+              "installed",
+              "installed"
+            ]
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "run": "a",
+          "command": "add",
+          "input": {
+            "text": "a"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "run": "b",
+          "command": "add",
+          "input": {
+            "text": "b"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "run": "c",
+          "command": "add",
+          "input": {
+            "text": "c"
+          },
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "run": "d",
+          "command": "add",
+          "input": {
+            "text": "d"
+          },
+          "expect": {
+            "ok": true
+          }
+        }
+      ]
+    },
+    {
+      "name": "a scheduled event fires once, whichever process ticks",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "d",
+          "source": "export const needs = [\"note.add\"];\nexport const on = { \"every.day\": (e) => graft.note.add({ text: e.day + \" after \" + e.previous }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "d"
+        },
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "d",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "clock": "2026-12-10T09:00"
+        },
+        {
+          "together": [
+            {
+              "tick": true
+            },
+            {
+              "process": "worker",
+              "tick": true
+            }
+          ],
+          "expect": {
+            "result": [
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "clock": "2026-12-11T09:00"
+        },
+        {
+          "process": "worker",
+          "tick": true,
+          "expect": {
+            "deliveries": [
+              {
+                "feature": "d",
+                "ok": true,
+                "result": [
+                  "2026-12-10 after 2026-12-09",
+                  "2026-12-11 after 2026-12-10"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "tick": "2026-12-11T10:00",
+          "expect": {
+            "deliveries": []
+          }
+        }
+      ],
+      "surface": {
+        "schedule": true
+      }
+    },
+    {
+      "name": "a yes given in one process lets the call through in another, once",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "w",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "w"
+        },
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "w",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "process": "worker",
+          "run": "w",
+          "command": "wipe",
+          "input": {
+            "id": "1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval"
+            ]
+          }
+        },
+        {
+          "approvals": "u",
+          "expect": {
+            "resultMatches": [
+              {
+                "id": "#1",
+                "feature": "w",
+                "status": "waiting"
+              }
+            ]
+          }
+        },
+        {
+          "approve": "#1",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "together": [
+            {
+              "run": "w",
+              "command": "wipe",
+              "input": {
+                "id": "1"
+              }
+            },
+            {
+              "process": "worker",
+              "run": "w",
+              "command": "wipe",
+              "input": {
+                "id": "1"
+              }
+            }
+          ],
+          "expect": {
+            "result": [
+              "error",
+              "wiped"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a no given in one process holds in another, and uninstalling in one drops the feature's approvals in all",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "w",
+          "source": "export const needs = [\"note.wipe\"];\nexport const commands = { wipe: (i) => graft.note.wipe({ id: i.id }) };",
+          "grant": [
+            "notes"
+          ],
+          "name": "w"
+        },
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "w",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "process": "worker",
+          "run": "w",
+          "command": "wipe",
+          "input": {
+            "id": "1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval"
+            ]
+          }
+        },
+        {
+          "deny": "#1",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "process": "worker",
+          "run": "w",
+          "command": "wipe",
+          "input": {
+            "id": "1"
+          },
+          "expect": {
+            "error": [
+              "said no"
+            ]
+          }
+        },
+        {
+          "uninstall": "w"
+        },
+        {
+          "process": "worker",
+          "approvals": "u",
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "what a feature saves in two processes at once is all kept",
+      "spec": "5, Several processes",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "k",
+          "source": "export const commands = {\n  set: (i) => graft.storage.set({ key: i.key, value: 1 }),\n  keys: async () => (await graft.storage.keys()).sort(),\n};",
+          "grant": [
+            "notes"
+          ],
+          "name": "k"
+        },
+        {
+          "process": "worker",
+          "restore": true,
+          "expect": {
+            "result": [
+              {
+                "feature": "k",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "together": [
+            {
+              "run": "k",
+              "command": "set",
+              "input": {
+                "key": "m0"
+              }
+            },
+            {
+              "process": "worker",
+              "run": "k",
+              "command": "set",
+              "input": {
+                "key": "w0"
+              }
+            },
+            {
+              "run": "k",
+              "command": "set",
+              "input": {
+                "key": "m1"
+              }
+            },
+            {
+              "process": "worker",
+              "run": "k",
+              "command": "set",
+              "input": {
+                "key": "w1"
+              }
+            },
+            {
+              "run": "k",
+              "command": "set",
+              "input": {
+                "key": "m2"
+              }
+            },
+            {
+              "process": "worker",
+              "run": "k",
+              "command": "set",
+              "input": {
+                "key": "w2"
+              }
+            },
+            {
+              "run": "k",
+              "command": "set",
+              "input": {
+                "key": "m3"
+              }
+            },
+            {
+              "process": "worker",
+              "run": "k",
+              "command": "set",
+              "input": {
+                "key": "w3"
+              }
+            }
+          ],
+          "expect": {
+            "resultMatches": [
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              },
+              {
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "run": "k",
+          "command": "keys",
+          "expect": {
+            "result": [
+              "m0",
+              "m1",
+              "m2",
+              "m3",
+              "w0",
+              "w1",
+              "w2",
+              "w3"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

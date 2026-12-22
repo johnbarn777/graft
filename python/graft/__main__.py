@@ -57,7 +57,7 @@ async def answer_typed(host: Surface, line: str) -> str | None:
         waiting = [r for r in await host.install_requests() if r["status"] == "waiting"]
         return "\n".join(_shown(r) for r in waiting) or "No install requests are waiting."
     if words == ["approvals"]:
-        return "\n".join(map(_shown_call, _waiting(host))) or "No calls are waiting."
+        return "\n".join(map(_shown_call, await _waiting(host))) or "No calls are waiting."
     if len(words) == 2 and words[0] in ("approve", "deny"):
         word, id = words
         if re.fullmatch(r"r[0-9]+", id):
@@ -66,7 +66,7 @@ async def answer_typed(host: Surface, line: str) -> str | None:
                 return f"Denied {id}."
             f = await host.approve_install(id)
             return f"Installed {plain(f.name)} ({f.id}) for {plain(f.user)}."
-        a = host.approve(id) if word == "approve" else host.deny(id)
+        a = await (host.approve(id) if word == "approve" else host.deny(id))
         again = " It goes ahead when the same command runs again." if word == "approve" else ""
         return f"{'Approved' if word == 'approve' else 'Denied'} {id}: {a['capability']} for {plain(a['user'])}'s " \
                f"{plain(a['feature'])}.{again}"
@@ -89,8 +89,8 @@ def _shown_call(a: dict) -> str:
     return f"{a['id']}: {plain(a['user'])}'s {plain(a['feature'])} wants {a['capability']}: {a['does']} Input: {shown}"
 
 
-def _waiting(host) -> list[dict]:
-    return [a for a in host.approvals() if a["status"] == "waiting"]
+async def _waiting(host) -> list[dict]:
+    return [a for a in await host.approvals() if a["status"] == "waiting"]
 
 
 def _say(text: str) -> None:
@@ -101,7 +101,10 @@ async def _announce_calls(host) -> None:
     """Print each call that starts waiting for a person's yes, whether an agent, an event or a schedule made it."""
     shown: set = set()
     while True:
-        waiting = _waiting(host)
+        try:
+            waiting = await _waiting(host)
+        except GraftError:
+            waiting = []
         for a in waiting:
             if a["id"] not in shown:
                 _say(f"\n{_shown_call(a)}\napprove {a['id']}, or deny {a['id']}")

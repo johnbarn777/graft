@@ -7,7 +7,7 @@ import { clipReport, requestOf, MCP_TRY } from "./mcp.js";
 import { tryFeature } from "./devmode.js";
 import { migrationBrief } from "./versions.js";
 import { CONTRACTS, loadSurface, readAll } from "./hostfile.js";
-import { hostError } from "./surface.js";
+import { hostError } from "./saved.js";
 
 const [, , file] = process.argv;
 for (const level of ["log", "info", "debug"]) console[level] = (...args) => console.error(...args);

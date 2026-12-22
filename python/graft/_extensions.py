@@ -24,7 +24,8 @@ def spec_entry(entry: dict) -> dict:
 
 def graft_definition(app) -> dict:
     """The definition of Graft's own surface on `app`."""
-    def list_features(value, who):
+    async def list_features(value, who):
+        await app.sync(value["user"])
         return [{"id": f.id, "name": f.name, "hash": f.hash, "origin": f.origin,
                  "surfaceVersion": f.surface_version, "grant": sorted(f.grant),
                  "installedAt": f.stats["installed_at"]} for f in app.features(value["user"])]

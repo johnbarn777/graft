@@ -220,7 +220,7 @@ export async function tryFeature(host, source, args = [], { maxSteps = Infinity,
       events: [...feature.on],
     };
     const firstCall = s.auditLog.length;
-    const waiting = () => s.approvals(user).filter((a) => a.status === "waiting");
+    const waiting = async () => (await s.approvals(user)).filter((a) => a.status === "waiting");
     const fail = () => (report.ok = false);
 
     for (const step of options.steps) {
@@ -240,11 +240,17 @@ export async function tryFeature(host, source, args = [], { maxSteps = Infinity,
             report.steps.push({ ...done, ok: false, error: error.message });
           }
           const answer = options.approve ? "approve" : options.deny && round === 0 ? "deny" : null;
-          if (!answer || !waiting().length || round === MAX_ROUNDS) {
+          const calls = await waiting();
+          if (!answer || !calls.length || round === MAX_ROUNDS) {
             fail();
             break;
           }
-          report.steps.push({ step: answer, answered: waiting().map((a) => s[answer](a.id)).map(({ capability, input }) => ({ capability, input })) });
+          const answered = [];
+          for (const { id } of calls) {
+            const { capability, input } = await s[answer](id);
+            answered.push({ capability, input });
+          }
+          report.steps.push({ step: answer, answered });
         }
       } else if (step.step === "call") {
         const done = { step: "call", capability: step.capability, input: step.input };
@@ -294,7 +300,7 @@ export async function tryFeature(host, source, args = [], { maxSteps = Infinity,
       }
     }
 
-    report.waiting = waiting().map(({ capability, input }) => ({ capability, input }));
+    report.waiting = (await waiting()).map(({ capability, input }) => ({ capability, input }));
     const shown = await sample();
     if (shown) {
       report.sample = shown.sections;

@@ -165,9 +165,9 @@ export class Sandbox {
     return JSON.parse(text);
   }
 
-  /** Run a command or event handler. Runs are queued: one at a time per feature. */
-  invoke(kind, name, payload) {
-    const run = this.#queue.then(() => this.#invokeNow(kind, name, payload));
+  /** Run a command or event handler. Runs are queued: one at a time per feature. `check` is asked when this one's turn comes; if it throws, nothing runs. */
+  invoke(kind, name, payload, check) {
+    const run = this.#queue.then(check).then(() => this.#invokeNow(kind, name, payload));
     this.#queue = run.catch(() => {});
     return run;
   }

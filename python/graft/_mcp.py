@@ -507,6 +507,7 @@ class McpServer:
 
     async def _features(self, args):
         _arguments_of("features", args, {})
+        await self.host.sync(self.user)
         commands = self.host.commands(self.user)
         return _tool_json({
             "features": [
@@ -525,6 +526,7 @@ class McpServer:
         args = _arguments_of("run", args, {"feature": "string", "command": "string", "input": "object"})
         if "feature" not in args or "command" not in args:
             raise ValueError("run needs feature and command. Call features for what there is")
+        await self.host.sync(self.user)
         wanted, command, mine = args["feature"], args["command"], self.host.features(self.user)
         named = [f for f in mine if f.id == wanted] or [f for f in mine if f.name == wanted]
         if not named:
@@ -537,6 +539,8 @@ class McpServer:
         done = {"feature": feature.name, "id": feature.id, "command": _clip(command, 100)}
         try:
             result = await feature.run(command, args.get("input", {}))
+        except HostError:
+            raise
         except Exception as error:
             return _tool_json({"ok": False, **done, "error": _clip(str(error), SHOWN)}, True)
         return _tool_json({"ok": True, **done, "result": clip_value(result, REPORT, "run")})
@@ -546,7 +550,7 @@ class McpServer:
         return _tool_json({"approvals": [
             {"id": a["id"], "feature": a["feature"], "featureId": a["feature_id"], "capability": a["capability"],
              "does": a["does"], "input": clip_value(a["input"], LESS[1], "approvals"), "status": a["status"],
-             "at": a["at"], "expiresAt": a["expires_at"]} for a in self.host.approvals(self.user)]})
+             "at": a["at"], "expiresAt": a["expires_at"]} for a in await self.host.approvals(self.user)]})
 
     async def _call(self, id, params):
         name = params.get("name")
