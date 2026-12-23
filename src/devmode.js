@@ -2,9 +2,11 @@
 // data, run the steps given in order, and report what happened. `graft try`
 // (bin/graft.js) prints the report; conformance runners check it as JSON.
 
+import { zoneProblem } from "./builtins.js";
 import { watched } from "./cause.js";
+import { hostError } from "./saved.js";
 
-const FLAGS = new Set(["run", "call", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]);
+const FLAGS = new Set(["run", "call", "emit", "before", "tick", "grant", "approve", "deny", "json", "zone", "give-back", "request", "host", "help"]);
 const ACTION_NAME = /^[a-z][a-z0-9-]*$/;
 const MAX_ROUNDS = 5;
 
@@ -30,10 +32,13 @@ Options:
   --deny                       say no instead, then run the command again once
   --give-back ["why"]          print the proposal for the app's maintainers
   --request <url>              the request it answers, for the proposal
+  --zone Europe/London         the sample user's time zone, to try others and days their clocks change
   --json                       print the report as JSON
   --host <file>                the app's graft.dev.js, if it isn't here or in a folder above
 
-Every run starts from a fresh copy of the sample data, so ids differ between runs.
+Every run starts from a fresh copy of the sample data, so ids differ between runs. In a step's JSON,
+"$step1.id" is the id in what step 1 returned, and "$step1.0.id" the first item's, if that's a list:
+  --call notes.list --run "Archive" '{"id":"$step1.0.id"}'
 Exit code 1 if anything failed: install, a step, or the app's own check of its sample data.
 
 graft try                      list the app's own steps and its sample data
@@ -52,13 +57,68 @@ graft migrate <feature.js>     print what an agent needs to move a feature to th
 Add --extensions to any of these to work on Graft's own surface on the app, for extensions:
 its guide, its template, and --install and --app-run steps that show what reaches them.`;
 
+/** Where in the app's own code an error comes from, as " (file:line)", or "" when that isn't known or said already. */
+export function whereOf(error) {
+  const own = new URL(".", import.meta.url).href;
+  for (let e = error, depth = 0; e?.stack && depth < 5; e = e.cause, depth++) {
+    const places = String(e.stack).split("\n").map((line, i) => (i === 0 ? /^(file:\/\/.+):(\d+)$/ : /^\s+at (?:.*\()?(file:\/\/.+?|\/.+?|[A-Za-z]:\\.+?):(\d+)(?::\d+)?\)?$/).exec(line)).filter(Boolean);
+    const place = places.find(([, file]) => !file.includes("/node_modules/") && !file.startsWith(own));
+    if (!place) continue;
+    const file = place[1].startsWith("file://") ? decodeURIComponent(new URL(place[1]).pathname) : place[1];
+    return error.message.includes(file) ? "" : ` (${file}:${place[2]})`;
+  }
+  // Node says where a file doesn't parse only when nobody catches the error.
+  return error instanceof SyntaxError && !/module/.test(error.message) ? ". That file or one it imports isn't valid JavaScript: node --check <file> shows the line" : "";
+}
+
+const REF = /^\$step(\d+)((?:\.[^.[\]]+|\[\d+\])*)$/;
+/** What people write for the same thing elsewhere. */
+const NEARLY = /^(?:\$|\{\{)\W*steps?\W*\d|^\$\{?\d+\.[a-z_]\w*\}?$/i;
+
+/** Replace each string in a step's JSON with what `change` makes of it. */
+const eachText = (value, change) =>
+  typeof value === "string" ? change(value) : Array.isArray(value) ? value.map((v) => eachText(v, change))
+    : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, eachText(v, change)])) : value;
+
+/** Refuse a reference that can't work, before anything runs. */
+const checkRefs = (n) => (text) => {
+  const ref = REF.exec(text);
+  const said = JSON.stringify(text.slice(0, 80));
+  if (!ref && NEARLY.test(text)) throw new Error(`Step ${n} has ${said}, which isn't how to use an earlier step's result. Write "$step1.id" for the id in what step 1 returned, or "$step1.0.id" if that's a list`);
+  if (ref && !(+ref[1] >= 1 && +ref[1] < n)) throw new Error(`Step ${n} has ${said}, but only a step before it has a result to use${n === 1 ? ", and it's the first" : `: $step1${n > 2 ? ` to $step${n - 1}` : ""}`}`);
+  return text;
+};
+
+/** What a reference stands for, given each earlier step as the report shows it. */
+const valueOf = (done) => (text) => {
+  const ref = REF.exec(text);
+  if (!ref) return text;
+  const step = done[ref[1] - 1];
+  if (step.error !== undefined) throw new Error(`Step ${ref[1]} failed, so ${text} stands for nothing`);
+  let value = step.result !== undefined ? step.result : step.deliveries ?? step.sections;
+  let path = `$step${ref[1]}`;
+  for (const key of ref[2].split(/[.[\]]+/).filter(Boolean)) {
+    const list = Array.isArray(value);
+    const has = list ? /^\d+$/.test(key) && +key < value.length : value && typeof value === "object" && Object.hasOwn(value, key);
+    if (!has) {
+      const what = list ? `a list of ${value.length}` : value && typeof value === "object" ? `{ ${Object.keys(value).slice(0, 20).join(", ")} }` : JSON.stringify(value).slice(0, 80);
+      throw new Error(`${text}: ${path} is ${what}, which has no ${JSON.stringify(key)}${list ? `. Pick an item by its number, from 0: ${path}.0` : ""}`);
+    }
+    value = value[key];
+    path += `.${key}`;
+  }
+  return value;
+};
+
 /** Open the host's developer mode: a fresh surface over sample data. Throws an error naming the fix. */
 export async function openDevMode(host) {
   if (typeof host?.devMode !== "function") {
     throw new Error(`${host?.name ?? "This surface"} has no developer mode. Add devMode to surface({ ... }): a function that returns { surface, user }, a new surface over sample data and the sample user`);
   }
   const watch = { made: new Set(), used: new Set() };
-  const session = await watched(watch, () => host.devMode());
+  const session = await watched(watch, async () => host.devMode()).catch((error) => {
+    throw hostError(`${host.name}'s devMode failed: ${error.message}${whereOf(error)}`, error);
+  });
   if (!session || typeof session !== "object" || typeof session.surface?.install !== "function" || typeof session.user !== "string" || !session.user) {
     throw new Error(`${host.name}'s devMode should return { surface, user }: a new surface over sample data, and the sample user's id`);
   }
@@ -94,7 +154,7 @@ export function newFeature(host, file) {
 
 /** Read graft try's arguments (after the feature file). Throws an error naming the fix. */
 export function parseTryArgs(args, actions = {}) {
-  const options = { steps: [], grant: ["*"], approve: false, deny: false, json: false, giveBack: null, request: null };
+  const options = { steps: [], grant: ["*"], approve: false, deny: false, json: false, zone: null, giveBack: null, request: null };
   const rest = [...args];
   const input = (label) => {
     if (!rest.length || !rest[0].startsWith("{")) return {};
@@ -140,6 +200,10 @@ export function parseTryArgs(args, actions = {}) {
       options.grant = value("--grant", 'scopes, like --grant "*,net:example.com"').split(",").map((s) => s.trim()).filter(Boolean);
     } else if (flag === "approve" || flag === "deny" || flag === "json") {
       options[flag] = true;
+    } else if (flag === "zone") {
+      options.zone = value("--zone", "a time zone, like --zone Europe/London");
+      const problem = zoneProblem(options.zone);
+      if (problem) throw new Error(`--zone: ${problem}`);
     } else if (flag === "give-back") {
       options.giveBack = rest.length && !rest[0].startsWith("--") ? rest.shift() : "";
     } else if (flag === "request") {
@@ -148,12 +212,13 @@ export function parseTryArgs(args, actions = {}) {
       options.steps.push({ step: flag, input: input(`--${flag}`) });
     } else if (flag !== null) {
       const own = Object.keys(actions).map((a) => `--${a}`);
-      throw new Error(`Unknown option ${arg}. Steps: --run, --call, --emit, --before, --tick${own.length ? ", " + own.join(", ") : ""}; options: --grant, --approve, --deny, --give-back, --request, --json`);
+      throw new Error(`Unknown option ${arg}. Steps: --run, --call, --emit, --before, --tick${own.length ? ", " + own.join(", ") : ""}; options: --grant, --approve, --deny, --zone, --give-back, --request, --json`);
     } else {
       throw new Error(`Unexpected "${arg}". To run a command, put --run before it: --run "${arg}"`);
     }
   }
   if (options.approve && options.deny) throw new Error("Pass --approve or --deny, not both");
+  options.steps.forEach((step, i) => eachText(step.input ?? step.payload ?? null, checkRefs(i + 1)));
   return options;
 }
 
@@ -216,6 +281,7 @@ export async function tryFeature(host, source, args = [], { maxSteps = Infinity,
         ...(shown && { sample: shown.sections }),
       };
     }
+    if (options.zone) s.timeZone = () => options.zone;
     const report = { ok: true, user, feature: null, steps: [] };
     let feature;
     try {
@@ -232,9 +298,20 @@ export async function tryFeature(host, source, args = [], { maxSteps = Infinity,
     const waiting = async () => (await s.approvals(user)).filter((a) => a.status === "waiting");
     const fail = () => (report.ok = false);
 
-    for (const step of options.steps) {
+    const results = [];
+    const used = new Set([...JSON.stringify(options.steps).matchAll(/"\$step(\d+)/g)].map((m) => +m[1]));
+    for (const given of options.steps) {
       const from = report.steps.length;
-      await runStep(step);
+      let step = given;
+      try {
+        for (const part of ["input", "payload"]) if (given[part]) step = { ...given, [part]: eachText(given[part], valueOf(results)) };
+      } catch (error) {
+        step = null;
+        report.steps.push({ ...given, step: Object.hasOwn(session.actions, given.step) ? `--${given.step}` : given.step, ok: false, error: error.message });
+        fail();
+      }
+      if (step) await runStep(step);
+      results.push(used.has(results.length + 1) ? report.steps.at(-1) : null);
       for (let i = from; i < report.steps.length; i++) report.steps[i] = clipStep(report.steps[i]);
     }
 
@@ -349,13 +426,16 @@ export function renderReport(report) {
   out.push(`Commands: ${f.commands.map((c) => JSON.stringify(c.command) + (c.input ? ` takes ${JSON.stringify(c.input)}` : "")).join(", ") || "none"}`);
   out.push(`Events: ${f.events.join(", ") || "none"}`);
   const failed = [];
+  let number = 0;
   report.steps.forEach((s, i) => {
-    const n = `${i + 1}.`;
+    // Numbered as the steps were given, which is what $step1 counts: an answer and the run after it belong to the same one.
+    if (!s.answered && !report.steps[i - 1]?.answered) number++;
+    const n = `${number}.`;
     const what = s.step === "run" ? `Run "${s.command}"` : s.step === "call" ? `Call ${s.capability}` : s.step === "emit" ? `Emit ${s.event}` : s.step === "before" ? `Before ${s.action}` : s.step === "tick" ? `Tick to ${s.day} ${s.time} (${s.zone ?? "the app's own time zone"})` : s.step;
     if (s.step === "approve" || s.step === "deny") {
       return section(`${n} ${s.step === "approve" ? "Approved" : "Refused"}, as the user would (--${s.step}); running it again`, s.answered);
     }
-    if (!s.ok && !(s.step === "run" && report.steps[i + 1]?.answered)) failed.push(`step ${i + 1} (${what})`);
+    if (!s.ok && !(s.step === "run" && report.steps[i + 1]?.answered)) failed.push(`step ${number} (${what})`);
     if (s.error !== undefined) return section(`${n} ${what}: failed`, s.error);
     if (s.step === "run" || s.step === "call") return section(`${n} ${what}`, s.result);
     if (s.step === "before") return section(`${n} ${what}${s.ok ? "" : ": a handler failed"}`, s.result);

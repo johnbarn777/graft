@@ -52,6 +52,8 @@ const INPUT_SHOWN = 500;
 const clipped = (text, max) => (text.length > max ? `${text.slice(0, max)}… (${text.length.toLocaleString("en-US")} characters in all: ask the app for the rest)` : text);
 
 /** A call waiting for a person's yes, as graft serve shows it. */
+const shownRequest = (r) => `For ${plain(r.user)}:\n${r.markdown}\napprove ${r.id}, or deny ${r.id}`;
+
 const shownCall = (a) => `${a.id}: ${plain(a.user)}'s ${plain(a.feature)} wants ${a.capability}: ${a.label}${a.explanation ? ` (${a.explanation})` : ""} Input: ${clipped(plain(JSON.stringify(a.input)), INPUT_SHOWN)}`;
 
 /** Print each call that starts waiting for a person's yes, whether an agent, an event or a schedule made it. Returns how to stop. */
@@ -77,7 +79,7 @@ async function answerTyped(host, line) {
   if (!word) return null;
   if (word === "requests" && !id) {
     const waiting = (await host.installRequests()).filter((r) => r.status === "waiting");
-    return waiting.map((r) => `${r.markdown}\napprove ${r.id}, or deny ${r.id}`).join("\n") || "No install requests are waiting.";
+    return waiting.map(shownRequest).join("\n") || "No install requests are waiting.";
   }
   if (word === "approvals" && !id) {
     return (await host.approvals()).filter((a) => a.status === "waiting").map(shownCall).join("\n") || "No calls are waiting.";
@@ -179,7 +181,7 @@ async function main(argv) {
     if (host.authenticate) for (const r of await host.restore()) if (!r.ok) console.log(`${plain(r.name ?? r.id)} (${r.id}) was kept but isn't running: ${plain(r.error)}`);
     const served = await serve(host, {
       dev: devFile, ...(port !== undefined && { port: +port }), ...(listen !== undefined && { listen }),
-      onRequest: (r) => console.log(`\nFor ${plain(r.user)}:\n${r.markdown}\napprove ${r.id}, or deny ${r.id}`),
+      onRequest: (r) => console.log(`\n${shownRequest(r)}`),
     });
     console.log(`Serving ${host.name} to its users' agents at ${served.url}\n${SERVE_HELP}`);
     if (!/^(127\.|::1$|localhost$)/.test(listen ?? "127.0.0.1")) console.log(`\nCareful: other machines can reach this, and sign-in headers go over the network as they are. Put TLS in front of it.`);

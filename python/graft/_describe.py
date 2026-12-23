@@ -107,13 +107,15 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
            "that day, and the steps after it run then: use it to check what your extension does a day later. "
            "`time.now` gives it in UTC and in the sample user's time zone.\n" if extending else
            "- `--tick 2027-01-01,2027-01-02T21` moves the clock to 09:00 (or the hour given) of each day, in the "
-           "sample user's time zone, and fires the scheduled events that are due.\n" if time_try else "")
+           "sample user's time zone, and fires the scheduled events that are due. "
+           "`--zone Europe/London` gives them another zone, to try days its clocks change.\n" if time_try else "")
         + ("- `--approve` says yes, as the user would, to calls waiting for approval, then runs the command again "
            "with the same input; `--deny` says no.\n" if any(c.get("approval") for c in capabilities) else "")
         + "\nThe output shows each step's result, the sample data after the run, your feature's log and every call it "
         "made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant "
         "to test: read the error to check it. Every run starts fresh, so ids "
-        "differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope "
+        "differ between runs: in a step's JSON, write `\"$step1.id\"` for the `id` in what step 1 returned, or "
+        "`\"$step1.0.id\"` if that's a list. The sample user grants every scope "
         "(`\"*\"`), which never includes network domains or secrets: add them, as in "
         "`--grant \"*,net:<domain>,secret:<name>\"`. `--json` prints the same report as JSON, and "
         f"`--give-back \"why\"` prints your feature as a proposal for {name}'s maintainers. Run `graft` as `npx graft` "

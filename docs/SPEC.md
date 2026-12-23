@@ -833,6 +833,14 @@ level in Python. `graft guide` prints the host's `GRAFT.md`.
   of each day in the sample user's time zone, then fire what is due; later
   steps keep that clock), `--call <capability> ['{json}']`, and the host's own
   `--<step> ['{json}']`;
+- replace a string in a step's JSON that is `"$step1.id"` with that part of what
+  an earlier step returned, as the report shows it: a command's or call's
+  result, the deliveries, or a host step's sections. Steps count from 1 as
+  given, and each day of a `--tick` is one. List items go by number
+  (`"$step1.0.id"`). A reference to a later step, or one written another way
+  (`$1.id`, `{{step1.id}}`), MUST be refused before anything runs, and one that
+  finds nothing fails its step, naming what is there;
+- with `--zone <IANA name>`, use that as the sample user's time zone;
 - run `--call` as the sample user would act in the app itself: one of the
   host's capabilities (not a built-in), its input checked against the
   capability's shape, with no feature, `needs`, grant or approval, and errors
@@ -1434,6 +1442,9 @@ starts from GRAFT.md alone has built an Actual feature on each.
   host's store, and `restore()` runs them again after a restart with the same
   ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
   on the surface removes one, running or not.
+- **`graft try`** takes `"$step1.id"` in a step's JSON and `--zone`, numbers
+  steps as they were given, and names the app's own file and line when loading
+  its developer mode fails (section 10).
 - **Words for people:** `label` on capabilities, events and before hooks (section
   2), and `explain` for what an approval's input stands for (section 6).
   Approvals gained `label` and `explanation`; texts say "the user", not the id.

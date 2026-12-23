@@ -1157,6 +1157,54 @@
       "spec": "10, Over MCP"
     },
     {
+      "name": "try over MCP takes an earlier step's result too, whole even where the report cuts it",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": [
+                  "export const commands = {",
+                  "  Long: () => ({ text: \"x\".repeat(20000) }),",
+                  "  Size: { input: { text: \"string\" }, run: ({ text }) => text.length },",
+                  "};"
+                ],
+                "args": [
+                  "Long",
+                  "--run",
+                  "Size",
+                  "{\"text\":\"$step1.text\"}"
+                ]
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false,
+                "structuredContent": {
+                  "steps": [
+                    {
+                      "ok": true
+                    },
+                    {
+                      "ok": true,
+                      "result": 20000
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
       "name": "request_install saves a request for a person and installs nothing, anywhere",
       "steps": [
         {

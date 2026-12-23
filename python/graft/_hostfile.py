@@ -9,6 +9,7 @@ import os
 import sys
 from pathlib import Path
 
+from ._devmode import where_of
 from ._surface import GraftError, Surface
 
 DEV_FILE = "graft.dev.py"
@@ -50,7 +51,7 @@ def load_surface(path: Path, like: str = "dev_mode") -> Surface:
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     except Exception as error:
-        raise GraftError(f"{path} didn't load: {error}") from None
+        raise GraftError(f"{path} didn't load: {error}{where_of(error)}") from None
     found = [v for v in vars(module).values() if isinstance(v, Surface)]
     if len(found) != 1:
         raise GraftError(f"{path} should have the app's surface, made with {like}, at module level, and only that "

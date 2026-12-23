@@ -26,6 +26,12 @@ import conformance_runner  # noqa: E402
 
 # (what breaks, case file, [(module, old text, new text), ...])
 MUTATIONS = [
+    ("a reference to a later step isn't refused before anything runs", "devmode",
+     [("_devmode.py", "_each_text(step.get(\"input\", step.get(\"payload\")), _check_refs(n))", "pass")]),
+    ("a step can only use what the report didn't cut", "mcp",
+     [("_devmode.py", "            results.append(steps[-1] if", "            results.append((clip_step or dict)(steps[-1]) if")]),
+    ("--zone doesn't reach scheduled events", "devmode",
+     [("_devmode.py", '            s.time_zone = lambda _: options["zone"]', "            pass")]),
     ("a yes offers the first command that asked, not the last", "panel",
      [("_surface.py", 'if found["status"] != "waiting" or not command or found["run"] == run:', "if True:")]),
     ("an event takes away the command to run again", "panel",

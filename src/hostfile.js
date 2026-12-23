@@ -3,6 +3,7 @@
 import { access, readFile, readdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { whereOf } from "./devmode.js";
 
 export const DEV_FILE = "graft.dev.js";
 export const SERVE_FILE = "graft.serve.js";
@@ -40,7 +41,7 @@ export function loadDev(path) {
 /** Load the surface a module exports. `like` says what to export, for the error. */
 export async function loadSurface(path, like = "export default surface({ ..., devMode })") {
   const module = await import(pathToFileURL(resolve(path)).href).catch((error) => {
-    throw new Error(`${path} didn't load: ${error.message}`);
+    throw new Error(`${path} didn't load: ${error.message}${whereOf(error)}`);
   });
   const isSurface = (v) => typeof v?.install === "function" && typeof v?.describe === "function";
   if (isSurface(module.default)) return module.default;

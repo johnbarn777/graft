@@ -55,6 +55,28 @@ test("wrong arguments exit 1 with an error that names the fix", () => {
   assert.match(missing.stderr, /Can't read features\/nope\.js/);
 });
 
+test("a developer mode that fails to load names the app's own file and line, whichever way it was loaded", () => {
+  const dir = mkdtempSync(join(tmpdir(), "graft-broken-"));
+  try {
+    const sdk = JSON.stringify(join(root, "src/index.js"));
+    writeFileSync(join(dir, "package.json"), '{ "type": "module" }');
+    writeFileSync(join(dir, "db.js"), "export const a = 1;\n\nexport const at = __dirname;\n");
+    writeFileSync(join(dir, "typo.js"), "export const a = 1;\nexport const b = };\n");
+    const run = (code) => {
+      writeFileSync(join(dir, "graft.dev.js"), code);
+      const r = graft(["try"], dir);
+      assert.equal(r.status, 1);
+      return r.stderr;
+    };
+    assert.match(run('import "./db.js";'), /graft\.dev\.js didn't load: __dirname is not defined.* \(\/.*\/db\.js:3\)/s);
+    assert.match(run('import "./typo.js";'), /graft\.dev\.js didn't load: Unexpected token '}'\. .*node --check/);
+    assert.match(run(`import { surface } from ${sdk};\nexport default surface({ name: "App", devMode: async () => import("./db.js") });`), /App's devMode failed: __dirname is not defined.* \(\/.*\/db\.js:3\)/s);
+    assert.match(run('import "./nowhere.js";'), /graft\.dev\.js didn't load: Cannot find module .*nowhere\.js/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("graft finds graft.dev.js in a folder above, or takes --host", () => {
   assert.equal(graft(["try"], join(notes, "features")).status, 0);
   const empty = mkdtempSync(join(tmpdir(), "graft-nohost-"));

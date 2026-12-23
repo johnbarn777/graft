@@ -74,7 +74,7 @@ async def answer_typed(host: Surface, line: str) -> str | None:
 
 
 def _shown(request: dict) -> str:
-    return f"{request['markdown']}\napprove {request['id']}, or deny {request['id']}"
+    return f"For {plain(request['user'])}:\n{request['markdown']}\napprove {request['id']}, or deny {request['id']}"
 
 
 INPUT_SHOWN = 500  # the most of a waiting call's input graft serve prints, so it can't push the rest out of sight
