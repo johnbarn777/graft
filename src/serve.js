@@ -273,6 +273,7 @@ async function webBody(request, max) {
 function nodeBody(request, max) {
   return new Promise((done, fail) => {
     if (request.readableDidRead || request.readableEnded) return fail(new Error(BODY_TAKEN));
+    if (request.destroyed) return fail(new Error("The caller hung up"));
     let chunks = [];
     let size = 0;
     request.on("data", (chunk) => {

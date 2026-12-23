@@ -4055,6 +4055,89 @@
       ]
     },
     {
+      "name": "a feature that doesn't wait for its call is held to the key too",
+      "spec": "13, Signing in",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List.",
+            "scope": "items:read",
+            "effect": "read",
+            "behavior": {
+              "return": "listed"
+            }
+          },
+          "items.add": {
+            "does": "Add.",
+            "scope": "items:write",
+            "behavior": {
+              "return": "added"
+            }
+          }
+        },
+        "authenticate": {
+          "tokens": {
+            "t-ana": {
+              "user": "ana",
+              "scopes": [
+                "items:read"
+              ]
+            },
+            "t-full": "ana",
+            "t-object": {
+              "user": "ana"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "grant": [
+            "*"
+          ],
+          "source": "export const name = \"T\"; export const needs = [\"items.add\"]; export const commands = { loose: () => { graft.items.add({}); return 1; } };"
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "loose"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": 1
+            }
+          }
+        },
+        {
+          "sleep": 50
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "items.add",
+              "ok": true
+            },
+            "count": 0
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "items.add",
+              "ok": false,
+              "errorIncludes": "items:write"
+            },
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
       "name": "two callers of one feature at once are each held to their own key",
       "spec": "13, Signing in",
       "surface": {

@@ -429,6 +429,41 @@ class Asgi(unittest.TestCase):
         self.assertIsNone(self.drive([code], graft.surface(name="Shop", dev_mode=slow), hang_up_after=0.1))
         self.assertEqual(stopped, [True])
 
+    def test_a_caller_who_hangs_up_doesnt_stop_a_real_run_halfway(self):
+        did = []
+
+        async def remove(_input, _who):
+            await asyncio.sleep(0.2)
+            did.append("removed")
+
+        s = graft.surface(name="Shop", authenticate=lambda h: "ana", capabilities={
+            "items.remove": {"does": "Remove.", "run": remove},
+            "items.create": {"does": "Create.", "run": lambda _input, _who: did.append("created")}})
+        code = ('export const needs = ["items.remove", "items.create"]; export const commands = '
+                "{ move: async () => { await graft.items.remove({}); await graft.items.create({}); } };")
+        body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "run", "arguments": {"feature": "Move", "command": "move"}}}).encode()
+
+        async def go():
+            await s.install(code, user="ana", name="Move", grant=["*"])
+            left = [{"type": "http.request", "body": body}]
+
+            async def receive():
+                if left:
+                    return left.pop()
+                await asyncio.sleep(0.05)
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                did.append(message)
+
+            await graft.endpoint(s, dev=graft.surface(name="Shop", dev_mode=lambda: {}))(
+                {"type": "http", "method": "POST", "path": "/", "headers": [(b"content-type", b"application/json")]}, receive, send)
+            await asyncio.sleep(0.4)
+
+        asyncio.run(go())
+        self.assertEqual(did, ["removed", "created"])
+
 
 if __name__ == "__main__":
     unittest.main()

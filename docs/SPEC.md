@@ -469,7 +469,8 @@ nor G hears the second. All the user's other features do. Without this, a
 feature that waits for its own event waits for itself until it times out, and
 two that react to each other never stop.
 
-- This holds whether or not the capability waits for the event, and for what it
+- This holds whether or not the feature waits for its call, and the capability
+  for the event, and for what it
   starts and doesn't wait for, for a moment after it has answered (10 seconds in
   the reference SDKs). Later work isn't the call's any more.
 - A feature is the installed one, not its user: a chain through two users'
@@ -481,8 +482,9 @@ two that react to each other never stop.
   a client: there, the event counts as the app's. In a browser, which has no
   such thing yet, nothing is skipped.
 - **Before hooks aren't a guard against the feature that has them.** A
-  feature's own hook isn't asked about what it caused, so a rule a user wants
-  kept for every feature belongs in the host, in `canGrant` or in an install
+  feature's own hook isn't asked about what it caused, and so not about what
+  another feature does in answer to it. A rule a user wants kept for every
+  feature belongs in the host, in `canGrant` or in an install
   check.
 
 ### Before hooks

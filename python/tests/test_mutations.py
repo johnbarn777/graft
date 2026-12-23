@@ -275,6 +275,12 @@ MUTATIONS = [
      [("_schema.py", 'elif part in (r"\\s", r"\\S"):', "elif False:")]),
     ("a timed-out run's instance is used again", "sandbox",
      [("_sandbox.py", '                raise self._kill(f"Timed out after', '                raise SandboxError(f"Timed out after')]),
+    ("a call its feature doesn't wait for escapes the key", "serve",
+     [("_sandbox.py", "    async def _answer(self, vm, deferred, name, raw, refusal, cause):\n",
+       "    async def _answer(self, vm, deferred, name, raw, refusal, cause):\n        cause = self._cause and both(self._cause, self._answering)\n")]),
+    ("a call its feature doesn't wait for has no cause", "causes",
+     [("_sandbox.py", "    async def _answer(self, vm, deferred, name, raw, refusal, cause):\n",
+       "    async def _answer(self, vm, deferred, name, raw, refusal, cause):\n        cause = self._cause and both(self._cause, self._answering)\n")]),
     ("capability calls per run aren't capped", "sandbox",
      [("_sandbox.py", 'if self._calls > self._limits["calls"]:', "if False:")]),
     ("installs aren't checked by extensions", "extensions",
@@ -481,7 +487,7 @@ MUTATIONS = [
     ('one user can have any number of requests running', "serve",
      [('_serve.py', 'if person["active"] >= PER_USER:', 'if False:')]),
     ('a finished request still counts', "serve",
-     [('_serve.py', 'person["active"] -= 1', 'pass')]),
+     [('_serve.py', '        finally:\n            person["active"] -= 1', '        finally:\n            pass')]),
     ('an unknown version in the header is ignored', "serve",
      [('_serve.py', 'and (in_header is None or in_header in PROTOCOL_VERSIONS):', ':')]),
     ('headers that differ from the body are accepted', "serve",
@@ -873,7 +879,7 @@ def failures(index):
 class BrokenSdksAreCaught(unittest.TestCase):
     def test_each_broken_sdk_fails_its_cases(self):
         # The copies don't depend on each other. At most half the cores, so that cases with time limits stay honest.
-        workers = max(1, min(4, (os.cpu_count() or 2) // 2))
+        workers = max(1, min(6, (os.cpu_count() or 2) // 2))
         with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             running = [pool.submit(failures, i) for i in range(len(MUTATIONS))]
             for (what, case_file, _), run in zip(MUTATIONS, running):

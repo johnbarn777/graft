@@ -270,6 +270,27 @@ test("a body that was read before endpoint could says where to mount it", async 
   }
 });
 
+test("callers who hang up while they're being signed in don't use up the user's requests", async () => {
+  const s = surface({ name: "S", authenticate: () => new Promise((done) => setTimeout(done, 60, "ana")) });
+  const server = createServer(endpoint(s, { dev: s }));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address();
+  try {
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      const caller = connect(port, "127.0.0.1");
+      caller.write("POST / HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{");
+      await new Promise((done) => setTimeout(done, 25));
+      caller.destroy();
+    }));
+    await new Promise((done) => setTimeout(done, 150));
+    const answer = await fetch(`http://127.0.0.1:${port}/`, { method: "POST", headers: { "content-type": "application/json" }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' });
+    assert.equal(answer.status, 200);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test("mounted on Node's server, a caller who hangs up stops what they started", async () => {
   const dir = app({ dev: 'import { writeFileSync } from "node:fs"; writeFileSync(new URL("./pid", import.meta.url), String(process.pid));' });
   const { server, close } = await mounted((mcp) => mcp, { dev: join(dir, "graft.dev.js") });

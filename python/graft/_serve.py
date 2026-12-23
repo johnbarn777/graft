@@ -21,6 +21,7 @@ import socket
 import sys
 import threading
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler
@@ -130,6 +131,11 @@ class _DevProcess:
         return await self._ask("migrate", code, asked, requests)
 
 
+# One request to the endpoint: whether its caller hung up, and whether it's in the developer mode now.
+_ASKED: ContextVar[dict | None] = ContextVar("graft_asked", default=None)
+_WORKING: set = set()  # what the endpoint is answering, kept from being collected
+
+
 class _Queued:
     """One user's turn at the developer mode: one call at a time for them, and DEV_AT_ONCE in all."""
 
@@ -139,9 +145,16 @@ class _Queued:
         self.one = asyncio.Lock()
 
     async def _wait(self, op, *args):
-        async with self.one, self.everyone:
-            with caused_by(NOTHING):  # on sample data, not limited by the caller's scopes
-                return await getattr(self.dev, op)(*args)
+        asked = _ASKED.get() or {"gone": False}
+        if asked["gone"]:
+            raise asyncio.CancelledError
+        asked["trying"] = True
+        try:
+            async with self.one, self.everyone:
+                with caused_by(NOTHING):  # on sample data, not limited by the caller's scopes
+                    return await getattr(self.dev, op)(*args)
+        finally:
+            asked["trying"] = False
 
     async def try_feature(self, *args):
         return await self._wait("try_feature", *args)
@@ -245,6 +258,33 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
     def refuse(status, message, **extra):
         return answer(status, {"jsonrpc": "2.0", "id": None, "error": {"code": -32000, "message": message}}, **extra)
 
+    async def handled(person, text):
+        """The server's answer. When the caller hangs up (this is cancelled), what it's trying on the sample data
+        stops, and anything on the real app is finished: half a command could lose what the user has."""
+        asked = {"gone": False, "trying": False}
+        token = _ASKED.set(asked)
+        try:
+            work = asyncio.ensure_future(person["server"].handle(text))
+        finally:
+            _ASKED.reset(token)
+        _WORKING.add(work)
+        work.add_done_callback(_WORKING.discard)
+        try:
+            return await asyncio.shield(work)
+        except asyncio.CancelledError:
+            asked["gone"] = True
+            if asked["trying"]:
+                work.cancel()
+            if not work.done():
+                person["active"] += 1
+
+                def over(done):
+                    person["active"] -= 1
+                    done.cancelled() or done.exception()
+
+                work.add_done_callback(over)
+            raise
+
     async def respond(method: str, given: Mapping, body=b"") -> Response:
         if method != "POST":
             return refuse(405, "Send one JSON-RPC message in a POST. This endpoint has no streams or sessions", allow="POST")
@@ -284,7 +324,7 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
             if wrong:
                 return answer(400, wrong)
             with caused_by(Cause(scopes=scopes)):
-                response = await person["server"].handle(text)
+                response = await handled(person, text)
             if response is None:
                 return answer(202)
             stateless = headers.get("mcp-protocol-version") in STATELESS_VERSIONS
@@ -316,7 +356,7 @@ def _caller_of(found):
 
 async def _asgi(respond, scope, receive, send):
     """Answer one ASGI request. The body is read to its end, so that the connection can be used again, and what a
-    caller who hangs up started is stopped."""
+    caller who hangs up was trying on the sample data is stopped."""
     if scope["type"] != "http":
         raise GraftError(f"endpoint() answers HTTP requests, not {scope['type']}. Mount it at a path of its own, like /mcp")
     headers = {}

@@ -77,6 +77,18 @@
       ]
     },
     {
+      "name": "two features that react to each other without waiting for their own calls don't either",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "grant": ["items"], "source": "export const needs = [\"items.removeLater\"]; export const on = { \"item.added\": () => { graft.items.removeLater({}); } };"},
+        {"install": "g", "grant": ["items"], "source": "export const needs = [\"items.muchLater\"]; export const on = { \"item.removed\": () => { graft.items.muchLater({}); } };"},
+        {"emit": "item.added", "user": "u", "expect": {"deliveries": [{"feature": "f", "ok": true}]}},
+        {"sleep": 400},
+        {"audit": {"where": {"capability": "items.removeLater"}, "count": 1}},
+        {"audit": {"where": {"capability": "items.muchLater"}, "count": 1}}
+      ]
+    },
+    {
       "name": "a before hook isn't asked about what its own feature is doing; the user's other hooks are",
       "spec": "7, What a feature caused",
       "steps": [

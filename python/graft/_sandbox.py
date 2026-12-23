@@ -184,13 +184,14 @@ class Sandbox:
             if self._calls > self._limits["calls"]:
                 refusal = f"Too many capability calls (limit {self._limits['calls']} per run)"
 
-        task = asyncio.get_running_loop().create_task(self._answer(vm, (resolve, reject), name, raw, refusal))
+        # Read here, not in the task: the run may be over by the time that starts, if the feature didn't wait.
+        cause = self._cause and both(self._cause, self._answering)
+        task = asyncio.get_running_loop().create_task(self._answer(vm, (resolve, reject), name, raw, refusal, cause))
         _IN_FLIGHT.add(task)
         task.add_done_callback(_IN_FLIGHT.discard)
         return promise
 
-    async def _answer(self, vm, deferred, name, raw, refusal):
-        cause = self._cause and both(self._cause, self._answering)
+    async def _answer(self, vm, deferred, name, raw, refusal, cause):
         try:
             ok, text = True, await self._on_call(name, raw, refusal, cause)
         except Exception as error:
