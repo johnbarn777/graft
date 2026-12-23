@@ -101,8 +101,8 @@ def render_request(contract: dict, request: dict, slug: str, where: str | None =
         contract, request,
         f"An agent asks you to install this feature in {where}. Nothing is installed until you do it.",
         f"To approve, install {request['file']} in {where} for yourself, named {_quoted(request['name'])} so its "
-        "saved data carries over to later versions, granting exactly these scopes. If an older version of it is "
-        f"installed, uninstall that one. To refuse, delete {slug}.js, {slug}.json and {slug}.md.")
+        "saved data carries over to later versions, granting exactly these scopes. That replaces an older version of "
+        f"that name and keeps its data; uninstalling it first would delete that. To refuse, delete {slug}.js, {slug}.json and {slug}.md.")
 
 
 def render_live_request(contract: dict, request: dict, replaces: list[dict]) -> str:

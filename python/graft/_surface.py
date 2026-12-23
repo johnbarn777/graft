@@ -372,9 +372,11 @@ class Surface:
         key = to_json([feature.id, capability, json.dumps(value, sort_keys=True, ensure_ascii=False,
                                                           separators=(",", ":"))])
         found = None
+        made = False
 
         def use_or_ask(all):
-            nonlocal found
+            nonlocal found, made
+            made = False
             found = next((a for a in all["approvals"] if a["_key"] == key), None)
             if found and found["status"] == "approved":
                 return {**all, "approvals": [a for a in all["approvals"] if a is not found]}
@@ -392,9 +394,12 @@ class Surface:
                 "status": "waiting", "at": iso_utc(now), "expires_at": iso_utc(now + timedelta(hours=APPROVAL_HOURS)),
                 "_key": key, "_expires": (now + timedelta(hours=APPROVAL_HOURS)).timestamp(),
             }
+            made = True
             return {"next": all["next"] + 1, "approvals": [*all["approvals"], found]}
 
         await self._update_approvals(use_or_ask)
+        if made and await self._too_late(feature):
+            raise Refusal(f'{feature.name} was uninstalled, so "{capability}" didn\'t run')
         entry["approval"] = found["id"]
         if found["status"] == "approved":
             return
@@ -641,8 +646,9 @@ class Surface:
             raise GraftError(f"{feature.name} was uninstalled, so it can't run. Install it again to use it")
 
     async def uninstall(self, id: str, *, user: str | None = None) -> None:
-        """Uninstall a feature by id, whether it's running or was kept by restore(). Returns once
-        it's gone from the store, so it won't come back after a restart. Pass `user`, the person
+        """Uninstall a feature by id, whether it's running or was kept by restore(). What it saved is deleted with it,
+        unless another install shares it: to update a feature and keep its data, install the new version under the
+        same name instead. Returns once it's gone from the store, so it won't come back after a restart. Pass `user`, the person
         asking, when the id comes from a request of theirs: only their own features can be uninstalled."""
         started = time.perf_counter()
         feature = next((f for f in self._features if f.id == id and user in (None, f.user)), None)
@@ -652,14 +658,67 @@ class Surface:
         users = (await self._index())["users"] if user is None else [user]
         r = next((r for r in await self._installs_of(users) if r.get("id") == id), None)
         if r is None and user is not None:
-            raise GraftError(f'{user} has no feature "{_clip(id, 100)}". It may be uninstalled already. List theirs with '
+            raise GraftError(f'This user has no feature "{_clip(id, 100)}". It may be uninstalled already. List theirs with '
                              "features(user) and kept(user)")
-        if r is None or not await self._drop(r["user"], id):
+        if r is None or not await self._drop(r["user"], id, _storage_key(r)):
             return
-        if not r.get("name") and isinstance(r.get("source"), str):
-            digest = hashlib.sha256(r["source"].encode("utf-8")).hexdigest()
-            await self._saved.remove(to_json([r["user"], "source", digest]))
         self._audit_gone(r, started)
+
+    async def forget(self, user: str) -> None:
+        """Delete everything Graft keeps for a user, for when they leave or ask you to: their features, running or
+        not, and what those saved, their install requests and approvals, and their secrets. End their sessions and
+        keys first, so that nothing new is made. Runs still going can't save anything afterwards. Call it again if it
+        fails, or to be sure. It leaves one audit entry, graft.forget. What it can't reach is yours to delete: the
+        audit entries your `audit` callback saved, what extensions kept from the audit log, and secrets this surface
+        no longer declares."""
+        if not isinstance(user, str) or not user:
+            raise GraftError("forget() needs the id of the user to forget: forget(user)")
+        started = time.perf_counter()
+        for f in self.features(user):
+            self._unload(f)
+        more = True
+        while more:
+            theirs = await self._installs_of([user])
+            ids = {r.get("id") for r in theirs}
+            keys = {_storage_key(r) for r in theirs}
+            # Their data goes first, while the list still says where it is, so that a call after a failed one can finish.
+            for key in keys:
+                await self._drop_data(key)
+            left = []
+
+            def drop(now):
+                left[:] = [r for r in now if r.get("id") not in ids]
+                return list(left) if ids else None
+
+            await self._update_installs(user, drop)
+            # Again, for what a run saved in between. From here on, a run that saves something sees its feature is gone.
+            for key in keys:
+                await self._drop_data(key)
+            for id in ids:
+                self._mine.add(id)
+                await self._drop_rest(id)
+            if not left:
+                await self._saved.remove(_installs_key(user))
+
+            def unlist(raw):
+                index = _read_index(raw)
+                return to_json({**index, "users": [u for u in index["users"] if u != user]}) if user in index["users"] else None
+
+            await self._saved.update(INSTALLS_KEY, unlist)
+            more = bool(await self._installs_of([user]))
+        if await self._saved.get(APPROVALS_KEY):
+            await self._update_approvals(lambda all: {**all, "approvals": [a for a in all["approvals"] if a["user"] != user]})
+        if await self._saved.get(REQUESTS_KEY):
+            await self._update_requests(lambda all: {**all, "requests": [r for r in all["requests"] if r["user"] != user]})
+        for name in self.secret_specs:
+            await self.set_secret(user, name, None)
+        for f in self.features(user):
+            self._unload(f)
+        self._kept = {id: k for id, k in self._kept.items() if k["user"] != user}
+        self._seen.pop(user, None)
+        self.audit_log[:] = [e for e in self.audit_log if e["user"] != user]
+        self._audit_install("forget", started, user=user, name=None, id=None, hash=None, version=self.version,
+                            origin=None, grant=[], outcome="forgotten")
 
     def _audit_gone(self, r: dict, started):
         """The audit entry for a saved install that's gone."""
@@ -669,16 +728,14 @@ class Surface:
 
     async def _remove(self, feature: "Feature", started):
         """Take a feature that was just stopped here out of the store."""
-        there = await self._drop(feature.user, feature.id)
-        if json.loads(feature.storage_key)[1] == "source":
-            await self._saved.remove(feature.storage_key)
+        there = await self._drop(feature.user, feature.id, feature.storage_key)
         if there:
             self._audit_install("uninstall", started, user=feature.user, name=feature.name, id=feature.id,
                                 hash=feature.hash, version=feature.surface_version, origin=feature.origin,
                                 grant=sorted(feature.grant), outcome="uninstalled")
 
-    async def _drop(self, user, id) -> bool:
-        """Take an install and its approvals out of the store. Returns whether it was there."""
+    async def _drop(self, user, id, storage_key) -> bool:
+        """Take an install and what was kept for it out of the store. Returns whether it was there."""
         self._mine.add(id)
         there = False
 
@@ -689,7 +746,32 @@ class Surface:
 
         await self._update_installs(user, drop)
         await self._drop_rest(id)
+        if not any(_storage_key(r) == storage_key for r in await self._installs_of([user])):
+            await self._drop_data(storage_key)
         return there
+
+    async def _drop_data(self, storage_key):
+        """Delete what was saved under a storage key (none if None), and when its scheduled events last fired."""
+        if storage_key is None:
+            return
+        await self._saved.remove(storage_key)
+        for event in TIME_EVENTS:
+            await self._saved.remove(_schedule_key(storage_key, event))
+
+    async def _too_late(self, feature: "Feature") -> bool:
+        """After saving something for a feature: if it was uninstalled meanwhile, here or in another process, delete
+        that again, and say so. Whoever uninstalled it took it off the list first and deleted what was there then."""
+        try:
+            records = await self._installs_of([feature.user])
+        except GraftError:
+            return False
+        if any(r.get("id") == feature.id for r in records):
+            return False
+        await self._drop_rest(feature.id)
+        if any(_storage_key(r) == feature.storage_key for r in records):
+            return False  # a newer version of it goes on with the same data
+        await self._drop_data(feature.storage_key)
+        return True
 
     async def _drop_rest(self, id):
         """Take what else was kept for an install that's gone out of the store."""
@@ -857,8 +939,9 @@ class Surface:
             if gone:
                 raise GraftError(f"was installed for {self.name} {installed_for}, and {self.version} changed what "
                                  f"it uses: {'; '.join(gone)}. It's kept, but not running. Run graft migrate on "
-                                 "its code for what an agent needs to update it, install the new version, and "
-                                 f'remove this one with uninstall("{record["id"]}")')
+                                 "its code for what an agent needs to update it, and install the new version"
+                                 + (" under the same name: it replaces this one and keeps what it saved" if record.get("name")
+                                    else f', then remove this one with uninstall("{record["id"]}")'))
 
         try:
             self._fitting(sandbox, granted, fits)
@@ -868,7 +951,7 @@ class Surface:
             raise GraftError(f"{label} {error}") from None
 
         digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
-        storage_key = to_json([user, "name", name]) if name else to_json([user, "source", digest])
+        storage_key = _storage_key({"user": user, "name": name, "source": source})
         hash = f"sha256:{digest}"
         kept = _clip(origin, 500) if origin else None
         checks = None
@@ -911,6 +994,7 @@ class Surface:
                     id = await self._new_id(user)
                     self._mine.add(id)
                     await self._update_installs(user, save)
+                await self._new_id(user, take=False)  # forget() may have taken the user off the list since
             except Exception as error:
                 sandbox.dispose()
                 label = name or shape.get("name") or "Feature"
@@ -960,6 +1044,8 @@ class Surface:
             # From here on its own: another install that shares its storage fires too.
             await self._saved.update(_fired_key(id, event), lambda saved: saved or last)
             self._last_fired[f"{feature.id}|{event}"] = await self._saved.get(_fired_key(id, event))
+        if scheduled:
+            await self._too_late(feature)
         return feature
 
     # ── events ──────────────────────────────────────────────────────────────
@@ -1109,6 +1195,7 @@ class Surface:
         if previous is not None:  # for the next version, which carries on from here
             await self._saved.update(_schedule_key(feature.storage_key, event),
                                      lambda saved: None if saved and saved >= period else period)
+            await self._too_late(feature)
         return previous
 
     def close(self):
@@ -1166,7 +1253,7 @@ class Surface:
             with caused_by(NOTHING):
                 self._clock = asyncio.get_running_loop().create_task(every_minute())
 
-    def _forget(self, feature: "Feature"):
+    def _uninstall(self, feature: "Feature"):
         """Stop a feature at once and take it out of the store. Returns the task doing that, or None."""
         if feature not in self._features:
             return None
@@ -1196,18 +1283,20 @@ class Surface:
         """The next install's number, and every user who has had a feature."""
         return _read_index(await self._saved.get(INSTALLS_KEY))
 
-    async def _new_id(self, user) -> str:
-        """An id no install has had, for one of this user's."""
+    async def _new_id(self, user, take=True) -> str:
+        """An id no install has had, for one of this user's. With take=False, only see to it that the user is listed."""
         id = None
 
-        def take(raw):
+        def change(raw):
             nonlocal id
             index = _read_index(raw)
+            if not take and user in index["users"]:
+                return None
             id = f"f{index['next']}"
             users = index["users"]
             return to_json({"next": index["next"] + 1, "users": users if user in users else [*users, user]})
 
-        await self._saved.update(INSTALLS_KEY, take)
+        await self._saved.update(INSTALLS_KEY, change)
         return id
 
     async def _installs_of(self, users) -> list[dict]:
@@ -1362,8 +1451,8 @@ class Surface:
 
     def _audit_install(self, action, started, *, user, name, id, hash, version, origin, grant, outcome, checks=None,
                        error=None):
-        """Installs, installs an extension refused, and uninstalls are audit entries too. `capability` is
-        graft.install or graft.uninstall."""
+        """Installs, installs an extension refused, uninstalls and forget() are audit entries too: graft.install,
+        graft.uninstall and graft.forget."""
         entry = {"at": iso_utc(self.now()), "user": user, "feature": name, "feature_id": id, "feature_hash": hash,
                  "surface_version": version, "capability": f"graft.{action}", "ok": outcome != "refused",
                  "ms": round((time.perf_counter() - started) * 1000), "outcome": outcome, "origin": origin,
@@ -1382,7 +1471,10 @@ class Surface:
         if name == "time.now":
             return time_now(self.now(), await self._zone_of(feature.user))
         if name.startswith("storage."):
-            return await self._storage(feature.storage_key, name, value)
+            result = await self._storage(feature.storage_key, name, value)
+            if name in ("storage.set", "storage.delete") and await self._too_late(feature):
+                raise Refusal(f"{name}: this feature was uninstalled, and what it saved is deleted")
+            return result
         prepared = prepare_fetch(value, self.limits["ms"] / 1000)
         host = prepared.host
         entry["detail"] = f"{prepared.request.method} {host}"
@@ -1551,7 +1643,7 @@ class Feature:
     def uninstall(self):
         """Stop this feature and forget it, here and in the store. Inside an event loop, returns
         the task updating the store: await it to be sure it's gone before a restart."""
-        return self.surface._forget(self)
+        return self.surface._uninstall(self)
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -1565,6 +1657,14 @@ APPROVALS_KEY = to_json(["approvals"])
 
 def _installs_key(user) -> str:
     return to_json(["installs", user])
+
+
+def _storage_key(record: dict) -> str | None:
+    """Where a saved install's own data is, or None if its record doesn't say."""
+    user, name, source = record.get("user"), record.get("name"), record.get("source")
+    if name:
+        return to_json([user, "name", name])
+    return to_json([user, "source", hashlib.sha256(source.encode("utf-8")).hexdigest()]) if isinstance(source, str) else None
 
 
 def _read(raw, empty, valid, what, key):

@@ -77,7 +77,7 @@ function render(contract, request, { intro, replaces, ending }) {
 export function renderRequest(contract, request, slug, where = contract.name) {
   return render(contract, request, {
     intro: `An agent asks you to install this feature in ${where}. Nothing is installed until you do it.`,
-    ending: `To approve, install ${request.file} in ${where} for yourself, named ${words(JSON.stringify(request.name))} so its saved data carries over to later versions, granting exactly these scopes. If an older version of it is installed, uninstall that one. To refuse, delete ${slug}.js, ${slug}.json and ${slug}.md.`,
+    ending: `To approve, install ${request.file} in ${where} for yourself, named ${words(JSON.stringify(request.name))} so its saved data carries over to later versions, granting exactly these scopes. That replaces an older version of that name and keeps its data; uninstalling it first would delete that. To refuse, delete ${slug}.js, ${slug}.json and ${slug}.md.`,
   });
 }
 

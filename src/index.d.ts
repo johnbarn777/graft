@@ -207,7 +207,7 @@ export interface SurfaceOptions<Inputs = Record<string, any>> extends SharedOpti
   authenticate?(headers: Headers): MaybePromise<string | { user: string; scopes?: readonly string[] } | null | undefined>;
 }
 
-/** One capability call, or an install, an install that an extension refused, or an uninstall. */
+/** One capability call, or an install, an install that an extension refused, an uninstall, or a user forgotten. */
 export interface AuditEntry {
   at: string;
   user: string;
@@ -217,7 +217,7 @@ export interface AuditEntry {
   /** "sha256:<hex>" of the feature's source. */
   featureHash: string | null;
   surfaceVersion: string | null;
-  /** The capability called, or "graft.install" or "graft.uninstall". */
+  /** The capability called, or "graft.install", "graft.uninstall" or "graft.forget". */
   capability: string;
   ok: boolean;
   ms: number;
@@ -228,7 +228,7 @@ export interface AuditEntry {
   detail?: string;
   /** The id of the approval it used or waits for. */
   approval?: string;
-  outcome?: "installed" | "refused" | "uninstalled";
+  outcome?: "installed" | "refused" | "uninstalled" | "forgotten";
   origin?: string | null;
   grant?: string[];
   /** What each extension that checks installs answered. */
@@ -400,8 +400,13 @@ export interface Surface {
   restore(): Promise<{ id: string; name: string | null; user: string; ok: boolean; error?: string }[]>;
   /** With several processes on one store: bring one user's features up to date before `commands` and `features`. */
   sync(user: string): Promise<void>;
-  /** Uninstall a feature by id, running or not. Pass `user`, the person asking, when the id comes from their request. */
+  /** Uninstall a feature by id, running or not. Pass `user`, the person asking, when the id comes from their request. What it saved is deleted too. */
   uninstall(id: string, options?: { user?: string }): Promise<void>;
+  /**
+   * Delete everything Graft keeps for a user who leaves: features, what they saved, requests, approvals, secrets. End
+   * their sessions first. What your `audit` callback saved is yours to delete.
+   */
+  forget(user: string): Promise<void>;
   /** A user's running features, oldest first. */
   features(user: string): Feature[];
   /** A user's installed features that aren't running, and why: what `restore` couldn't start. */

@@ -273,6 +273,8 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving, pan
           return "installed";
         }
         if (step.tick) return (await host.tick()).length;
+        if (step.uninstall) return void (await host.uninstall(ids[step.uninstall], { user: step.user })) ?? "uninstalled";
+        if (step.forget) return void (await host.forget(step.forget)) ?? "forgotten";
         if (step.run) return await mine[step.run].run(step.command, step.input ?? {});
         if (step.approveInstall) {
           const f = await host.approveInstall(step.approveInstall);
@@ -409,6 +411,10 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving, pan
         case "secrets":
           problem = checkOutcome(step.expect, await attempt(() => s.secrets(step.secrets)));
           break;
+        case "forget":
+          problem = checkOutcome(step.expect, await attempt(() => s.forget(step.forget)));
+          for (const [name, f] of Object.entries(features)) if (f.user === step.forget) delete features[name];
+          break;
         case "uninstall":
           problem = checkOutcome(step.expect, await attempt(() => s.uninstall(ids[step.uninstall] ?? step.uninstall, step.user === undefined ? undefined : { user: step.user })));
           if (!step.expect?.error) delete features[step.uninstall];
@@ -499,6 +505,7 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving, pan
         }
         case "store":
           if ("size" in step.store && store.size !== step.store.size) problem = `expected ${step.store.size} entries in the store, found ${store.size}`;
+          for (const [key, value] of [...texts, ...secretStore]) if (step.store.nowhere && (key + value).includes(step.store.nowhere)) problem = `the stores must not contain ${JSON.stringify(step.store.nowhere)}, but ${key} does`;
           break;
         case "describe": {
           const md = on(step).describe();

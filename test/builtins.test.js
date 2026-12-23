@@ -33,13 +33,12 @@ test("storage: set, get, keys, delete", async () => {
   f.uninstall();
 });
 
-test("storage: survives reinstall under the same host name, isolated by user and by host name", async () => {
+test("storage: survives an update under the same host name, isolated by user and by host name", async () => {
   const store = new Map();
   const s = surface({ name: "S", store });
   const write = feature(`export const commands = { put: (i) => graft.storage.set({ key: "k", value: i.v }), get: () => graft.storage.get({ key: "k" }) };`);
   const a = await s.install(write, { user: "ana", name: "counter" });
   await a.run("put", { v: "ana's" });
-  a.uninstall();
   const again = await s.install(write + "\n// v2", { user: "ana", name: "counter" });
   assert.equal(await again.run("get"), "ana's", "same host name keeps storage across updates");
   const bo = await s.install(write, { user: "bo", name: "counter" });
@@ -268,7 +267,7 @@ test("review: periods missed while the host was down still fire once after resta
   const src = feature(`export const on = { "every.day": (p) => p.day };`);
   const before = surface({ name: "S", schedule: true, store, now: () => at });
   const f1 = await before.install(src, { user: "u", name: "daily" });
-  f1.uninstall();
+  f1.sandbox.dispose();
   before.close();
 
   at = new Date(2026, 11, 12, 9);

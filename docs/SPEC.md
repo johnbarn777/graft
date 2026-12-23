@@ -260,7 +260,25 @@ MUST remain: the one with the newest id.
 
 **Uninstalling.** `uninstall(id, { user? })` removes one, running or not. With
 `user`, the person asking, an id that isn't theirs MUST be refused as if it
-didn't exist.
+didn't exist. What the feature saved (its storage and schedule history) MUST be
+deleted with it, unless another install shares it, and the person SHOULD be told
+so before they confirm. Installing the name again later starts afresh; replacing
+it, without uninstalling first, keeps the data.
+
+**Forgetting a user.** `forget(user)` deletes everything the host keeps for one
+user: installs, running or not, what they saved, their schedule history,
+install requests, approvals, their values for the surface's secrets, their place
+in lists about everybody, and their entries in an in-memory audit log.
+
+- It MUST work for features that no longer load, MUST be safe to call again, and
+  a call after one that failed halfway MUST finish the work.
+- What a run still going saves after an uninstall or a forget, in any process,
+  MUST be deleted too: after each write for a feature (storage, an approval, a
+  schedule claim), the host checks in the store that it is still installed.
+- It leaves one audit entry (section 6), which names the user and nothing of
+  what was erased. The host's documentation MUST say what it can't delete:
+  entries the app saved through `audit`, what extensions kept, and values for
+  secrets the surface no longer declares.
 
 **What the user has.** `features(user)` lists the ones running, and
 `kept(user)` the ones `restore()` kept without running, as
@@ -403,7 +421,9 @@ when:
   `refused`, `ok` false, `featureId` null, `error` the install's error);
 - a feature is uninstalled, by the host's `uninstall(id)` (running or kept
   by `restore()`), by its own `uninstall()`, or by an install that replaces it,
-  once (`graft.uninstall`, `outcome` `uninstalled`, `ok` true).
+  once (`graft.uninstall`, `outcome` `uninstalled`, `ok` true);
+- a user was forgotten (`graft.forget`, `outcome` `forgotten`, `ok` true,
+  `feature`, `featureId`, `featureHash` and `origin` null, `grant` empty).
 
 Besides the usual `at` (the surface's clock), `user`, `feature` (its name;
 `null` for a kept install that had no name), `featureId`, `featureHash`,
@@ -568,8 +588,9 @@ feature a private JSON key-value store.
   changes nothing.
 - The namespace MUST be an unambiguous encoding of user and name, such as a JSON
   array, never a plain concatenation.
-- Storage keyed by a source hash SHOULD be deleted on uninstall, because no
-  future version can reach it.
+- Storage MUST be deleted when the last install that uses it is uninstalled
+  (section 5, Uninstalling). Otherwise nothing lists it, and any later feature
+  given that name could read it.
 - Operations on one feature's storage run one at a time, across processes too
   (section 5, Several processes).
 - When the host's store fails, the feature is told only that the app had an
@@ -696,6 +717,10 @@ these mistakes, introduced on purpose, fails at least one case:
   process installed; features started before `restore()`; a `swap` that isn't
   used, or whose loser doesn't try again; an event every process fires; a yes
   or an install request used in two processes; approvals left by an uninstall;
+- data left by an uninstall, or deleted while another install shares it; a
+  `forget` that leaves storage, secrets, approvals or the user's id, takes
+  another user's, or repeats in its audit entry what it erased; a run that
+  saves something after either;
 - extensions (section 11) that aren't asked before an install, whose veto is
   ignored, that are asked again on restore or asked as the installing user,
   that see the grant as the scopes used or don't see the code; audit entries
@@ -775,6 +800,11 @@ level in Python. `graft guide` prints the host's `GRAFT.md`.
 `graft try <feature.js> [steps] [options]` MUST:
 - call `devMode` once per try, and use only the surface it returns: nothing
   touches the host's own surface, and each try starts from fresh data;
+- refuse to go on when, while `devMode` ran, a surface other than the one it
+  returns was restored, or one made earlier was sent events: the app's own code
+  then used its real surface, usually because sample data was added too early.
+  It also sets the environment variable `GRAFT_DEV` before it loads the file, so
+  that the app can refuse to open its real data;
 - install the feature for the sample user, granting `--grant`'s scopes, by
   default `["*"]`, which never includes network domains or secrets
   (section 5);
@@ -1382,6 +1412,10 @@ starts from GRAFT.md alone has built an Actual feature on each.
   host's store, and `restore()` runs them again after a restart with the same
   ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
   on the surface removes one, running or not.
+- **Uninstalling deletes what a feature saved** (section 5), where it used to
+  stay under the feature's name, listed nowhere. `forget(user)` deletes
+  everything kept for a user. Storage of named features uninstalled before this
+  is still in the store, under keys that start with `["<user>","name",`.
 - **Several processes on one store:** with a store that has `swap`, an install,
   an uninstall or an answer in one process holds in the others, and scheduled
   events fire once (section 5, Several processes). Approvals are saved, so

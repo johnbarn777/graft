@@ -423,6 +423,12 @@ async def run_case(c, make_surface=graft.surface):
                     return "installed"
                 if "tick" in step:
                     return len(await host.tick())
+                if "uninstall" in step:
+                    await host.uninstall(ids[step["uninstall"]], user=step["user"])
+                    return "uninstalled"
+                if "forget" in step:
+                    await host.forget(step["forget"])
+                    return "forgotten"
                 if "run" in step:
                     return await mine[step["run"]].run(step["command"], step.get("input", {}))
                 if "approveInstall" in step:
@@ -612,6 +618,9 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(expect, await attempt(lambda: at.set_secret(sec.get("user", "u"), sec["name"], sec["value"])))
             elif kind == "secrets":
                 problem = check_outcome(expect, await attempt(lambda: s.secrets(step["secrets"])))
+            elif kind == "forget":
+                problem = check_outcome(expect, await attempt(lambda: s.forget(step["forget"])))
+                features = {k: f for k, f in features.items() if f.user != step["forget"]}
             elif kind == "uninstall":
                 problem = check_outcome(expect, await attempt(lambda: s.uninstall(
                     ids.get(step["uninstall"], step["uninstall"]), **({"user": step["user"]} if "user" in step else {}))))
@@ -707,6 +716,11 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "store":
                 if "size" in step["store"] and len(store) != step["store"]["size"]:
                     problem = f"expected {step['store']['size']} entries in the store, found {len(store)}"
+                texts = store.texts if isinstance(store, SharedStore) else store
+                kept = next((k for k, v in [*texts.items(), *secret_store.items()]
+                             if step["store"].get("nowhere") and step["store"]["nowhere"] in k + str(v)), None)
+                if kept is not None:
+                    problem = f"the stores must not contain {_show(step['store']['nowhere'])}, but {kept} does"
             elif kind == "describe":
                 md = at.describe()
                 missing = next((w for w in step["describe"].get("includes", []) if w not in md), None)

@@ -47,6 +47,7 @@ It runs every case except the 61 in `serve.json` that need `endpoint()` and all 
 | `cases/secrets.json` | Section 8, Secrets: keys the host adds to requests, never shown to features |
 | `cases/schedule.json` | Section 8, Scheduled events (a fake clock) |
 | `cases/surface.json` | Reserved names and allowlist validation |
+| `cases/forget.json` | Section 5, Forgetting a user: one call deletes all that's kept for a user, whatever other processes are doing |
 | `cases/devmode.json` | Section 10, Developer mode: `graft try` on the surface `devMode` returns, steps in order, the report |
 | `cases/mcp.json` | Section 10, Over MCP: `graft mcp`'s tools, the request `request_install` saves without installing, JSON-RPC errors |
 | `cases/extensions.json` | Section 11, Graft's own surface: extensions that check installs and receive the audit log |
@@ -93,7 +94,7 @@ warning, not a failure.
 | `policy` | The `canGrant` policy, below. |
 | `fetch` | The fake network, below. |
 | `secrets` | `{ "<name>": { domain, does, header?, prefix? } }`, as the SDK takes them. Stored values live apart from `store`, and survive `restart`. |
-| `devMode` | The host's developer mode: `{ user, actions?, show? }`. It returns a new surface built from the same definition with its own empty stores, as `user` (default `"u"`; `null` returns no user). `show` is returned as is. Each action is `{ does, returns }` (returned as is), `{ does, throws: "msg" }`, or `{ does }` (returns `{ "Input": input }`). `{ "throws": "msg" }` makes devMode itself throw. |
+| `devMode` | The host's developer mode: `{ user, actions?, show?, uses? }`. `uses` lists what it does before it returns, each `{ surface, emit?, restore? }` with `surface` `"host"` (the case's own), `"other"` (a new one over the case's store) or `"itself"` (the one it returns). It returns a new surface built from the same definition with its own empty stores, as `user` (default `"u"`; `null` returns no user). `show` is returned as is. Each action is `{ does, returns }` (returned as is), `{ does, throws: "msg" }`, or `{ does }` (returns `{ "Input": input }`). `{ "throws": "msg" }` makes devMode itself throw. |
 | `authenticate` | How requests are signed in: `{ tokens: { "<token>": user } }` reads `Authorization: Bearer <token>` (`user` may be `{ user, scopes }`), `{ returns: v }` and `{ throws: "msg" }` do that for every request, and anything else is passed as it is. The surface then has no `devMode` itself: with one in the definition, the runner builds a separate developer-mode surface beside it, as a host's `graft.dev` file does. |
 | `devVersion` | The version of that separate developer mode. Default: the surface's. |
 | `panelUser` | What the panel's `user` does instead of reading the session: `{ returns: v }` or `{ throws: "msg" }`. |
@@ -150,6 +151,7 @@ the alias given in `install`.
 | `before: action, user?, payload?` | Ask the user's features before an action. The result is `{ payload, vetoed, deliveries }`, with features named by alias; check it with `expect.result`, `resultMatches` or `error`. `user: null` leaves the user out. |
 | `secret: { user?, name, value }` | Store a user's secret value (`null` removes it). `user` defaults to `"u"`. |
 | `secrets: user` | List the surface's secrets for that user, as `{ name, does, domain, stored }`. |
+| `forget: user` | Delete everything kept for that user (`forget(user)`). |
 | `uninstall: alias, user?` | Uninstall by id on the surface (`uninstall(id)`), as `user` if given, so it works on a feature a restore kept but didn't run. |
 | `inspect: source` | What the code is and asks for, without installing it. |
 | `kept: user, includes?` | The features a restore kept without running, as `{ feature: alias, name, error }`. `includes` lists words they must contain. |
@@ -166,7 +168,7 @@ the alias given in `install`.
 | `mark: name` | Remember the current audit log length. |
 | `audit: { since?, last?, where?, count? \| atLeast?, nowhere? }` | Partial matches on audit entries. `errorIncludes` matches a substring of `error`. `nowhere` is text no entry may contain. |
 | `fetched: { count } \| { last } \| { lastHeaders } \| { peakAtMost }` | Check requests on the fake network. `lastHeaders` must equal the last request's headers exactly. |
-| `store: { size }` | Check the number of entries in the host's store. SHOULD-level only. |
+| `store: { size?, nowhere? }` | Check the number of entries in the host's store (SHOULD-level only), or that no key or value in it or in the secret store contains a text. |
 | `describe: { includes?, excludes? }` | GRAFT.md must contain each text in `includes` and none in `excludes`. |
 | `contract: true` | The contract as JSON; check it with `expect.result` or `resultMatches`. |
 | `try: source \| null, args?` | Run `graft try` programmatically on the surface: the SDK's own runner with `args` (what follows the file on the command line). The result is the report (SPEC section 10); check it with `resultMatches`, or `error` when the arguments or `devMode` are wrong. `null` lists the host's steps and sample data. |
@@ -185,7 +187,7 @@ the alias given in `install`.
 | `authenticated: n` | `authenticate` has been asked `n` times in this case. |
 | `storeFails: text \| null, keys?` | From now on the host's store throws an error with this text (`null`: it works again), only for keys starting with `keys` if given. |
 | `sync: user` | Call `sync(user)`. The result is the aliases of the features that user then has in this process. |
-| `together: [step, ...]` | Take several steps at the same moment: `install`, `run`, `tick`, `tool` or `approveInstall` (with `as`), each in its own `process`. The result is their outcomes, sorted: `"installed"`, what the command or tool returned, how many deliveries the tick made, or `"error"`. |
+| `together: [step, ...]` | Take several steps at the same moment: `install`, `run`, `uninstall`, `forget`, `tick`, `tool` or `approveInstall` (with `as`), each in its own `process`. The result is their outcomes, sorted: `"installed"`, `"uninstalled"`, `"forgotten"`, what the command or tool returned, how many deliveries the tick made, or `"error"`. |
 | `flush: true` | Wait for `flush()`: every audit entry so far has reached the extensions. |
 
 A step with `process: "name"` acts in that process of the host: a surface of its

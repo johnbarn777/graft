@@ -56,8 +56,8 @@ export const text = {
   neverRun: "No run on record",
   whatMay: "What it may do",
   uninstall: "Uninstall",
-  sureUninstall: "Uninstall {name}? Its commands stop working at once.",
-  uninstalled: "Uninstalled {name}.",
+  sureUninstall: "Uninstall {name}? Its commands stop working at once, and what it saved for itself is deleted.",
+  uninstalled: "Uninstalled {name}, and deleted what it had saved for itself. What it did in {app} stays.",
   notRunning: "Not running",
   keptHelp: "Ask whoever made it for a version that works with {app} now, or uninstall it.",
   noKey: "This key isn't stored yet, so what needs it fails.",
@@ -96,6 +96,7 @@ export const text = {
   didInstall: "Installed",
   didRefuse: "Install refused",
   didUninstall: "Uninstalled",
+  didForget: "Everything deleted",
   ok: "Done",
   notOk: "Failed",
   internal: "{app} had a problem of its own.",
@@ -581,7 +582,7 @@ export class GraftPanel extends (globalThis.HTMLElement ?? class {}) {
   }
 
   #features({ app, mcp, features, notRunning, secrets }) {
-    const gone = (f) => this.#sure(text.uninstall, say("sureUninstall", { name: theirs(f.name) }), () => this.#do("features", "uninstall", { id: f.id }, say("uninstalled", { name: theirs(f.name) })));
+    const gone = (f) => this.#sure(text.uninstall, say("sureUninstall", { name: theirs(f.name) }), () => this.#do("features", "uninstall", { id: f.id }, say("uninstalled", { name: theirs(f.name), app })));
     const none = features.length + notRunning.length === 0;
     return [
       none && [h("p", {}, text.noFeatures, " ", mcp && say("connect", { app })), mcp && h("p", {}, h("code", {}, new URL(mcp, location.href).href)), h("p", {}, say("orPaste", { install: text.install }))],
@@ -675,10 +676,10 @@ export class GraftPanel extends (globalThis.HTMLElement ?? class {}) {
 
   #activity({ app, log }) {
     if (!log.length) return h("p", {}, text.noActivity);
-    const did = { installed: "didInstall", refused: "didRefuse", uninstalled: "didUninstall" };
+    const did = { installed: "didInstall", refused: "didRefuse", uninstalled: "didUninstall", forgotten: "didForget" };
     return h("ol", { class: "log" }, log.map((e) => h("li", {},
       h("span", { class: "dim" }, when(e.at)),
-      h("span", {}, theirs(e.feature), " ", did[e.outcome] ? text[did[e.outcome]] : h("code", {}, e.capability), e.detail && h("span", { class: "dim" }, " ", theirs(e.detail))),
+      h("span", {}, e.outcome !== "forgotten" && theirs(e.feature), " ", did[e.outcome] ? text[did[e.outcome]] : h("code", {}, e.capability), e.detail && h("span", { class: "dim" }, " ", theirs(e.detail))),
       did[e.outcome] ? "" : h("span", { class: e.ok ? "dim" : "problem" }, e.ok ? text.ok : text.notOk),
       (e.error || e.internal) && h("span", { class: "wide" }, e.internal ? say("internal", { app }) : theirs(e.error)))));
   }

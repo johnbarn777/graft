@@ -87,7 +87,7 @@ Available to every feature, with no `needs` entry.
 | --- | --- | --- |
 | `graft.time.now` | The current time: { at, day: "YYYY-MM-DD", month: "YYYY-MM", hour: "HH", timeZone }. day, month and hour are in the user's time zone; at is UTC (ISO 8601). Use this instead of new Date(), which may be UTC. | — |
 | `graft.storage.get` | Read a value this feature saved, or null. | `{ key: string }` |
-| `graft.storage.set` | Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature. | `{ key: string, value: any }` |
+| `graft.storage.set` | Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature, deleted when it is uninstalled. | `{ key: string, value: any }` |
 | `graft.storage.delete` | Delete a saved key. | `{ key: string }` |
 | `graft.storage.keys` | List the keys this feature saved. | — |
 | `graft.net.fetch` | Make an HTTPS request to a domain this feature declared in `network` and the user granted. Returns { status, ok, headers, body } with body as text (parse JSON yourself). Redirects are not followed: a 3xx comes back with headers.location. Pass `secret` to have the app add the user's stored key for that secret's domain (see Secrets); you never see the key. | `{ url: string, method?: string, headers?: object, body?: string, secret?: string }` |
