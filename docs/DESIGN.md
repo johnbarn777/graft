@@ -993,13 +993,17 @@ measured how easy. Everything so far was proven with us as the host.
        host's to write until 10d.
 3. **10c. Karakeep, opened by a fresh agent** in a local clone, with only the
    package and the guide. Record time, lines, files touched and friction. A
-   second fresh agent then builds one of its real requests.
+   second fresh agent then builds one of its real requests. **Done
+   (2026-12-22):** 18 minutes to open it, and reminders (#705) built through its
+   endpoint in 5, both run in the app.
+   [Results, and what to fix](../examples/karakeep/README.md), the first being
+   that a looping feature blocks the process.
 4. **10d. Ready-made screens** for install requests, grants, commands,
    approvals and the log, which any app can place in its settings. They are
    the largest cost we found. Try them in Karakeep, then in Actual.
 
-The surface generator waits: build it only if 10c shows that writing the
-surface is slow.
+The surface generator isn't needed: in 10c, writing the surface was quick, and
+the plumbing and screens were what cost.
 
 **Done when:**
 - both agents succeed without reading Graft's source;
