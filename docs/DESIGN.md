@@ -17,7 +17,7 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 474 tests, 389 of them conformance cases; 337 of those cases also pass in a browser page and a web worker |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 477 tests, 389 of them conformance cases; 337 of those cases also pass in a browser page and a web worker |
 | Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 389 of 389; `python -m unittest discover -s python/tests`: 49 tests |
 | Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
 | Conformance suite | 389 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 389, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 328 of 328 for Python (a standing test, `python/tests/test_mutations.py`) |
@@ -66,11 +66,13 @@ Commits so far, oldest first:
 - several processes on one store: `swap`, a check before every run, saved
   approvals (phase 10b, first part);
 - TypeScript types for the public API (phase 10b);
-- `input` takes a JSON Schema, a zod schema or a Pydantic model (phase 10b).
+- `input` takes a JSON Schema, a zod schema or a Pydantic model (phase 10b);
+- HOST.md, the guide to opening a surface on an app (phase 10b).
 
 ## 2. Code map
 
 ```
+HOST.md          the guide to opening a surface on an app, shipped in the package; test/hostguide.test.js runs its code
 src/
   index.js       public entry: surface(), SPEC, serve(), endpoint()
   browser.js     the same entry in a browser, where serve() and endpoint() say they need Node
@@ -930,8 +932,31 @@ measured how easy. Everything so far was proven with us as the host.
      to a schema are refused only at the top level, so zod still drops
      misspelled ones deeper inside; a hook's `changes`, commands' inputs and
      MCP's tool schemas are still flat.
-   - **A host guide** that is enough for an agent to open a surface alone, as
-     GRAFT.md is for writing a feature.
+   - **A host guide. Done (2026-12-22):** [HOST.md](../HOST.md), in the npm
+     package. `test/hostguide.test.js` runs its files as written around a small
+     app: the screens, events, an agent's install request, secrets, the audit
+     table, a restart and `graft try`. One-off checks from an installed
+     package: better-sqlite3 across two processes, Express, Hono, tRPC, and
+     strict TypeScript.
+     *Next.js 16.5 works* in `next dev`, `next start` and a standalone build,
+     but only with `serverExternalPackages: ["graft-sdk"]`: without it,
+     `next build` fails on the engine's file. *Not checked:* the Postgres and
+     Redis stores on real servers (they ran on PGlite and ioredis-mock);
+     Next.js on serverless hosts or the Edge runtime; Bun and Deno; the Python
+     section's code. *Left open:* whether it is enough for a fresh agent
+     (10c), and what writing it showed a host still has to know:
+     - nothing reads what a feature asks for without installing it, so the
+       guide installs it on a surface with no app behind it;
+     - a capability that awaits `emit` or `before` can make a feature wait for
+       itself until it is stopped, and Graft detects no loops;
+     - a feature stopped for time stays stopped until a restart or a reinstall;
+     - `audit` returning a promise that rejects is not handled, and can stop
+       the host;
+     - `install` with the name of an installed feature adds a second one on the
+       same storage, where `approveInstall` replaces it;
+     - features that `restore()` couldn't run aren't listed anywhere later;
+     - installs are in the audit log only with `extensions`;
+     - `authenticate` can't pass on a key's narrower scopes.
 3. **10c. Karakeep, opened by a fresh agent** in a local clone, with only the
    package and the guide. Record time, lines, files touched and friction. A
    second fresh agent then builds one of its real requests.
@@ -1058,6 +1083,8 @@ order above, this is newer.
   - Prefer an independent review agent for new built-ins.
 - **Errors say what to do next.** If an agent in the proof of concept was
   confused, fix the contract or the error, not the agent's prompt.
+- **Keep HOST.md true.** Change it with the API it describes. A snippet that
+  starts with a file name is run by `test/hostguide.test.js`.
 - **Regenerate GRAFT.md after surface changes.** `npm run demo` does it for
   notes; `cd examples/actual-budget && npx graft guide > GRAFT.md` does it
   for Actual.

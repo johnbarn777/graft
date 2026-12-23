@@ -17,12 +17,16 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { tryFeature, renderReport, newFeature, USAGE } from "../src/devmode.js";
 import { CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, findUp, loadSurface, readAll } from "../src/hostfile.js";
 import { plain } from "../src/request.js";
 import { serve } from "../src/serve.js";
 import { serveStdio } from "../src/stdio.js";
 import { migrationBrief } from "../src/versions.js";
+
+/** For an app with no surface yet: the guide to opening one, shipped with this package. */
+const HOST_GUIDE = fileURLToPath(new URL("../HOST.md", import.meta.url));
 
 /** Graft's own surface on the app, for --extensions. */
 function extensionsOf(host) {
@@ -32,7 +36,7 @@ function extensionsOf(host) {
 
 async function findHostIn(explicit, extensions = false) {
   const path = explicit ? resolve(explicit) : await findUp(DEV_FILE);
-  if (!path) throw new Error(`No ${DEV_FILE} here or in a folder above. Run graft in the app's folder, or pass --host <path to its ${DEV_FILE}>`);
+  if (!path) throw new Error(`No ${DEV_FILE} here or in a folder above. Run graft in the app's folder, or pass --host <path to its ${DEV_FILE}>. If the app has no surface yet, ${HOST_GUIDE} says how to open one`);
   const host = await loadSurface(path);
   return { host: extensions ? extensionsOf(host) : host, file: path };
 }
@@ -99,7 +103,7 @@ async function main(argv) {
   if (extensions) rest.splice(extensionsAt, 1);
   const findHost = (file) => findHostIn(file, extensions);
   if (!command || command === "help" || command === "--help" || rest.includes("--help")) {
-    console.log(USAGE);
+    console.log(`${USAGE}\n\nTo open a surface on an app that has none, read ${HOST_GUIDE}`);
     return 0;
   }
   if (command === "guide") {

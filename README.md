@@ -55,6 +55,11 @@ The same import works in Node, a browser page and a web worker. In a browser, a
 Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`, and
 `serve` stays on your server.
 
+**Adding Graft to your app?** Give your coding agent [HOST.md](HOST.md). It
+covers the whole job, in order: choosing capabilities, events, the store,
+developer mode, agents, screens, Next.js and other bundlers, and a security
+checklist. It ships in the package, at `node_modules/graft-sdk/HOST.md`.
+
 ## For users: describe it, and let your agent write it
 
 `notes.describe()` writes **GRAFT.md**, the whole contract in one file. Give it
@@ -220,6 +225,7 @@ backlog, working only from GRAFT.md.
 
 ## Learn more
 
+- [Host guide](HOST.md): opening a surface on an app, start to finish.
 - [Vision](docs/VISION.md): why this should exist, who it's for, how it makes money, and the honest risks.
 - [Landscape](docs/LANDSCAPE.md): how Graft fits with MCP and compares with its neighbors.
 - [Adoption](docs/ADOPTION.md): who opens the first surfaces, and what has to be true first.

@@ -37,7 +37,8 @@
   },
   "files": [
     "src",
-    "bin"
+    "bin",
+    "HOST.md"
   ],
   "private": true,
   "engines": {

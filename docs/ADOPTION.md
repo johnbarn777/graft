@@ -44,7 +44,7 @@ Each was checked against commit b43a1f3 unless it says otherwise.
 | ~~No TypeScript types~~ **Fixed 2026-12-22** (phase 10b) | All four are TypeScript | Before: `import` failed under `strict` (TS7016), as Karakeep and Linkwarden are set, and the others got no help from the editor |
 | **No screens** | All four | See above |
 | ~~Input shapes are written twice~~ **Fixed 2026-12-22** (phase 10b): `input` takes a zod schema or JSON Schema | Karakeep, Ghostfolio, Linkwarden | All three have zod 4 schemas, and Graft took only its own flat shapes. Karakeep's schemas for creating and updating a bookmark now open as they are. The one for listing them doesn't: its `cursor.createdAt` is a bare `z.date()`, which JSON can't carry, and the error says to use `z.coerce.date()` |
-| **No host guide** | All four | Feature authors get GRAFT.md. Hosts get a README |
+| ~~No host guide~~ **Fixed 2026-12-22** (phase 10b): [HOST.md](../HOST.md), in the package | All four | Before: feature authors got GRAFT.md, and hosts a README. Not yet tried by a fresh agent: that is phase 10c |
 | **Not proven in Actual's own worker** | Actual | Graft's core now runs in a browser worker (phase 10a), but not yet inside Actual. Actual's content policy already allows WebAssembly (`'unsafe-eval'`) |
 | **One person, several devices** | Actual | Each device is a host. Installs would need to travel with the budget, and a scheduled event would fire on each device |
 
