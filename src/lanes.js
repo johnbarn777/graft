@@ -15,6 +15,8 @@ const LONG_MS = 10;
 const GRACE_MS = 1000;
 /** The same for a feature that's gone. */
 const GONE_MS = 50;
+/** How long to leave it after a lane couldn't start, if there are others. */
+const AGAIN_MS = 1000;
 /** A lane that did nothing for this long is ended, except the last. */
 const IDLE_MS = 10_000;
 /** How many instances a lane is ready to enter at once. The others' engines are started again when their turn comes, in about 1 ms, so many features don't fill its heap. */
@@ -33,6 +35,8 @@ let waiting = [];
 const spare = new Map();
 let module;
 let sweeping;
+/** Whether a lane couldn't start just now, while others run. */
+let resting = false;
 let ids = 0;
 
 /** A place for one instance, with nothing in it yet. Those of the same `owner` share PER_OWNER. */
@@ -101,7 +105,7 @@ function next() {
       start(lane, waiting.splice(i, 1)[0], home);
     }
   }
-  if (stuck && lanes.size < MOST_LANES && [...lanes].every((lane) => lane.long)) spawn();
+  if (stuck && lanes.size < MOST_LANES && [...lanes].every((lane) => lane.long) && !(resting && lanes.size)) spawn();
 }
 
 function start(lane, job, home) {
@@ -175,6 +179,15 @@ function spawn() {
   const lane = { worker: null, boxes: new Set(), ready: false, job: null, long: false, timer: null, used: Date.now() };
   const failed = (error) => {
     lanes.delete(lane);
+    if (lanes.size) {
+      // What waits can still have its turn on one of the others.
+      resting = true;
+      setTimeout(() => {
+        resting = false;
+        next();
+      }, AGAIN_MS).unref();
+      return;
+    }
     const jobs = waiting;
     waiting = [];
     for (const job of jobs) job.reject(cantStart(error));

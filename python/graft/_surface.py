@@ -120,6 +120,12 @@ def surface(**spec) -> "Surface":
     return Surface(**spec)
 
 
+def _alive(task) -> bool:
+    """Whether a background task still runs. One that its event loop's end cancelled may never have started, so it can't
+    say so itself."""
+    return task is not None and not task.done() and not task.get_loop().is_closed()
+
+
 class Surface:
     def __init__(self, *, name, about="", version="0.1.0", capabilities=None, events=None, can_grant=None,
                  audit=None, limits=None, network=None, schedule=False, store=None, fetch=None, now=None,
@@ -1104,7 +1110,8 @@ class Surface:
     async def flush(self):
         """Wait until extensions listening for audit.written have been sent every audit entry so far.
         Entries go to them in the background, so call this before the host stops."""
-        while self._exporting is not None:
+        while self._audit_queue or _alive(self._exporting):
+            self._send_queued()
             await asyncio.shield(self._exporting)
 
     def _export_audit(self, entry: dict):
@@ -1115,7 +1122,10 @@ class Surface:
         if len(self._audit_queue) > AUDIT_KEEP:
             del self._audit_queue[0]
             self._audit_dropped += 1
-        if self._exporting is None:
+        self._send_queued()
+
+    def _send_queued(self):
+        if not _alive(self._exporting):
             with caused_by(NOTHING):
                 self._exporting = asyncio.get_running_loop().create_task(self._send_audit())
 
@@ -1137,7 +1147,7 @@ class Surface:
             self._exporting = None
 
     def _start_clock(self):
-        if self.schedule and self._clock is None:
+        if self.schedule and not _alive(self._clock):
             async def every_minute():
                 while True:
                     await asyncio.sleep(60)

@@ -206,7 +206,8 @@ export class Cell {
     const arg = (i) => m._QTS_ArgvGetJSValueConstPointer(argv, i);
     if (id === LOG) {
       const { logs } = this.#out;
-      logs.push([argc > 0 ? this.#text(arg(0), 100, true) : "", argc > 1 ? this.#text(arg(1), 8000, true) : "", Date.now()]);
+      if (argc < 2) return 0; // only the prelude calls this, unless a feature does so itself
+      logs.push([this.#text(arg(0), 100, true), this.#text(arg(1), 8000, true), Date.now()]);
       if (logs.length > LOGS) logs.shift();
       return 0;
     }
@@ -223,12 +224,12 @@ export class Cell {
     let input = "";
     let problem;
     if (n <= left) {
-      input = this.#text(arg(1));
+      input = argc > 1 ? this.#text(arg(1)) : "undefined";
       if (input === null) problem = "The input is larger than 2 MB as JSON. Send less in one call";
       else if ((this.#sent += input.length) > MOST_AT_ONCE) problem = "The calls made at once send more than 16 MB. Wait for some with await before making more";
       if (problem) input = "";
     }
-    this.#out.calls.push([this.#text(arg(0), 1000, true), input, resolve, reject, this.#reading, problem]);
+    this.#out.calls.push([argc > 0 ? this.#text(arg(0), 1000, true) : "undefined", input, resolve, reject, this.#reading, problem]);
     return promise;
   }
 

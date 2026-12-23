@@ -67,6 +67,110 @@ class Held:
             raise AssertionError(f"the event loop was held up for {self.longest * 1000:.0f} ms")
 
 
+def runs_after_a_loop_ended(surface) -> list[str]:
+    """What goes wrong when a feature's next run is on a new event loop, and the last one ended with a call nobody waited
+    for under way, at any point."""
+    wrong = []
+    for turns in range(6):
+        async def run(value, who):
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            return 1
+
+        s = surface(name="App", capabilities={"app.note": {"scope": "app", "does": "Notes.", "run": run}})
+        f = asyncio.run(s.install(
+            'export const needs = ["app.note"]; export const commands = { fire() { graft.app.note({}); return 1; }, ok: () => 2 };',
+            user="u", grant=["*"]))
+        asyncio.run(f.run("fire"))
+
+        async def ok():
+            return await asyncio.wait_for(f.run("ok"), 2)
+
+        try:
+            got = asyncio.run(ok()), asyncio.run(ok())
+            if got != (2, 2):
+                wrong.append(f"after {turns} turns: {got}")
+        except Exception as error:
+            wrong.append(f"after {turns} turns: {error!r}")
+    return wrong
+
+
+class Loops(unittest.TestCase):
+    """A host may have many event loops, one after another or at once: asyncio.run for each request, say."""
+
+    def test_a_loop_that_ends_with_a_call_under_way_leaves_the_feature_working(self):
+        self.assertEqual(runs_after_a_loop_ended(graft.surface), [])
+
+    def test_a_loop_closed_in_the_middle_of_a_run_leaves_the_feature_working(self):
+        for command in ("spin", "wait"):
+            s = app(limits={"ms": 300})
+            f = asyncio.run(s.install(
+                """export const needs = ["app.slow"];
+                export const commands = { spin: () => { while (true) {} }, wait: () => graft.app.slow({ ms: 200 }), ok: () => "ok" };""",
+                user="u", grant=["*"]))
+            loop = asyncio.new_event_loop()
+            loop.set_exception_handler(lambda loop, problem: None)  # it complains of the tasks left in it
+            left = loop.create_task(f.run(command))  # noqa: F841
+            loop.run_until_complete(asyncio.sleep(0.05))
+            loop.close()
+
+            async def ok():
+                return await asyncio.wait_for(f.run("ok"), 2)
+
+            self.assertEqual(asyncio.run(ok()), "ok")
+
+    def test_loops_in_many_threads_at_once_take_turns_with_a_feature(self):
+        s = app()
+        f = asyncio.run(s.install(
+            """export const needs = ["app.quick", "app.slow"]; let n = 0, busy = 0;
+            export const commands = { next: async () => { if (busy++) throw new Error("two at once"); await graft.app.slow({ ms: 1 });
+              busy--; graft.app.quick({}); graft.app.slow({ ms: 0 }); return ++n; } };""", user="u", grant=["*"]))
+        got = []
+
+        def host():
+            async def two():
+                return await asyncio.wait_for(asyncio.gather(f.run("next"), f.run("next")), 15)
+
+            for _ in range(5):
+                try:
+                    got.extend(asyncio.run(two()))
+                except Exception as error:
+                    got.append(repr(error))
+
+        threads = [threading.Thread(target=host, daemon=True) for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        self.assertEqual([x for x in got if not isinstance(x, int)], [])
+        self.assertEqual(len(got), 60)
+
+    def test_the_schedule_goes_on_in_the_next_loop(self):
+        s = app(schedule=True)
+
+        async def install():
+            await s.install("export const commands = { ok: () => 1 };", user="u")
+            return s._clock
+
+        first = asyncio.run(install())
+        second = asyncio.run(install())
+        self.assertIsNot(first, second)
+
+    def test_too_few_arguments_to_what_the_prelude_uses_are_an_error_or_nothing(self):
+        async def main():
+            f = await app().install(
+                """export const needs = ["app.quick"]; export const commands = { call: () => __graft_call(),
+                name: () => __graft_call("app.quick"), log: () => { __graft_log(); __graft_log("info"); return "ok"; } };""",
+                user="u", grant=["*"])
+            with self.assertRaisesRegex(Exception, 'no capability "undefined"'):
+                await f.run("call")
+            with self.assertRaisesRegex(Exception, "app.quick: input must be JSON"):
+                await f.run("name")
+            self.assertEqual((await f.run("log"), f.logs), ("ok", []))
+
+        asyncio.run(main())
+
+
 class Isolation(unittest.IsolatedAsyncioTestCase):
     async def fails(self, awaitable, says):
         with self.assertRaisesRegex(graft.GraftError, says):

@@ -477,7 +477,7 @@ export const install = async (user, { source, name, scopes }) => (await (await g
 
 | Where | What to do |
 | --- | --- |
-| Next.js | `serverExternalPackages: ["graft-sdk"]` in `next.config`. Without it, `next build` fails. Checked with Next 16.5: `next dev`, `next start` and `output: "standalone"` with Turbopack, and `next start` with webpack. Not tried: the Edge runtime, serverless hosts |
+| Next.js | `serverExternalPackages: ["graft-sdk"]` in `next.config`. Without it, `next build` fails. Checked with Next 16.5: `next dev`, and `next start` and `output: "standalone"` with Turbopack and webpack. Not tried: the Edge runtime, serverless hosts |
 | Next.js, at startup | `instrumentation.ts`: `export async function register() { if (process.env.NEXT_RUNTIME === "nodejs") await (await import("./graft/instance")).graft(); }` |
 | Next.js, standalone | Build `graft.dev.js` with esbuild (step 4), and add `outputFileTracingIncludes: { "/mcp": ["./graft.dev.js"] }`, with your route's path |
 | A monorepo | Add `graft-sdk` to the package of each app that runs it, not only to a shared package |

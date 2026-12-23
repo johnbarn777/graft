@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from contextvars import Context, copy_context
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ from ._cell import Cell, Out
 # Work under way, kept here so it finishes even after its feature is stopped and collected (asyncio holds tasks only
 # weakly).
 _IN_FLIGHT: set[asyncio.Task] = set()
+# Held while a feature passes from one event loop to another, which may be in another thread.
+_PASSING = threading.Lock()
 
 # How many calls past the limit the host still hears of. A feature that makes more is refused where it runs.
 REFUSED = 1000
@@ -79,13 +82,14 @@ class Sandbox:
         self._owner = owner
         self._closed = False
         self._cell: Cell | None = None  # what comes from another one is nobody's
-        self._busy = False
+        self._driver: asyncio.Task | None = None  # does the jobs, while there are any
         self._jobs: list[Job] = []
         self._asked: asyncio.Future | None = None
         self._run: Run | None = None
         self._calls = 0
         self._deadline = 0.0
         self._timer: asyncio.TimerHandle | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None  # the one all of this happens on: the last run's
         self._lock = asyncio.Lock()
         self._shape: Out | None = None
         self.stops = 0  # times in a row it was stopped, with no run that worked in between
@@ -93,6 +97,7 @@ class Sandbox:
     @classmethod
     async def create(cls, **options) -> "Sandbox":
         box = cls(**options)
+        box._loop = asyncio.get_running_loop()
         await box._open()
         box._arm()
         box._shape = await box._ask({"op": "describe"})
@@ -129,9 +134,13 @@ class Sandbox:
             self._timer.cancel()
             self._timer = None
         self._jobs.append(job)
-        if not self._busy:
-            self._busy = True
-            _start(self._drive(self._cell))
+        if not self._driving():
+            self._driver = _start(self._drive(self._cell))
+
+    def _driving(self):
+        # Asked of the task itself: one that's cancelled before its first step, as asyncio.run does when it ends, never
+        # runs a line that could say so. The jobs it leaves are the next one's.
+        return self._driver is not None and not self._driver.done()
 
     async def _drive(self, cell):
         try:
@@ -142,8 +151,6 @@ class Sandbox:
             if cell is self._cell:
                 self._shut(str(error) or CLOSING)
             raise
-        if cell is self._cell:
-            self._busy = False
 
     async def _next(self, cell):
         # Answers that are here together go in together.
@@ -237,8 +244,18 @@ class Sandbox:
             ok, text = True, await self._on_call(name, raw, refusal, cause)
         except Exception as error:
             ok, text = False, str(error)
-        if cell is self._cell:  # or its instance was stopped meanwhile: the answer is nobody's
-            self._enter(Job(answer=(*deferred, ok, text), cause=cause, context=context))
+        self._hand_in(cell, Job(answer=(*deferred, ok, text), cause=cause, context=context))
+
+    def _hand_in(self, cell, job):
+        if cell is not self._cell:
+            return  # its instance was stopped meanwhile: the answer is nobody's
+        if self._loop is not asyncio.get_running_loop():
+            try:
+                self._loop.call_soon_threadsafe(self._hand_in, cell, job)
+                return
+            except RuntimeError:
+                pass  # that loop is closed
+        self._enter(job)
 
     def _too_many(self):
         return f"Too many capability calls (limit {self._limits['calls']} per run)"
@@ -251,16 +268,38 @@ class Sandbox:
     async def invoke(self, kind, name, payload, cause=None, check=None):
         """Run a command or event handler. Runs are queued: one at a time per feature. `cause` is what led to it.
         `check` is awaited when this one's turn comes; if it raises, nothing runs."""
-        async with self._lock:
-            if check:
-                await check()
-            return await self._invoke_now(kind, name, payload, cause)
+        while True:
+            lock = await self._here()
+            async with lock:
+                with _PASSING:
+                    if lock is not self._lock:
+                        continue  # another loop took the feature over just now
+                if check:
+                    await check()
+                return await self._invoke_now(kind, name, payload, cause)
+
+    async def _here(self) -> asyncio.Lock:
+        """Have the feature on this event loop, once the one it was on is done with it. Returns the lock for a turn."""
+        loop = asyncio.get_running_loop()
+        while True:
+            with _PASSING:
+                if self._loop is loop:
+                    return self._lock
+                busy = self._lock.locked() or self._driving()
+                if not (busy and self._loop.is_running()):
+                    if busy:
+                        self._shut(CLOSING)  # that loop ended in the middle of something
+                    self._loop, self._lock = loop, asyncio.Lock()
+                    return self._lock
+            await asyncio.sleep(0.005)
 
     async def _invoke_now(self, kind, name, payload, cause):
         text = json.dumps(payload, ensure_ascii=False)
         while True:
             if self._closed:
                 raise SandboxError(UNINSTALLED)
+            if self._loop is not asyncio.get_running_loop():
+                raise SandboxError(CLOSING)  # this loop had stopped, and another has the feature now
             if self._cell is None:
                 if self.stops >= STOPS:
                     raise SandboxError(STAYS_STOPPED)
@@ -302,7 +341,7 @@ class Sandbox:
             self._cell.gone = True
         run, jobs = self._run, self._jobs
         self._cell = self._run = self._timer = None
-        self._jobs, self._busy = [], False
+        self._jobs, self._driver = [], None
         for future in (self._asked, run and run.done):
             if future:
                 _settle(future, error=SandboxError(reason))
@@ -320,6 +359,19 @@ class Sandbox:
 def _settle(future, value=None, error=None):
     if future.done():
         return
+    loop = future.get_loop()
+    if loop is not asyncio._get_running_loop():
+        try:
+            loop.call_soon_threadsafe(_settle_here, future, value, error)
+        except RuntimeError:
+            pass  # that loop is closed, so nobody waits for it
+        return
+    _settle_here(future, value, error)
+
+
+def _settle_here(future, value, error):
+    if future.done():
+        return
     if error:
         future.set_exception(error)
     else:
@@ -330,3 +382,4 @@ def _start(work, context=None):
     task = asyncio.get_running_loop().create_task(work, context=context)
     _IN_FLIGHT.add(task)
     task.add_done_callback(_IN_FLIGHT.discard)
+    return task

@@ -244,6 +244,55 @@ test("isolation: threads start when a feature is loaded, not before, and don't k
   assert.equal(status, 0);
 });
 
+/** Runs `code` in a copy of the package, which it may change. */
+async function inCopy(code) {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "graft-bundled-")));
+  try {
+    await cp(join(ROOT, "src"), join(dir, "src"), { recursive: true });
+    await cp(join(ROOT, "package.json"), join(dir, "package.json"));
+    await symlink(await realpath(join(ROOT, "node_modules")), join(dir, "node_modules"));
+    return child(code, dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("isolation: when one more thread can't start, what waits has its turn on the others, and keeps its memory", async () => {
+  const { stdout, stderr } = await inCopy(`
+    import { renameSync } from "node:fs";
+    import { surface } from "./src/index.js";
+    let tries = 0;
+    process.on("worker", () => tries++);
+    const s = surface({ name: "App", limits: { ms: 500 } });
+    const code = "let n = 0; export const commands = { n: () => ++n, spin: () => { while (true) {} } };";
+    const [bad, ...good] = await Promise.all(["eve", "ann", "bob"].map((user) => s.install(code, { user })));
+    for (const f of good) await f.run("n");
+    renameSync("src/worker.js", "src/away.js");
+    tries = 0;
+    const spin = bad.run("spin").catch((e) => e.message.slice(0, 25));
+    await new Promise((r) => setTimeout(r, 50));
+    console.log(...await Promise.all(good.map((f) => f.run("n").catch((e) => e.message))), await spin, tries);
+    renameSync("src/away.js", "src/worker.js");
+    await new Promise((r) => setTimeout(r, 1000));
+    bad.run("spin").catch(() => {});
+    await new Promise((r) => setTimeout(r, 50));
+    const start = Date.now();
+    console.log(await good[0].run("n"), Date.now() - start < 400);
+  `);
+  assert.equal(stderr, "");
+  assert.equal(stdout, "2 2 Stopped: the feature used 1\n3 true\n");
+});
+
+test("isolation: a feature that calls what the prelude uses, with too few arguments, gets an error or nothing", async () => {
+  const s = app();
+  const f = await s.install(`export const needs = ["app.quick"]; export const commands = {
+    call: () => __graft_call(), name: () => __graft_call("app.quick"), log: () => { __graft_log(); __graft_log("info"); return "ok"; } };`, { user: "u", grant: ["*"] });
+  await assert.rejects(f.run("call"), /no capability "undefined"/);
+  await assert.rejects(f.run("name"), /app\.quick: input must be JSON/);
+  assert.equal(await f.run("log"), "ok");
+  assert.deepEqual(f.logs, []);
+});
+
 test("isolation: when its thread can't start, the error says what to do, and the next try starts afresh", async () => {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "graft-bundled-")));
   try {

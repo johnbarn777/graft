@@ -1,7 +1,8 @@
 """The conformance suite must catch a broken SDK, not just agree with a working one.
 
 Each mutation copies the Python SDK, breaks one rule by a text replacement, and
-runs the case file that guards that rule against the copy. The test fails if
+runs the case file that guards that rule against the copy, or a function where no
+case can: it takes `surface` and returns what went wrong. The test fails if
 the broken copy still passes. When you add a rule, add its mutation here.
 """
 
@@ -20,12 +21,17 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PACKAGE = HERE.parent / "graft"
-sys.path.insert(0, str(HERE.parent))
+sys.path[:0] = [str(HERE.parent), str(HERE)]
 
 import conformance_runner  # noqa: E402
+from test_isolation import runs_after_a_loop_ended  # noqa: E402
 
 # (what breaks, case file, [(module, old text, new text), ...])
 MUTATIONS = [
+    ("a feature waits for good for a task that its event loop's end cancelled", runs_after_a_loop_ended,
+     [("_sandbox.py", "return self._driver is not None and not self._driver.done()", "return self._driver is not None"),
+      ("_sandbox.py", "busy = self._lock.locked() or self._driving()", "busy = self._lock.locked()"),
+      ("_sandbox.py", "                await self._next(cell)\n", "                await self._next(cell)\n            self._driver = None if cell is self._cell else self._driver\n")]),
     ("graft try runs on the host's own surface", "devmode",
      [("_devmode.py", 's, user = session["surface"], session["user"]', 's, user = host, session["user"]')]),
     ("graft try reuses one developer mode across tries", "devmode",
@@ -333,7 +339,7 @@ MUTATIONS = [
     ("Graft's surface has no developer mode", "extensions",
      [("_extensions.py", '**({"dev_mode": lambda: _extensions_dev_mode(app)} if callable(getattr(app, "dev_mode", None)) else {}),', "")]),
     ("flush doesn't wait for extensions", "extensions",
-     [("_surface.py", "        while self._exporting is not None:\n            await asyncio.shield(self._exporting)", "        pass")]),
+     [("_surface.py", "        while self._audit_queue or _alive(self._exporting):\n            self._send_queued()\n            await asyncio.shield(self._exporting)", "        pass")]),
     ("extensions see Python field names", "extensions",
      [("_surface.py", "self._audit_queue.append(spec_entry(entry))", "self._audit_queue.append(dict(entry))")]),
     ("extensions without a user are accepted", "extensions",
@@ -882,6 +888,8 @@ def failures(index):
     _, case_file, edits = MUTATIONS[index]
     with tempfile.TemporaryDirectory() as tmp:
         mutant = broken_copy(index, edits, Path(tmp))
+        if callable(case_file):
+            return case_file(mutant.surface)
         results = asyncio.run(conformance_runner.run_suite(case_file, mutant.surface))
     return [c["name"] for c, ok, _ in results if not ok and c.get("level") != "should"]
 
@@ -894,7 +902,7 @@ class BrokenSdksAreCaught(unittest.TestCase):
             running = [pool.submit(failures, i) for i in range(len(MUTATIONS))]
             for (what, case_file, _), run in zip(MUTATIONS, running):
                 with self.subTest(what):
-                    self.assertTrue(run.result(), f"{what}: cases/{case_file}.json still passes against this broken SDK")
+                    self.assertTrue(run.result(), f"{what}: {case_file} still passes against this broken SDK")
 
 
 if __name__ == "__main__":
