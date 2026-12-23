@@ -440,6 +440,7 @@ class Surface:
         if found["status"] == "denied":
             raise Refusal(f'The user said no to "{capability}" with this input (approval {found["id"]}), so it '
                           "didn't run. Don't try it again; tell the user, and ask what they want instead")
+        entry["waiting"] = True
         raise Refusal(f'"{capability}" is waiting for approval ({found["id"]}): it needs the user\'s yes '
                       f"each time, so it didn't run. {self.name} has asked them. Stop here; once they approve, run the "
                       "same command with the same input again")

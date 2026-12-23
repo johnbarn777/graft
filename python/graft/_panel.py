@@ -158,7 +158,7 @@ def panel(surface: Surface, *, user, log=None, mcp: str | None = None):
             "approvals": [approval(a) for a in await s.approvals(who) if a["status"] != "denied"],
             "secrets": await s.secrets(who),
             "log": [{"at": e["at"], "feature": _line(e.get("feature")), "capability": _line(e["capability"]), "ok": e["ok"],
-                     "outcome": e.get("outcome"), "internal": e.get("internal") is True, "detail": _line(e.get("detail"), 300),
+                     "outcome": e.get("outcome"), "internal": e.get("internal") is True, "waiting": e.get("waiting") is True, "detail": _line(e.get("detail"), 300),
                      "error": None if e.get("internal") else _line(e.get("error"), 1000)} for e in entries[:LOG]],
         }
 

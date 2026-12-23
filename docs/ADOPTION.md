@@ -26,8 +26,8 @@ already in each app.
 | Events | None ready; one function to add them to | **Partly:** bookmark events go through the webhooks, list events through the rule engine. Highlights, tag changes and rule actions needed a line each | `portfolio.changed`, which says only whose | None |
 | Before hook | **One place** covers bank sync and file import: `reconcileTransactions` | Done for new bookmarks | Not traced | Not traced |
 | Where commands show | Command bar with sections | Search box and settings pages | None | None |
-| Main blocker | Installs that follow the budget between devices (Graft in a browser: done) | A looping feature blocks the web process for everyone | Little demand | No events (two processes: done) |
-| **Effort, relative** | Medium | **Measured:** 18 minutes for an agent, 1,147 lines of surface and plumbing, 642 of screens | Low to medium | Medium to high |
+| Main blocker | Installs that follow the budget between devices (Graft in a browser: done) | None found (looping features: fixed) | Little demand | No events (two processes: done) |
+| **Effort, relative** | Medium | **Measured:** 18 minutes for an agent, 1,200 lines of surface and plumbing, 123 of screens with `<graft-panel>` (642 without) | Low to medium | Medium to high |
 
 **The surface isn't the big cost. The screens are.** Every host has to build
 screens for install requests, grants, commands, approvals and the log, and

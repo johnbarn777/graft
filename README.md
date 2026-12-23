@@ -55,6 +55,9 @@ The same import works in Node, a browser page and a web worker. In a browser, a
 Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`, and
 `serve` stays on your server.
 
+**Deciding whether to?** [One page for maintainers](docs/FOR-MAINTAINERS.md): what
+it does, a demo in a real app, and its known limits.
+
 **Adding Graft to your app?** Give your coding agent [HOST.md](HOST.md). It
 covers the whole job, in order: choosing capabilities, events, the store,
 developer mode, agents, the settings page, Next.js and other bundlers, and a security

@@ -240,6 +240,8 @@ export interface AuditEntry {
   detail?: string;
   /** The id of the approval it used or waits for. */
   approval?: string;
+  /** It didn't run: it waits for the user's yes. Without this, a call with `ok: false` failed. */
+  waiting?: true;
   outcome?: "installed" | "refused" | "uninstalled" | "forgotten";
   origin?: string | null;
   grant?: string[];

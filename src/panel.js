@@ -126,7 +126,7 @@ export function panel(s, { user: userOf, log = (user) => s.auditLog.filter((e) =
       }),
       secrets: await s.secrets(user),
       log: entries.slice(0, LOG).map((e) => ({
-        at: e.at, feature: line(e.feature), capability: line(e.capability), ok: e.ok, outcome: e.outcome ?? null, internal: e.internal === true,
+        at: e.at, feature: line(e.feature), capability: line(e.capability), ok: e.ok, outcome: e.outcome ?? null, internal: e.internal === true, waiting: e.waiting === true,
         detail: line(e.detail, 300), error: e.internal ? null : line(e.error, 1000),
       })),
     };

@@ -324,6 +324,145 @@
       ]
     },
     {
+      "name": "the log tells a call that waits for a yes from one that got a no",
+      "spec": "14",
+      "steps": [
+        {
+          "install": "f",
+          "source": [
+            "export const name = \"Tidy\";",
+            "export const needs = [\"items.list\", \"items.wipe\", \"items.break\"];",
+            "export const commands = {",
+            "  \"List\": { does: \"Lists.\", run: () => graft.items.list() },",
+            "  \"Wipe\": { input: { id: \"string\" }, run: (i) => graft.items.wipe({ id: i.id }) },",
+            "  \"Break\": () => graft[\"items.break\"] ? graft[\"items.break\"]() : graft.items.break(),",
+            "  \"Fail\": () => { throw new Error(\"no luck\"); },",
+            "  \"Long\": () => \"x\".repeat(60000),",
+            "  \"Many\": () => Array.from({ length: 300 }, (_, i) => ({ i })),",
+            "  \"Wipe a lot\": () => graft.items.wipe({ id: \"y\".repeat(60000) }),",
+            "};",
+            "export const on = { \"item.saved\": (e) => graft.items.wipe({ id: e.id }) };"
+          ],
+          "user": "ana",
+          "name": "Tidy",
+          "grant": [
+            "items:read",
+            "items:write"
+          ]
+        },
+        {
+          "panel": {
+            "path": "run",
+            "as": "ana",
+            "body": {
+              "id": "f",
+              "command": "Wipe",
+              "input": {
+                "id": "i1"
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 400
+            }
+          }
+        },
+        {
+          "panel": {
+            "path": "state",
+            "as": "ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "log": [
+                  {
+                    "capability": "items.wipe",
+                    "ok": false,
+                    "waiting": true
+                  },
+                  {
+                    "capability": "graft.install"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "panel": {
+            "path": "deny",
+            "as": "ana",
+            "body": {
+              "id": "#1"
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200
+            }
+          }
+        },
+        {
+          "panel": {
+            "path": "run",
+            "as": "ana",
+            "body": {
+              "id": "f",
+              "command": "Wipe",
+              "input": {
+                "id": "i1"
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 400
+            }
+          }
+        },
+        {
+          "panel": {
+            "path": "state",
+            "as": "ana"
+          },
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "log": [
+                  {
+                    "capability": "items.wipe",
+                    "ok": false,
+                    "waiting": false
+                  },
+                  {
+                    "capability": "items.wipe",
+                    "ok": false,
+                    "waiting": true
+                  },
+                  {
+                    "capability": "graft.install"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "items.wipe",
+              "ok": false
+            },
+            "count": 2
+          }
+        }
+      ]
+    },
+    {
       "name": "another user's ids do nothing in any action",
       "spec": "14",
       "steps": [

@@ -8,8 +8,43 @@ locally on 2026-12-22. Nothing was sent to its maintainers.
 from [HOST.md](../../HOST.md) alone, and can an agent then build a requested
 feature through the app's own endpoint alone?
 
-**The answer, on this test:** yes to both. It also found one problem that has to
-be fixed before a busy server should use Graft: a feature that loops blocks it.
+**The answer, on this test:** yes to both. The first round found one serious
+problem, a looping feature froze the whole app. It's fixed, and the second round
+measured it.
+
+## Second round: the release candidate (2026-12-23)
+
+The same agent moved Karakeep to Graft's release candidate, with the ready-made
+screens instead of its own.
+
+| Lines added | First round | Release candidate |
+| --- | --- | --- |
+| Surface | 427 | 486 |
+| Plumbing | 720 | 714 |
+| Screens | 642 | 123 |
+| Tests | 467 | 478 |
+
+A feature with `while (true) {}` on every new bookmark, on production builds
+(standalone web, bundled workers), worst times in ms:
+
+| | First round | Release candidate |
+| --- | --- | --- |
+| `GET /api/health`, for anyone | 5,004 | 8 |
+| Saving a bookmark, the user with the loop | 5,018 | 13 |
+| Saving a bookmark, another user | not measured | 7 |
+
+A loop in a *before* hook still holds that user's own save for 5 s, up to three
+times. Checked again separately on `0.3.0-rc.1`, production build: the sign-in,
+read-only key, separate-user and cross-site rules; an approval that names the
+bookmark, clicked through in Chromium; and a looping feature (health 23 ms at
+worst).
+
+What the round found in the screens is fixed: `--graft-radius: var(--radius)`
+gave square corners, and the log called a call that waits for a yes "Failed".
+Still open: some errors use a developer's words, `<graft-panel>` has no JSX
+types, and `cause()` is awkward where queues live in a package below the surface.
+
+The rest of this page is the first round.
 
 ## Opening the surface
 
@@ -58,7 +93,8 @@ Items 2 to 5 and 7 to 10 were fixed on 2026-12-22 and 23, and are written as the
 trial found them. They haven't been tried again in Karakeep.
 
 1. **A looping feature blocks the process for everyone,** about 5 seconds at a
-   time until its third stop (host).
+   time until its third stop (host). **Fixed:** features run on threads of their
+   own.
 2. **`graft try` could open the real database** when the app's bundler reorders
    imports, and reported OK (host). **Fixed:** the guide loads the app after
    setting the environment, and a try that reaches another surface is refused.

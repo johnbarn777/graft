@@ -101,6 +101,7 @@ export const text = {
   didForget: "Everything deleted",
   ok: "Done",
   notOk: "Failed",
+  waits: "Waits for your yes",
   internal: "{app} had a problem of its own.",
   read: "Reads",
   write: "Changes data",
@@ -231,7 +232,7 @@ function field(name, type) {
 
 const CSS = `
 :host { display: block; container-type: inline-size; line-height: 1.5; overflow-wrap: anywhere;
-  --accent: var(--graft-accent, #1f5fd0); --on-accent: var(--graft-on-accent, #fff); --danger: var(--graft-danger, #cf2318); --radius: var(--graft-radius, 6px); }
+  --_accent: var(--graft-accent, #1f5fd0); --_on-accent: var(--graft-on-accent, #fff); --_danger: var(--graft-danger, #cf2318); --_radius: var(--graft-radius, 6px); }
 :host([hidden]), [hidden] { display: none !important; }
 * { box-sizing: border-box; }
 section + section { margin-top: 2.5em; }
@@ -246,38 +247,38 @@ p { max-width: 70ch; }
 .dim, .legend { font-size: .875em; }
 .legend { margin-bottom: 1.5em; }
 code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .85em; }
-.theirs { display: inline-block; max-width: 100%; overflow: hidden; vertical-align: bottom; padding: 0 .4em; border-radius: calc(var(--radius) / 2); background: color-mix(in srgb, currentColor 9%, transparent); }
-.list { list-style: none; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: var(--radius); }
+.theirs { display: inline-block; max-width: 100%; overflow: hidden; vertical-align: bottom; padding: 0 .4em; border-radius: calc(var(--_radius) / 2); background: color-mix(in srgb, currentColor 9%, transparent); }
+.list { list-style: none; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: var(--_radius); }
 .list > li { padding: .9em 1em; }
 .list > li + li { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
-.waiting .list { border-color: var(--accent); }
+.waiting .list { border-color: var(--_accent); }
 .row { display: flex; flex-wrap: wrap; gap: .4em 1em; align-items: center; justify-content: space-between; }
 .row > :first-child { flex: 1 1 16em; min-width: 0; }
 .buttons { display: flex; flex-wrap: wrap; gap: .6em; align-items: center; margin-top: 1em; }
 .row .buttons { margin-top: 0; }
 .top { flex-wrap: nowrap; } .top > :first-child { flex: 1 1 0; } .top h4 { margin: 0; }
-button { font: inherit; font-weight: 550; min-height: 2.4em; padding: .3em .95em; max-width: 100%; border-radius: var(--radius); border: 1px solid color-mix(in srgb, currentColor 50%, transparent); background: transparent; color: inherit; cursor: pointer; transition: background-color .15s; }
+button { font: inherit; font-weight: 550; min-height: 2.4em; padding: .3em .95em; max-width: 100%; border-radius: var(--_radius); border: 1px solid color-mix(in srgb, currentColor 50%, transparent); background: transparent; color: inherit; cursor: pointer; transition: background-color .15s; }
 button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
-button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-button.main:hover { background: color-mix(in srgb, var(--accent) 86%, #000); }
-button.danger { color: color-mix(in srgb, var(--danger) 80%, currentColor); border-color: currentColor; }
+button.main { background: var(--_accent); border-color: var(--_accent); color: var(--_on-accent); }
+button.main:hover { background: color-mix(in srgb, var(--_accent) 86%, #000); }
+button.danger { color: color-mix(in srgb, var(--_danger) 80%, currentColor); border-color: currentColor; }
 button[aria-disabled] { opacity: .6; cursor: progress; }
-:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 75%, currentColor); outline-offset: 2px; }
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--_accent) 75%, currentColor); outline-offset: 2px; }
 .asks { list-style: none; display: grid; gap: .5em; }
 .asks li { display: grid; grid-template-columns: 9.5em 1fr; gap: .1em 1em; }
 ul:not(.asks, .list) { padding-left: 1.2em; }
 .tags { display: flex; flex-wrap: wrap; gap: .3em; align-items: start; }
 .tag { font-size: .8em; font-weight: 550; line-height: 1.5; padding: .05em .5em; border-radius: 4px; border: 1px solid color-mix(in srgb, currentColor 30%, transparent); white-space: nowrap; }
-.risky, .problem { color: color-mix(in srgb, var(--danger) 80%, currentColor); }
+.risky, .problem { color: color-mix(in srgb, var(--_danger) 80%, currentColor); }
 .risky { border-color: currentColor; font-weight: 650; }
 .names { display: flex; flex-wrap: wrap; gap: .3em; }
 summary { cursor: pointer; padding: .3em 0; }
 details[open] > summary { margin-bottom: .3em; }
 .small > summary { font-size: .875em; width: fit-content; }
-.box { max-height: 26em; overflow: auto; margin-top: .4em; padding: .7em .9em; border-radius: var(--radius); background: color-mix(in srgb, currentColor 9%, transparent); }
+.box { max-height: 26em; overflow: auto; margin-top: .4em; padding: .7em .9em; border-radius: var(--_radius); background: color-mix(in srgb, currentColor 9%, transparent); }
 .whole { max-height: none; } .low { max-height: 9em; margin: 0; padding: .35em .6em; }
 pre { margin: 0; white-space: pre-wrap; unicode-bidi: isolate; } .words { font: inherit; }
-mark { background: none; color: color-mix(in srgb, var(--danger) 80%, currentColor); border: 1px solid; border-radius: 3px; padding: 0 .25em; margin: 0 .1em; white-space: nowrap; }
+mark { background: none; color: color-mix(in srgb, var(--_danger) 80%, currentColor); border: 1px solid; border-radius: 3px; padding: 0 .25em; margin: 0 .1em; white-space: nowrap; }
 table { border-collapse: collapse; font-size: .925em; }
 th, td { text-align: start; vertical-align: top; padding: .3em 1.2em .3em 0; overflow-wrap: normal; max-width: 32em; }
 th { font-weight: 600; } td { border-top: 1px solid color-mix(in srgb, currentColor 16%, transparent); }
@@ -287,12 +288,12 @@ form { display: grid; gap: .8em; }
 .field { display: grid; gap: .25em; max-width: 34em; }
 .check { display: flex; gap: .5em; align-items: center; }
 label { font-size: .925em; font-weight: 550; }
-input, textarea, select { font: inherit; width: 100%; padding: .4em .6em; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: var(--radius); }
+input, textarea, select { font: inherit; width: 100%; padding: .4em .6em; color: inherit; background: transparent; border: 1px solid color-mix(in srgb, currentColor 55%, transparent); border-radius: var(--_radius); }
 textarea { resize: vertical; field-sizing: content; min-height: 2.4em; max-height: 24em; }
 .mono { font-size: .85em; } textarea.code { min-height: 9em; } .wide-field { max-width: none; }
-input[type=checkbox] { width: 1.15em; height: 1.15em; accent-color: var(--accent); }
+input[type=checkbox] { width: 1.15em; height: 1.15em; accent-color: var(--_accent); }
 option { color: CanvasText; background: Canvas; }
-.note { margin-bottom: 1em; padding: .8em 1em; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: var(--radius); }
+.note { margin-bottom: 1em; padding: .8em 1em; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); border-radius: var(--_radius); }
 .out:not(:empty) { margin-top: 1em; }
 .log { list-style: none; } .log li { display: grid; grid-template-columns: 12em minmax(0, 1fr) auto; gap: .1em 1em; padding: .5em 0; font-size: .925em; }
 .log li + li { border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
@@ -691,8 +692,8 @@ export class GraftPanel extends (globalThis.HTMLElement ?? class {}) {
     return h("ol", { class: "log" }, log.map((e) => h("li", {},
       h("span", { class: "dim" }, when(e.at)),
       h("span", {}, e.outcome !== "forgotten" && theirs(e.feature), " ", did[e.outcome] ? text[did[e.outcome]] : h("code", {}, e.capability), e.detail && h("span", { class: "dim" }, " ", theirs(e.detail))),
-      did[e.outcome] ? "" : h("span", { class: e.ok ? "dim" : "problem" }, e.ok ? text.ok : text.notOk),
-      (e.error || e.internal) && h("span", { class: "wide" }, e.internal ? say("internal", { app }) : theirs(e.error)))));
+      did[e.outcome] ? "" : h("span", { class: e.ok || e.waiting ? "dim" : "problem" }, e.waiting ? text.waits : e.ok ? text.ok : text.notOk),
+      !e.waiting && (e.error || e.internal) && h("span", { class: "wide" }, e.internal ? say("internal", { app }) : theirs(e.error)))));
   }
 }
 

@@ -428,12 +428,13 @@ JSON: Node writes them as `null`, as `JSON.stringify` does, and Python refuses
 them as an internal error. Capabilities SHOULD NOT return them.
 
 **Audit.** Every call, including refused ones, produces an entry:
-`{ at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, internal?, detail?, approval? }`,
+`{ at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, internal?, detail?, approval?, waiting? }`,
 where `featureHash` is the feature's `hash`, so every entry says which code
 ran, `surfaceVersion` is the surface version it was installed for, `deprecated`
 is `true` when the capability is deprecated (section 12), `internal` is `true`
 when `error` is an internal one, which may hold a stack trace and isn't for
-users, and `approval` names the approval a call asked for or used. `at` is the
+users, and `approval` names the approval a call asked for or used. `waiting` is
+`true` when the call didn't run because it waits for that approval. `at` is the
 surface's clock (`now`), the same one features read. Field sizes MUST be
 bounded. The host's `audit` callback gets each entry; one that fails, at once
 or later, MUST NOT affect the call or the host.

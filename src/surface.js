@@ -385,6 +385,7 @@ class Surface {
     if (found.status === "denied") {
       throw new Refusal(`The user said no to "${capability}" with this input (approval ${found.id}), so it didn't run. Don't try it again; tell the user, and ask what they want instead`);
     }
+    entry.waiting = true;
     throw new Refusal(`"${capability}" is waiting for approval (${found.id}): it needs the user's yes each time, so it didn't run. ${this.name} has asked them. Stop here; once they approve, run the same command with the same input again`);
   }
 
