@@ -378,6 +378,126 @@
       ]
     },
     {
+      "name": "an uninstall that fails at any step is finished by the next one, a restart or a new install",
+      "spec": "5, Uninstalling",
+      "steps": [
+        {
+          "install": "mine",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "mine",
+          "command": "put"
+        },
+        {
+          "run": "mine",
+          "command": "del",
+          "input": {
+            "id": "a secret plan"
+          },
+          "expect": {
+            "error": [
+              "approval"
+            ]
+          }
+        },
+        {
+          "cutShort": "uninstall",
+          "user": "zoe",
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };",
+          "reads": "get",
+          "value": "a secret plan",
+          "nowhere": "a secret plan"
+        }
+      ]
+    },
+    {
+      "name": "a forget that fails at any step is finished by the next one",
+      "spec": "5, Forgetting a user",
+      "steps": [
+        {
+          "install": "mine",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "mine",
+          "command": "put"
+        },
+        {
+          "run": "mine",
+          "command": "del",
+          "input": {
+            "id": "a secret plan"
+          },
+          "expect": {
+            "error": [
+              "approval"
+            ]
+          }
+        },
+        {
+          "cutShort": "forget",
+          "user": "zoe",
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };",
+          "reads": "get",
+          "value": "a secret plan",
+          "nowhere": "a secret plan"
+        }
+      ]
+    },
+    {
+      "name": "an install that replaces another and fails at any step loses no data and leaves none behind",
+      "spec": "5, Uninstalling",
+      "steps": [
+        {
+          "install": "mine",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "mine",
+          "command": "put"
+        },
+        {
+          "run": "mine",
+          "command": "del",
+          "input": {
+            "id": "a secret plan"
+          },
+          "expect": {
+            "error": [
+              "approval"
+            ]
+          }
+        },
+        {
+          "cutShort": "replace",
+          "user": "zoe",
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };",
+          "reads": "get",
+          "value": "a secret plan",
+          "nowhere": "a secret plan"
+        }
+      ]
+    },
+    {
       "name": "what a run in another process saves after forget is deleted too",
       "spec": "5, Forgetting a user",
       "sharedStore": true,

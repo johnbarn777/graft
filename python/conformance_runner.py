@@ -388,6 +388,91 @@ async def run_case(c, make_surface=graft.surface):
         problem = check_outcome({"error": c["surfaceError"]}, await attempt(make))
         return (False, f"surface: {problem}") if problem else (True, None)
 
+    async def cut_short(step):
+        """Do an uninstall, a forget or a replacing install over copies of the store, one that breaks at its first use,
+        one at its second and so on, until none is left. After each: what still runs in a new process has its data, and
+        what comes next, in this process or a new one, finishes the job."""
+        what, user, reads = step["cutShort"], step["user"], step["reads"]
+
+        class Breaking:
+            def __init__(self, saved):
+                self.saved, self.left, self.broke = saved, float("inf"), False
+
+            def use(self):
+                self.left -= 1
+                if self.left < 0:
+                    self.broke = True
+                    raise Exception("cut short")
+
+            def get(self, key):
+                self.use()
+                return self.saved.get(key)
+
+            def set(self, key, text):
+                self.use()
+                self.saved[key] = text
+
+            def delete(self, key):
+                self.use()
+                self.saved.pop(key, None)
+
+        n, broke = 0, True
+        while broke:
+            for following in ("again", "restarted", "reinstalled"):
+                saved, secrets = dict(store), dict(secret_store)
+                breaking = Breaking(saved)
+                p = build(breaking, secrets, dev=False)
+                await p.restore()
+                id = p.features(user)[0].id
+
+                async def install():
+                    return await p.install(step["source"], user=user, name=step["name"], grant=["*"])
+
+                async def act():
+                    if what == "uninstall":
+                        await p.uninstall(id, user=user)
+                    elif what == "forget":
+                        await p.forget(user)
+                    else:
+                        await install()
+
+                breaking.left = n
+                await attempt(act)
+                breaking.left, broke = float("inf"), breaking.broke
+                where = f"with the store failing at use {n + 1} of {what}, then {following}"
+                q = build(dict(saved), dict(secrets), dev=False)
+                await q.restore()
+                running = q.features(user)
+                read = [await f.run(reads) for f in running]
+                q.close()
+                if any(v != step["value"] for v in read):
+                    return f"{where}: a feature still runs without its data"
+                if what == "replace" and len(running) != 1:
+                    return f"{where}: {len(running)} features have the name"
+                try:
+                    if following == "restarted":
+                        p.close()
+                        p = build(breaking, secrets, dev=False)
+                        await p.restore()
+                    if following == "reinstalled":
+                        f = await install()
+                        if not running and await f.run(reads) is not None:
+                            return f"{where}: the new install reads the old one's data"
+                    elif broke and not (following == "restarted" and what == "uninstall" and not running):
+                        await act()
+                    if what == "replace" or following == "reinstalled":
+                        for f in list(p.features(user)):
+                            await p.uninstall(f.id, user=user)
+                except Exception as error:
+                    return f"{where}: {error}"
+                finally:
+                    p.close()
+                stays = next((k for k, v in [*saved.items(), *secrets.items()] if step["nowhere"] in k + str(v)), None)
+                if stays is not None:
+                    return f"{where}: {stays} stays"
+            n += 1
+        return None
+
     s = build()
     features = {}
     ids = {}
@@ -827,6 +912,8 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "denyInstall":
                 problem = check_outcome(expect, await attempt(lambda: s.deny_install(step["denyInstall"],
                                                                                      user=step.get("user"))))
+            elif kind == "cutShort":
+                problem = await cut_short(step)
             elif kind == "storeFails":
                 shared["storeFails"], shared["storeFailsFor"] = step["storeFails"], step.get("keys")
             elif kind == "work":

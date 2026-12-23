@@ -119,6 +119,8 @@ class Surface {
   #added = new Set();
   /** Ids being installed or already uninstalled here: never started from the store. */
   #mine = new Set();
+  /** Features whose uninstall failed, which uninstall() on them finishes. */
+  #unfinished = new Set();
   /** Whether restore() was called, so installs from other processes run here too. */
   #joined = false;
   #secretStore;
@@ -574,7 +576,10 @@ class Surface {
     this.#joined = true;
     watchNow()?.used.add(this);
     const results = [];
-    for (const user of (await this.#index()).users) results.push(...(await this.#look(user, true)));
+    for (const user of (await this.#index()).users) {
+      results.push(...(await this.#look(user, true)));
+      await this.#finishAll(user).catch(() => {}); // Uninstalls cut short, by a crash say. Until then they're only listed as gone
+    }
     return results.sort((a, b) => idNumber(a.id) - idNumber(b.id));
   }
 
@@ -596,7 +601,7 @@ class Surface {
       this.#added.delete(user);
       const raw = await this.#saved.get(installsKey(user));
       if (raw === this.#seen.get(user) && !again) return [];
-      const records = readInstalls(raw, user);
+      const records = readInstalls(raw, user).filter((r) => !r.gone);
       const saved = new Set(records.map((r) => r.id));
       for (const f of running) if (!saved.has(f.id)) this.#unload(f);
       for (const k of [...this.#kept.values()]) if (k.user === user && !saved.has(k.id)) this.#kept.delete(k.id);
@@ -638,14 +643,14 @@ class Surface {
    * Uninstall a feature by id, whether it's running or was kept by restore().
    * What it saved is deleted with it, unless another install shares it: to update a feature and keep its data, install
    * the new version under the same name instead.
-   * Resolves once it's gone from the store, so it won't come back after a restart. Pass `{ user }`, the person
+   * Resolves once it's gone from the store, so it won't come back after a restart. If it fails, call it again. Pass `{ user }`, the person
    * asking, when the id comes from a request of theirs: only their own features can be uninstalled.
    */
   async uninstall(id, { user } = {}) {
     const started = performance.now();
     const feature = [...this.#features].find((f) => f.id === id && (user === undefined || f.user === user));
     if (feature) return this.#remove(feature, started);
-    const record = (await this.#installsOf(user === undefined ? (await this.#index()).users : [user])).find((r) => r.id === id);
+    const record = (await this.#installsOf(user === undefined ? (await this.#index()).users : [user], true)).find((r) => r.id === id);
     if (!record && user !== undefined) throw new Error(`This user has no feature "${clip(id, 100)}". It may be uninstalled already. List theirs with features(user) and kept(user)`);
     if (!record || !(await this.#drop(record.user, id, storageKeyOf(record)))) return;
     this.#auditGone(record, started);
@@ -663,28 +668,14 @@ class Surface {
     const started = performance.now();
     for (const f of this.features(user)) this.#unload(f);
     for (let more = true; more; ) {
-      const records = await this.#installsOf([user]);
-      const ids = new Set(records.map((r) => r.id));
-      const keys = new Set(records.map(storageKeyOf));
-      // Their data goes first, while the list still says where it is, so that a call after a failed one can finish.
-      for (const key of keys) await this.#dropData(key);
-      let left = [];
-      await this.#updateInstalls(user, (now) => {
-        left = now.filter((r) => !ids.has(r.id));
-        return ids.size ? left : undefined;
-      });
-      // Again, for what a run saved in between. From here on, a run that saves something sees that its feature is gone.
-      for (const key of keys) await this.#dropData(key);
-      for (const id of ids) {
-        this.#mine.add(id);
-        await this.#dropRest(id);
-      }
-      if (!left.length) await this.#saved.remove(installsKey(user));
+      await this.#updateInstalls(user, (records) => (records.length ? records.map((r) => ({ ...r, gone: true })) : undefined));
+      await this.#finishAll(user);
+      if (!(await this.#installsOf([user], true)).length) await this.#saved.remove(installsKey(user));
       await this.#saved.update(INSTALLS_KEY, (raw) => {
         const index = readIndex(raw);
         return index.users.includes(user) ? JSON.stringify({ ...index, users: index.users.filter((u) => u !== user) }) : undefined;
       });
-      more = (await this.#installsOf([user])).length > 0;
+      more = (await this.#installsOf([user], true)).length > 0;
     }
     const others = (list) => list.filter((x) => x.user !== user);
     if (await this.#saved.get(APPROVALS_KEY)) await this.#updateApprovals((all) => ({ ...all, approvals: others(all.approvals) }));
@@ -706,7 +697,7 @@ class Surface {
 
   /** For Feature.uninstall. */
   _uninstall(feature) {
-    if (!this.#features.has(feature)) return Promise.resolve();
+    if (!this.#features.has(feature) && !this.#unfinished.has(feature)) return Promise.resolve();
     const done = this.#remove(feature, performance.now());
     done.catch(() => {});
     return done;
@@ -715,24 +706,44 @@ class Surface {
   /** Stop a running feature at once, then take it out of the store. */
   async #remove(feature, started) {
     this.#unload(feature);
+    this.#unfinished.add(feature);
     const there = await this.#drop(feature.user, feature.id, feature.storageKey);
+    this.#unfinished.delete(feature);
     if (!there) return;
     this.#auditInstall("uninstall", started, {
       user: feature.user, name: feature.name, id: feature.id, hash: feature.hash, version: feature.surfaceVersion, origin: feature.origin, grant: [...feature.grant].sort(), outcome: "uninstalled",
     });
   }
 
-  /** Take an install and what was kept for it out of the store. Returns whether it was there. */
+  /**
+   * Take an install and what was kept for it out of the store. Returns whether it was there.
+   * It's first marked as gone: from then on no process runs it or lets it save anything, but the list still says where
+   * its data is. So whichever step fails, doing this again, forget() or restore() finishes it.
+   */
   async #drop(user, id, storageKey) {
     this.#mine.add(id);
+    await this.#updateInstalls(user, (records) => (records.some((r) => r.id === id) ? records.map((r) => (r.id === id ? { ...r, gone: true } : r)) : undefined));
+    return this.#finish(user, id, storageKey);
+  }
+
+  /** Delete what's left of an install marked as gone, and take it off the list last. Returns whether it was on it. */
+  async #finish(user, id, storageKey) {
+    this.#mine.add(id);
+    await this.#dropRest(id);
+    if (!(await this.#installsOf([user])).some((r) => storageKeyOf(r) === storageKey)) await this.#dropData(storageKey);
     let there;
     await this.#updateInstalls(user, (records) => {
       there = records.some((r) => r.id === id);
       return there ? records.filter((r) => r.id !== id) : undefined;
     });
-    await this.#dropRest(id);
-    if (!(await this.#installsOf([user])).some((r) => storageKeyOf(r) === storageKey)) await this.#dropData(storageKey);
     return there;
+  }
+
+  /** Finish a user's uninstalls that were cut short: all, or those that saved under a storage key. */
+  async #finishAll(user, storageKey) {
+    for (const r of (await this.#installsOf([user], true)).filter((r) => r.gone && (!storageKey || storageKeyOf(r) === storageKey))) {
+      if (await this.#finish(user, r.id, storageKeyOf(r))) this.#auditGone(r, performance.now());
+    }
   }
 
   /** Delete what was saved under a storage key (none if null), and when its scheduled events last fired. */
@@ -744,7 +755,7 @@ class Surface {
 
   /**
    * After saving something for a feature: if it was uninstalled meanwhile, here or in another process, delete that
-   * again, and say so. Whoever uninstalled it took it off the list first and deleted what was there then.
+   * again, and say so. Whoever uninstalled it marked it as gone first and deleted what was there then.
    */
   async #tooLate(feature) {
     const records = await this.#installsOf([feature.user]).catch(() => null);
@@ -922,11 +933,12 @@ class Surface {
           this.#mine.delete(id);
           id = await this.#newId(user);
           this.#mine.add(id);
+          await this.#finishAll(user, storageKey); // Or it would read what an uninstall cut short left
           await this.#updateInstalls(user, (records) => {
-            replaced = name ? records.filter((r) => r.name === name) : [];
-            late = replaced.some((r) => idNumber(r.id) > idNumber(id));
+            replaced = name ? records.filter((r) => !r.gone && r.name === name) : [];
+            late = replaced.some((r) => idNumber(r.id) > idNumber(id)) || records.some((r) => r.gone && storageKeyOf(r) === storageKey);
             if (late) return undefined;
-            return [...records.filter((r) => !replaced.includes(r)), { id, user, name: name ?? null, origin: kept, hash, grant: [...granted], limits, source, at: installedAt, ...made, ...(tried && { tried }) }];
+            return [...records.map((r) => (replaced.includes(r) ? { ...r, gone: true } : r)), { id, user, name: name ?? null, origin: kept, hash, grant: [...granted], limits, source, at: installedAt, ...made, ...(tried && { tried }) }];
           });
         }
         await this.#newId(user, false); // forget() may have taken the user off the list since
@@ -960,8 +972,8 @@ class Surface {
       this.#auditInstall("install", started, { user, name: feature.name, id, hash, version: surfaceVersion, origin: kept, grant: shown, outcome: "installed", checks: checks ?? [] });
     }
     for (const r of replaced) {
-      // It's gone already; what's left of it is only in the way.
-      await this.#dropRest(r.id).catch(() => {});
+      // It's marked as gone already; if this fails, the next restore, install or uninstall under this name finishes it.
+      await this.#finish(user, r.id, storageKey).catch(() => {});
       this.#auditGone(r, started);
     }
     const { periods } = feature.on.some((event) => event in TIME_EVENTS) ? clockOf(this.now(), await this.#zoneOf(user)) : {};
@@ -1200,11 +1212,11 @@ class Surface {
     return id;
   }
 
-  /** The saved installs of some users. */
-  async #installsOf(users) {
+  /** The saved installs of some users. With `gone`, also those whose uninstall isn't finished. */
+  async #installsOf(users, gone = false) {
     const records = [];
     for (const user of users) records.push(...readInstalls(await this.#saved.get(installsKey(user)), user));
-    return records;
+    return gone ? records : records.filter((r) => !r.gone);
   }
 
   /** Read a user's saved installs, let `change` return the new list (or nothing to keep it), and save it. */

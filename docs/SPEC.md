@@ -272,6 +272,12 @@ deleted with it, unless another install shares it, and the person SHOULD be told
 so before they confirm. Installing the name again later starts afresh; replacing
 it, without uninstalling first, keeps the data.
 
+An uninstall that fails or is cut short at any step MUST be finished by calling
+it again, by `forget`, by the next `restore()`, and by the next install that
+would share its storage. Until then no process may run the feature, and what it
+saved MUST NOT be read. So the reference SDKs first mark the install as gone in
+the list, then delete what it saved, and take it off the list last.
+
 **Forgetting a user.** `forget(user)` deletes everything the host keeps for one
 user: installs, running or not, what they saved, their schedule history,
 install requests, approvals, their values for the surface's secrets, their place
@@ -841,8 +847,10 @@ level in Python. `graft guide` prints the host's `GRAFT.md`.
   result, the deliveries, or a host step's sections. Steps count from 1 as
   given, and each day of a `--tick` is one. List items go by number
   (`"$step1.0.id"`). A reference to a later step, or one written another way
-  (`$1.id`, `{{step1.id}}`), MUST be refused before anything runs, and one that
-  finds nothing fails its step, naming what is there;
+  (`{{step1.id}}`, `$steps[0].id`), MUST be refused before anything runs, and one
+  that finds nothing fails its step, naming what is there. Any other string is
+  plain text (`"$5.off"`, `"$step1 is done"`), and `"$$step1.id"` is the text
+  `$step1.id`;
 - with `--zone <IANA name>`, use that as the sample user's time zone;
 - run `--call` as the sample user would act in the app itself: one of the
   host's capabilities (not a built-in), its input checked against the
