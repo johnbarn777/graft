@@ -188,6 +188,40 @@ class SeveralProcesses(unittest.TestCase):
 
         self.assertTrue(asyncio.run(restored()), "another process may install a scheduled feature later")
 
+    def test_a_feature_installed_while_another_loads_stops_once_uninstalled_elsewhere(self):
+        class Store(dict):
+            def swap(self, key, old, new):
+                if self.get(key) != old:
+                    return False
+                self[key] = new
+                return True
+
+        async def go():
+            store, gate = Store(), {}
+
+            async def slowly(user, scope):
+                if "wait" in gate:
+                    await gate["wait"].wait()
+                return True
+
+            web, worker = graft.surface(name="S", store=store, can_grant=slowly), graft.surface(name="S", store=store)
+            await web.restore()
+            await worker.restore()
+            await worker.install(HELLO, user="u", name="x", grant=["net:a.example"])
+            wait = gate["wait"] = asyncio.Event()
+            loading = asyncio.create_task(web.sync("u"))
+            await asyncio.sleep(0.05)
+            del gate["wait"]
+            y = await web.install(HELLO, user="u", name="y", grant=["net:a.example"])
+            wait.set()
+            await loading
+            await worker.sync("u")
+            await worker.uninstall(y.id)
+            await y.run("hi")
+
+        with self.assertRaisesRegex(graft.GraftError, "was uninstalled"):
+            asyncio.run(go())
+
     def test_a_feature_can_be_uninstalled_outside_an_event_loop(self):
         store = {}
         s = graft.surface(name="S", store=store)

@@ -75,14 +75,23 @@ _NOTES = frozenset({"title", "description", "default", "example", "examples", "f
                     "writeOnly", "$comment", "contentEncoding", "contentMediaType", "discriminator"})
 
 
+# What JavaScript's \\s matches, and everything else, as ranges for inside a class: Python's own differ.
+_SPACE = r"\t-\r \xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_NOT_SPACE = (r"\x00-\x08\x0e-\x1f!-\x9f\xa1-\u167f\u1681-\u1fff\u200b-\u2027\u202a-\u202e\u2030-\u205e"
+              r"\u2060-\u2fff\u3001-\ufefe\uff00-\U0010ffff")
+
+
 @lru_cache(maxsize=None)
 def _regex(pattern: str):
     """A JavaScript pattern in Python's own syntax, or None. `$` matches only at the very end, `.` stops at every
-    JavaScript line end, and `\\d` and `\\w` are ASCII."""
+    JavaScript line end, `\\d` and `\\w` are ASCII, and `\\s` is JavaScript's."""
     out, in_class = "", False
     for part in re.findall(r"\\.|\(\?<(?![=!])|.", pattern, re.DOTALL):
         if part == "[" and in_class:
             part = "\\["
+        elif part in (r"\s", r"\S"):
+            ranges = _SPACE if part == r"\s" else _NOT_SPACE
+            part = ranges if in_class else f"[{ranges}]"
         elif part in "[]" and len(part) == 1:
             in_class = part == "["
         elif not in_class:

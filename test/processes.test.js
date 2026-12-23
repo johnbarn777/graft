@@ -108,6 +108,28 @@ test("a feature uninstalled elsewhere while its own install is still being saved
   await assert.rejects(f.run("hi"), /was uninstalled/);
 });
 
+test("a feature installed while another is being loaded from the store stops once it's uninstalled elsewhere", async () => {
+  const texts = new Map();
+  const swap = async (k, from, to) => (texts.get(k) ?? null) === from && Boolean(texts.set(k, to));
+  let slow = null;
+  const make = (canGrant) => surface({ name: "S", store: shared(texts, swap), canGrant });
+  const [web, worker] = [make(async () => (await slow, true)), make()];
+  await web.restore();
+  await worker.restore();
+  await worker.install(hello, { user: "u", name: "x", grant: ["net:a.example"] });
+  let go;
+  slow = new Promise((r) => (go = r));
+  const loading = web.sync("u");
+  await new Promise((r) => setTimeout(r, 50));
+  slow = null;
+  const y = await web.install(hello, { user: "u", name: "y", grant: ["net:a.example"] });
+  go();
+  await loading;
+  await worker.sync("u");
+  await worker.uninstall(y.id);
+  await assert.rejects(y.run("hi"), /was uninstalled/);
+});
+
 test("an id is never used again, and a feature whose uninstall couldn't be saved stays stopped here", async () => {
   const texts = new Map();
   let full = false;

@@ -295,8 +295,8 @@ what a process has loaded is a copy.
   install request MUST be answered once, and an approval used once, whichever
   processes try.
 - Each process may tick. One of them claims a period in the store before
-  firing it, so a scheduled event fires at most once per period. If that
-  process stops in between, the period is skipped.
+  firing it, so a scheduled event fires at most once per period for each
+  install. If that process stops in between, the period is skipped.
 - The audit log, a feature's logs and run counts, and the limits on requests
   at once are each process's own.
 
