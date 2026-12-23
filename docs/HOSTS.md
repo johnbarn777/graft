@@ -94,8 +94,9 @@ None of these has been tried with this `quickjs.wasm`.
 - **A sidecar process** any language talks to over JSON. Quick to add, but it is
   one more thing to run, and it joins the trust boundary. *Reopened 2026-12-23 as
   a question, not a plan:* most of Karakeep's integration is plumbing its own API
-  and webhooks might replace. Maintainers are asked which they'd prefer
-  ([FOR-MAINTAINERS.md](FOR-MAINTAINERS.md)); don't build it before they answer
+  and webhooks can replace. A trial next to an unchanged Karakeep worked
+  ([results](../examples/karakeep/README.md)). Maintainers are asked which they'd prefer
+  ([FOR-MAINTAINERS.md](FOR-MAINTAINERS.md)); don't build it further before they answer
   and the owner says so.
 - **Features written in other languages.** It would break "a feature runs on any
   host".

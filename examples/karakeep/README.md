@@ -120,7 +120,47 @@ trial found them. They haven't been tried again in Karakeep.
     daylight saving can't be tried at all (feature). **Fixed:** `"$step1.id"` and
     `--zone`.
 
+## Beside Karakeep, not inside it (2026-12-23)
+
+**The question:** can Graft run as a program of its own, next to a Karakeep that
+isn't changed at all, with only its public API and webhooks?
+
+**The answer, on this test:** yes. [beside/](beside/) is that program, 425 lines
+over the release candidate. Karakeep ran from a clean checkout of `9283ea4`, in
+development mode.
+
+| Checked | Result |
+| --- | --- |
+| Lines changed in Karakeep | 0. One setting, `CRAWLER_ALLOWED_INTERNAL_HOSTNAMES`, since its webhooks don't call the same machine otherwise |
+| [reminders.js](features/reminders.js), not changed either | The reminder came on the hour, with the clock moved. Moving on from an archived and a deleted bookmark worked |
+| All 12 capabilities, 5 of the 11 events | The capabilities work. Of the events, created, updated and deleted were seen; crawled and AI-tagged weren't tried |
+| From a change to the feature hearing of it | About 0.5 s |
+| A read-only key, a key cancelled in Karakeep, another user, forged webhooks, other sites | Refused, each with a reason |
+| `while (true) {}` on every new bookmark | Karakeep's health: 9 ms at worst |
+| Disconnecting | Removed the user's key, features, storage and log |
+
+**What's worse than inside:**
+
+1. **A webhook doesn't say who caused it.** Without help, a feature that edits
+   bookmarks when one is edited set itself off once a second, for good. The
+   program guesses, by remembering what features just changed. That stopped it,
+   and the user's own quick edits were still heard. But after a feature wrote
+   something that changed nothing, the user's next edit within a minute was missed.
+2. **What happens while it's off is lost.** Karakeep tries four times at once,
+   then gives up.
+3. **Users do two things by hand:** make a key, and add the webhook.
+4. **No before hooks,** and nothing on lists, highlights or deleted tags.
+5. **The user's time zone** comes from their browser, since the API doesn't give it.
+6. **Something is still written per app:** the 188 lines of `surface.js`. They
+   just aren't the maintainers'.
+
+Item 1 would go away if webhooks carried back an id sent with the API call.
+
+**Not tried:** a production build, Docker, several people at once for long, a
+fresh agent building over it (it has no developer mode, so no agent endpoint),
+and the webhook and key pages clicked by hand: the test called what they call.
+
 ## Where the code is
 
-Not here: it's a change to Karakeep, which is AGPL-3.0, and Graft is Apache-2.0.
+The first two rounds': not here. It's a change to Karakeep, which is AGPL-3.0, and Graft is Apache-2.0.
 The owner has the patch. [GRAFT.md](GRAFT.md) is what the surface generates.

@@ -40,23 +40,25 @@ Its maintainers haven't been involved.
 
 ## Which would you prefer?
 
-There are two ways Graft could connect to your app. **Only the first exists.**
-We'd like your answer before building the second.
+There are two ways Graft could connect to your app. **Only the first is ready.**
+The second is a trial that worked with Karakeep. We'd like your answer before
+building it properly.
 
-| | A. Built in (works today) | B. A separate program (an idea) |
+| | A. Built in (works today) | B. A separate program (a trial) |
 | --- | --- | --- |
 | What it is | A library inside your app | A program run next to your app, using your API and webhooks |
-| Code you maintain | About 1,320 lines in Karakeep | Little or none, if your API and webhooks cover enough |
+| Code you maintain | About 1,320 lines in Karakeep | None in Karakeep, whose API and webhooks cover enough |
 | What features can do | Anything you open | Only what your API allows |
 | What they react to | Anything you announce | Only what your webhooks send |
 | Stop or change something before it's saved | Yes | No |
-| Stopping a feature that sets itself off | Built in | Harder: a webhook doesn't say which feature caused it |
+| Stopping a feature that sets itself off | Built in | A guess, which can miss a user's own change |
+| Changes made while Graft is off | Not possible: it's in your app | Lost, unless your webhooks keep trying |
 | Extra to run | Nothing | One more program, on the same server as your app |
 | Acting for a user | Inside your app, no keys | Needs a permission from each user (below) |
 
-Karakeep, from reading its code: its API already covers all 12 actions we opened
-by hand, its keys already have scopes, and its webhooks cover 5 of our 11
-events. That should be enough for the reminders feature. We haven't tried it.
+We ran B next to a Karakeep without a single changed line. All 12 actions worked,
+its webhooks cover 5 of our 11 events, and the same reminders feature ran as it
+was. [What we found](../examples/karakeep/README.md#beside-karakeep-not-inside-it-2026-12-23)
 
 **No keys would ever come to us.** There is no Graft company server: whoever runs
 your app would run B too. But a reminder has to arrive while the user is away, so
