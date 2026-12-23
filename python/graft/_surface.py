@@ -26,6 +26,7 @@ from ._saved import OneAtATime, Saved, StoreAdapter, maybe_await
 from ._shape import (
     check_shape, command_input_problem, command_problem, forbidden_key, parse_input, render_shape, validate_shape,
 )
+from ._schema import open_input
 from ._versions import breaking_part, unfit, uses_of, version_problem
 
 SPEC = "graft/0.3"
@@ -141,6 +142,7 @@ class Surface:
         if unversioned:
             raise GraftError(f"{name}'s {unversioned}")
         capabilities = dict(capabilities or {})
+        self._inputs = {}
         events = dict(events or {})
         network = list(network or [])
         for key, cap in capabilities.items():
@@ -159,7 +161,8 @@ class Surface:
                 raise GraftError(f'Capability "{key}" effect should be "read", "write" or "destructive"')
             _check_deprecated(f'Capability "{key}"', cap)
             try:
-                validate_shape(cap.get("input") or {}, f'Capability "{key}"')
+                # Its JSON for the contract, and its check.
+                self._inputs[key] = open_input({} if cap.get("input") is None else cap["input"], f'Capability "{key}"')
             except ValueError as error:
                 raise GraftError(str(error)) from None
         if isinstance(approve, str) or not all(isinstance(e, str) and e in EFFECTS for e in approve):
@@ -273,7 +276,7 @@ class Surface:
             "about": self.about,
             "version": self.version,
             "capabilities": [
-                {"name": k, "does": c["does"], "scope": _scope_of(k, c), "input": c.get("input") or {},
+                {"name": k, "does": c["does"], "scope": _scope_of(k, c), "input": self._inputs[k][0],
                  "effect": _effect_of(c), "approval": _effect_of(c) in self.approval_effects,
                  **_deprecation(c)}
                 for k, c in self.capabilities.items()
@@ -1125,10 +1128,8 @@ class Surface:
             names = ", ".join(self.capabilities) or "none"
             raise GraftError(f'{self.name} has no capability "{_clip(capability, 100)}". Its capabilities: {names}')
         value = _parse(capability, to_json({} if value is None else value))
-        mistake = check_shape(value, cap.get("input") or {})
-        if mistake:
-            raise GraftError(f"{capability}: {mistake}")
         try:
+            value = self._checked(capability, value)
             who = Who(user=user, feature=None, feature_id=None)
             return json.loads(_result_json(await maybe_await(cap["run"](value, who))))
         except Exception as error:
@@ -1153,6 +1154,13 @@ class Surface:
             return answer is True
         except Exception:
             return False
+
+    def _checked(self, capability: str, value):
+        """The input as `run` gets it, or a refusal that says what's wrong with it."""
+        problem, checked = self._inputs[capability][1](value)
+        if problem:
+            raise Refusal(f"{capability}: {problem}")
+        return checked
 
     async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None) -> str:
         started = time.perf_counter()
@@ -1179,13 +1187,11 @@ class Surface:
             if not await self._allowed(feature.user, scope):
                 raise Refusal(f'{feature.user} is no longer allowed to use "{scope}"')
             value = _parse(capability, raw)
-            problem = check_shape(value, cap.get("input") or {})
-            if problem:
-                raise Refusal(f"{capability}: {problem}")
+            checked = self._checked(capability, value)
             if _effect_of(cap) in self.approval_effects:
                 await self._approval(feature, capability, cap, value, entry)
             who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
-            text = _result_json(await maybe_await(cap["run"](value, who)))
+            text = _result_json(await maybe_await(cap["run"](checked, who)))
             entry["ok"] = True
             return text
         except asyncio.CancelledError:

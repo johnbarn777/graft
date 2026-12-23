@@ -43,7 +43,7 @@ Each was checked against commit b43a1f3 unless it says otherwise.
 | ~~Two processes on one store aren't safe~~ **Fixed 2026-12-22** (phase 10b): the store needs one more method, `swap` | Karakeep, Linkwarden, anyone running replicas | Before: a feature installed in one process is missing in the other. One uninstalled in one **keeps running in the other**. Of two simultaneous installs, one was lost without an error. A daily handler wrote twice |
 | ~~No TypeScript types~~ **Fixed 2026-12-22** (phase 10b) | All four are TypeScript | Before: `import` failed under `strict` (TS7016), as Karakeep and Linkwarden are set, and the others got no help from the editor |
 | **No screens** | All four | See above |
-| **Input shapes are written twice** | Karakeep, Ghostfolio, Linkwarden | All three have zod 4 schemas. Graft takes only its own flat shapes |
+| ~~Input shapes are written twice~~ **Fixed 2026-12-22** (phase 10b): `input` takes a zod schema or JSON Schema | Karakeep, Ghostfolio, Linkwarden | All three have zod 4 schemas, and Graft took only its own flat shapes. Karakeep's schemas for creating and updating a bookmark now open as they are. The one for listing them doesn't: its `cursor.createdAt` is a bare `z.date()`, which JSON can't carry, and the error says to use `z.coerce.date()` |
 | **No host guide** | All four | Feature authors get GRAFT.md. Hosts get a README |
 | **Not proven in Actual's own worker** | Actual | Graft's core now runs in a browser worker (phase 10a), but not yet inside Actual. Actual's content policy already allows WebAssembly (`'unsafe-eval'`) |
 | **One person, several devices** | Actual | Each device is a host. Installs would need to travel with the budget, and a scheduled event would fire on each device |
@@ -134,8 +134,8 @@ Rules for the generator:
 - Scopes and write marks are guesses. Don't trust a source's own "read only"
   hints.
 - The draft `canGrant` denies writes until the host says otherwise.
-- Nested input shapes become `object` today, so say so in the capability's
-  description.
+- Keep a source's own schema as the capability's `input`, nested fields
+  included.
 
 First test: generate a surface for Actual Budget and compare it with the one
 written by hand (`examples/actual-budget/surface.js`).

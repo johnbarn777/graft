@@ -37,6 +37,20 @@ You expose *capabilities*, not code. Nothing has to be open-sourced.
 
 In TypeScript, `run`'s input gets its type from `input`, so write `input` first.
 
+Already have a schema? Pass it as `input`, and write nothing twice:
+
+```js
+"tags.add": {
+  does: "Add tags to a note.",
+  input: z.object({ note: z.string(), tags: z.array(z.string()).max(10) }), // zod 4.2 or later
+  run: ({ note, tags }, { user }) => db.addTags(user, note, tags),
+},
+```
+
+zod checks each call, and `run` gets what it returns. GRAFT.md gets the fields
+from it. A plain JSON Schema works too, and so does any
+[Standard Schema](https://standardschema.dev) that gives its JSON Schema.
+
 The same import works in Node, a browser page and a web worker. In a browser, a
 Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`, and
 `serve` stays on your server.

@@ -17,8 +17,30 @@ type FieldValue<T> = T extends "string" ? string
   : T extends "array" ? unknown[]
   : unknown;
 
+/** A JSON Schema (2020-12) of an object. Graft checks it, and refuses keywords it can't check when the surface is made. */
+export interface JSONSchema {
+  readonly type: "object";
+  readonly properties: { readonly [field: string]: unknown };
+  readonly required?: readonly string[];
+  readonly [keyword: string]: unknown;
+}
+
+/** A schema from zod 4.2 or later, or another library with Standard Schema and Standard JSON Schema. */
+export interface StandardSchema {
+  readonly "~standard": {
+    readonly vendor: string;
+    readonly validate: (value: unknown) => unknown;
+    readonly types?: { readonly input: unknown; readonly output: unknown } | undefined;
+  };
+}
+
+/** What `run` gets: a schema's output; for JSON Schema, an object to read yourself; for a shape, its checked fields. */
+export type InputOf<S> = S extends { readonly "~standard": { readonly types?: infer T } } ? NonNullable<T> extends { readonly output: infer O } ? O : unknown
+  : "properties" extends keyof S ? S["properties"] extends FieldType ? ShapeOf<S> : Record<string, unknown>
+  : ShapeOf<S>;
+
 /** What a shape lets through. Graft checks the fields themselves, not what is inside an object or an array. */
-export type InputOf<S> = string extends keyof S ? Record<string, unknown> : {
+type ShapeOf<S> = string extends keyof S ? Record<string, unknown> : {
   [K in keyof S as S[K] extends `${string}?` ? never : K]: FieldValue<S[K]>;
 } & {
   [K in keyof S as S[K] extends `${string}?` ? K : never]?: S[K] extends `${infer T}?` ? FieldValue<T> : never;
@@ -41,8 +63,11 @@ export interface Capability<S = Shape> {
   scope?: string;
   /** What a call does to the user's data. Default: "write". */
   effect?: Effect;
-  /** The fields it takes. Default: none. Write it before `run`, so that `run`'s input gets its type from it. */
-  input?: S & Shape;
+  /**
+   * The fields it takes, as a shape, a JSON Schema, or a schema you already have, like zod's. Default: none. Write it
+   * before `run`, so that `run`'s input gets its type from it.
+   */
+  input?: S & (Shape | JSONSchema | StandardSchema);
   /** What to use instead, and when this goes. Calls still work; GRAFT.md and the audit log say so. */
   deprecated?: string;
   /**
@@ -307,7 +332,7 @@ export interface Contract {
   name: string;
   about: string;
   version: string;
-  capabilities: { name: string; does: string; scope: string; input: Shape; effect: Effect; approval: boolean; deprecated?: string }[];
+  capabilities: { name: string; does: string; scope: string; input: Shape | { [keyword: string]: unknown }; effect: Effect; approval: boolean; deprecated?: string }[];
   events: { name: string; means: string; deprecated?: string }[];
   before: { name: string; means: string; scope: string; changes: Shape | null; deprecated?: string }[];
   builtins: { name: string; does: string; input: Shape }[];

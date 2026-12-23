@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 
+from ._schema_text import SCHEMA_NOTE, is_schema, render_below, render_cell, summary_of
 from ._shape import render_shape
 
 
@@ -126,13 +127,13 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
            + "." if app_secrets else "")
         + f" {extending} refuses a feature that asks for others before your check sees it."
         + "\n\n| Capability | Does | Scope | Effect | Input |\n| --- | --- | --- | --- | --- |\n"
-        + "\n".join(f"| `{c['name']}` | {c['does']}{_note(c)} | `{c['scope']}` | {c['effect']} | {render_shape(c['input'])} |"
-                    for c in app_capabilities) + "\n"
+        + "\n".join(f"| `{c['name']}` | {c['does']}{_note(c)} | `{c['scope']}` | {c['effect']} | {render_cell(c['input'])} |"
+                    for c in app_capabilities) + "\n" + render_below(app_capabilities)
         if app_capabilities else ""
     )
     example = current(capabilities)
     if example:
-        example_call = f"await graft.{example['name']}({'{ /* … */ }' if example['input'] else ''})"
+        example_call = f"await graft.{example['name']}({'{ /* … */ }' if summary_of(example['input']) else ''})"
     else:
         example_call = "null"
     example_scopes = [example["scope"]] if example else []
@@ -166,8 +167,9 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
     approval_mark = " **Needs the user's approval each time.**"
     cap_rows = "\n".join(
         f"| `graft.{c['name']}` | {c['does']}{_note(c)}{approval_mark if c.get('approval') else ''}"
-        f" | {render_shape(c['input'])} | `{c['scope']}` |" for c in capabilities
+        f" | {render_cell(c['input'])} | `{c['scope']}` |" for c in capabilities
     ) or "| — | This surface has no capabilities yet. | | |"
+    schema_note = SCHEMA_NOTE if any(is_schema(c["input"]) for c in capabilities) else ""
     approved = ", ".join(f"`graft.{c['name']}`" for c in capabilities if c.get("approval"))
     several = sum(1 for c in capabilities if c.get("approval")) > 1
     approval_note = (
@@ -264,8 +266,8 @@ export const on = {{{first_event}}};
 | --- | --- | --- | --- |
 {cap_rows}
 
-Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.
-{approval_note}
+Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.{schema_note}
+{render_below(capabilities, "graft.")}{approval_note}
 ## Built-ins
 
 Available to every feature, with no `needs` entry.

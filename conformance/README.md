@@ -21,7 +21,7 @@ the page and in a web worker, start this and open the address it prints:
 npm run conformance:browser
 ```
 
-It runs every case except the 51 in `serve.json` that need `endpoint()`, which
+It runs every case except the 52 in `serve.json` that need `endpoint()`, which
 is Node's, plus two of its own ([browser/suite.js](browser/suite.js)).
 
 ## Layout
@@ -35,6 +35,7 @@ is Node's, plus two of its own ([browser/suite.js](browser/suite.js)).
 | `cases/restart.json` | Section 5, Restarts: installs saved, restored with the same ids and grants, checked again, kept on failure |
 | `cases/processes.json` | Section 5, Several processes: installs, uninstalls, approvals, storage and the schedule across processes that share one store |
 | `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
+| `cases/schemas.json` | Sections 2, 6 and 12: inputs given as JSON Schema: what they accept and refuse, the contract, GRAFT.md, versions |
 | `cases/commands.json` | Section 3, Commands: declared inputs, checked at install and before each run |
 | `cases/before.json` | Section 7, Before hooks: features that stop or change a host action first |
 | `cases/events.json` | Section 7: per-user delivery, ordering |
@@ -78,7 +79,7 @@ warning, not a failure.
 | --- | --- |
 | `name` | Surface name. Default `"Test"`. |
 | `version` | The surface version. Default: the SDK's. |
-| `capabilities` | `{ "<name>": { scope, input?, does?, effect?, deprecated?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional. |
+| `capabilities` | `{ "<name>": { scope, input?, does?, effect?, deprecated?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional, or is a JSON Schema. |
 | `events` | `{ "<event>": "description" }` |
 | `before` | `{ "<action>": { means, scope?, changes? } }`, the before hooks, as the SDK takes them. |
 | `network` | The surface's domain allowlist. |

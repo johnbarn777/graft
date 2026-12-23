@@ -9,15 +9,14 @@ const TYPES = {
 
 export const FORBIDDEN = new Set(["__proto__", "constructor", "prototype"]);
 
+export const unknownField = (key, known) => `unknown field "${key}"${known.length ? `; expected ${known.join(", ")}` : "; it takes no input"}`;
+
 /** Returns a sentence describing what's wrong with `input`, or null if it fits `shape`. */
 export function checkShape(input, shape) {
   if (!TYPES.object(input)) return "input must be an object";
   for (const key of Object.keys(input)) {
     if (FORBIDDEN.has(key)) return `field name "${key}" is not allowed`;
-    if (!Object.hasOwn(shape, key)) {
-      const known = Object.keys(shape);
-      return `unknown field "${key}"${known.length ? `; expected ${known.join(", ")}` : "; it takes no input"}`;
-    }
+    if (!Object.hasOwn(shape, key)) return unknownField(key, Object.keys(shape));
   }
   for (const [key, spec] of Object.entries(shape)) {
     const optional = spec.endsWith("?");
@@ -59,6 +58,13 @@ export function forbiddenKey(value) {
     stack.push(...Object.values(v));
   }
   return null;
+}
+
+/** JSON with object keys sorted, so two equal values compare equal. */
+export function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
+  return JSON.stringify(value);
 }
 
 const FIELD = /^[a-zA-Z_]\w{0,63}$/;

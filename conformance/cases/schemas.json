@@ -1,0 +1,389 @@
+{
+  "about": "Sections 2, 6 and 12: capability inputs given as JSON Schema: what they accept and refuse, the contract, GRAFT.md, and versions.",
+  "surface": {},
+  "cases": [
+    {
+      "name": "input that fits a JSON Schema reaches the capability as it was sent",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}, "maxItems": 3}, "color": {"enum": ["red", "blue"]}, "count": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["tags"]}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"tags": [{"name": "a"}], "color": "red", "count": 3}, "expect": {"result": {"tags": [{"name": "a"}], "color": "red", "count": 3}}},
+        {"run": "f", "command": "go", "input": {"tags": []}, "expect": {"result": {"tags": []}}}
+      ]
+    },
+    {
+      "name": "a wrong type deep inside is refused, naming its path",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}, "maxItems": 3}, "color": {"enum": ["red", "blue"]}, "count": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["tags"]}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"tags": [{"name": 1}]}, "expect": {"error": ["tags.add", "tags[0].name", "string"]}},
+        {"run": "f", "command": "go", "input": {"tags": "x"}, "expect": {"error": ["tags", "array"]}},
+        {"run": "f", "command": "go", "input": {"tags": [{"name": "a"}, {}]}, "expect": {"error": ["tags[1].name", "required"]}},
+        {"run": "f", "command": "go", "input": {}, "expect": {"error": ["tags", "required"]}},
+        {"run": "f", "command": "go", "input": [], "expect": {"error": ["must be an object"]}}
+      ]
+    },
+    {
+      "name": "a top-level field the schema doesn't name is refused, though JSON Schema would let it through",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}, "maxItems": 3}, "color": {"enum": ["red", "blue"]}, "count": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["tags"]}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"tags": [], "colour": "red"}, "expect": {"error": ["unknown field", "colour", "color"]}}
+      ]
+    },
+    {
+      "name": "additionalProperties lets other fields through, if they fit it",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"id": {"type": "string"}}, "additionalProperties": {"type": "number"}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"id": "a", "n": 1}, "expect": {"result": {"id": "a", "n": 1}}},
+        {"run": "f", "command": "go", "input": {"id": "a", "n": "x"}, "expect": {"error": ["\"n\"", "number"]}}
+      ]
+    },
+    {
+      "name": "additionalProperties: false refuses unknown fields deep inside",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"tag": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "additionalProperties": false}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"tag": {"name": "a"}}, "expect": {"result": {"tag": {"name": "a"}}}},
+        {"run": "f", "command": "go", "input": {"tag": {"nmae": "a"}}, "expect": {"error": ["unknown field", "tag.nmae", "name"]}}
+      ]
+    },
+    {
+      "name": "enum and const compare as JSON: 1 is 1.0, and isn't true or \"1\"",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"kind": {"const": 1}, "mode": {"enum": ["a", null, {"q": [1]}]}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"kind": 1, "mode": {"q": [1]}}, "expect": {"result": {"kind": 1, "mode": {"q": [1]}}}},
+        {"run": "f", "command": "go", "input": {"kind": 1.0, "mode": null}, "expect": {"result": {"kind": 1.0, "mode": null}}},
+        {"run": "f", "command": "go", "input": {"kind": true}, "expect": {"error": ["kind", "1"]}},
+        {"run": "f", "command": "go", "input": {"kind": "1"}, "expect": {"error": ["kind"]}},
+        {"run": "f", "command": "go", "input": {"mode": {"q": [true]}}, "expect": {"error": ["mode"]}},
+        {"run": "f", "command": "go", "input": {"mode": "b"}, "expect": {"error": ["mode", "\"a\""]}}
+      ]
+    },
+    {
+      "name": "numbers keep to their limits, and a whole number is one however it's written",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"n": {"type": "integer", "minimum": 1, "maximum": 10}, "x": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1}, "cents": {"type": "number", "multipleOf": 0.01}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"n": 1, "x": 0.5, "cents": 19.99}, "expect": {"result": {"n": 1, "x": 0.5, "cents": 19.99}}},
+        {"run": "f", "command": "raw", "input": {"text": "{\"n\":10.0}"}},
+        {"run": "f", "command": "go", "input": {"n": 0}, "expect": {"error": ["\"n\"", "at least 1"]}},
+        {"run": "f", "command": "go", "input": {"n": 11}, "expect": {"error": ["at most 10"]}},
+        {"run": "f", "command": "go", "input": {"n": 1.5}, "expect": {"error": ["whole number"]}},
+        {"run": "f", "command": "go", "input": {"n": true}, "expect": {"error": ["whole number"]}},
+        {"run": "f", "command": "go", "input": {"x": 0}, "expect": {"error": ["more than 0"]}},
+        {"run": "f", "command": "go", "input": {"x": 1}, "expect": {"error": ["less than 1"]}},
+        {"run": "f", "command": "go", "input": {"cents": 0.001}, "expect": {"error": ["multiple of 0.01"]}}
+      ]
+    },
+    {
+      "name": "text length counts characters, not bytes or UTF-16 units",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"t": {"type": "string", "minLength": 2, "maxLength": 3}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"t": "😀😀😀"}, "expect": {"result": {"t": "😀😀😀"}}},
+        {"run": "f", "command": "go", "input": {"t": "😀"}, "expect": {"error": ["\"t\"", "at least 2"]}},
+        {"run": "f", "command": "go", "input": {"t": "😀😀😀😀"}, "expect": {"error": ["at most 3"]}}
+      ]
+    },
+    {
+      "name": "a pattern is JavaScript's: $ is only the very end, \\d is ASCII, and it may match anywhere",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"code": {"type": "string", "pattern": "^\\d{2}$"}, "part": {"type": "string", "pattern": "b"}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"code": "12", "part": "abc"}, "expect": {"result": {"code": "12", "part": "abc"}}},
+        {"run": "f", "command": "go", "input": {"code": "12\n"}, "expect": {"error": ["code", "match"]}},
+        {"run": "f", "command": "go", "input": {"code": "١٢"}, "expect": {"error": ["code"]}},
+        {"run": "f", "command": "go", "input": {"part": "x"}, "expect": {"error": ["part"]}}
+      ]
+    },
+    {
+      "name": "lists keep to their length, their items and no repeats",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"l": {"type": "array", "items": {}, "minItems": 1, "maxItems": 2}, "u": {"type": "array", "items": {}, "uniqueItems": true}, "p": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "number"}], "items": false}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"l": [1], "u": [1, "1", true, {"a": 1}], "p": ["a", 1]}, "expect": {"result": {"l": [1], "u": [1, "1", true, {"a": 1}], "p": ["a", 1]}}},
+        {"run": "f", "command": "go", "input": {"l": []}, "expect": {"error": ["\"l\"", "at least 1"]}},
+        {"run": "f", "command": "go", "input": {"l": [1, 2, 3]}, "expect": {"error": ["at most 2"]}},
+        {"run": "f", "command": "go", "input": {"u": [{"a": 1, "b": 2}, {"b": 2, "a": 1}]}, "expect": {"error": ["\"u\"", "repeated"]}},
+        {"run": "f", "command": "go", "input": {"p": [1]}, "expect": {"error": ["p[0]"]}},
+        {"run": "f", "command": "go", "input": {"p": ["a", 1, 2]}, "expect": {"error": ["p[2]"]}}
+      ]
+    },
+    {
+      "name": "propertyNames limits the names in an object",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"m": {"type": "object", "propertyNames": {"enum": ["x", "y"]}, "additionalProperties": {"type": "number"}}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"m": {"x": 1}}, "expect": {"result": {"m": {"x": 1}}}},
+        {"run": "f", "command": "go", "input": {"m": {"z": 1}}, "expect": {"error": ["m.z", "\"x\""]}}
+      ]
+    },
+    {
+      "name": "anyOf takes any of its forms, oneOf exactly one, and allOf every one",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"any": {"anyOf": [{"type": "integer", "minimum": 5}, {"type": "null"}]}, "one": {"oneOf": [{"type": "number"}, {"type": "integer"}]}, "all": {"allOf": [{"type": "string"}, {"maxLength": 2}]}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"any": null, "one": 1.5, "all": "ab"}, "expect": {"result": {"any": null, "one": 1.5, "all": "ab"}}},
+        {"run": "f", "command": "go", "input": {"any": 5}, "expect": {"result": {"any": 5}}},
+        {"run": "f", "command": "go", "input": {"any": 4}, "expect": {"error": ["\"any\""]}},
+        {"run": "f", "command": "go", "input": {"one": 1}, "expect": {"error": ["\"one\"", "only one"]}},
+        {"run": "f", "command": "go", "input": {"one": "a"}, "expect": {"error": ["\"one\""]}},
+        {"run": "f", "command": "go", "input": {"all": "abc"}, "expect": {"error": ["\"all\"", "at most 2"]}}
+      ]
+    },
+    {
+      "name": "a union of objects as the whole input takes each one's fields, and no others",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"oneOf": [{"type": "object", "properties": {"kind": {"const": "a"}}, "required": ["kind"]}, {"type": "object", "properties": {"kind": {"const": "b"}, "n": {"type": "number"}}, "required": ["kind", "n"]}]}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"kind": "a"}, "expect": {"result": {"kind": "a"}}},
+        {"run": "f", "command": "go", "input": {"kind": "b", "n": 1}, "expect": {"result": {"kind": "b", "n": 1}}},
+        {"run": "f", "command": "go", "input": {"kind": "b"}, "expect": {"error": ["input"]}},
+        {"run": "f", "command": "go", "input": {"kind": "a", "m": 1}, "expect": {"error": ["unknown field", "\"m\"", "kind, n"]}}
+      ]
+    },
+    {
+      "name": "a $ref to the schema's own $defs is followed, and may contain itself",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"tree": {"$ref": "#/$defs/Node"}}, "required": ["tree"], "$defs": {"Node": {"type": "object", "properties": {"name": {"type": "string"}, "kids": {"type": "array", "items": {"$ref": "#/$defs/Node"}}}, "required": ["name"]}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"tree": {"name": "a", "kids": [{"name": "b", "kids": []}]}}, "expect": {"result": {"tree": {"name": "a", "kids": [{"name": "b", "kids": []}]}}}},
+        {"run": "f", "command": "go", "input": {"tree": {"name": "a", "kids": [{"name": "b", "kids": [{"name": 1}]}]}}, "expect": {"error": ["tree.kids[0].kids[0].name", "string"]}}
+      ]
+    },
+    {
+      "name": "a check that would nest without end, or take too long, is refused",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"$ref": "#/$defs/Loop"}, "tree": {"$ref": "#/$defs/Slow"}}, "$defs": {"Loop": {"$ref": "#/$defs/Loop"}, "Slow": {"anyOf": [{"allOf": [{"type": "object", "properties": {"k": {"$ref": "#/$defs/Slow"}}}, {"required": ["x"]}]}, {"allOf": [{"type": "object", "properties": {"k": {"$ref": "#/$defs/Slow"}}}, {"required": ["y"]}]}]}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), deep: () => { let tree = {}; for (let i = 0; i < 20; i++) tree = { k: tree }; return graft.tags.add({ tree }); } };"},
+        {"run": "f", "command": "go", "input": {"a": 1}, "expect": {"error": ["too deeply"]}},
+        {"run": "f", "command": "deep", "expect": {"error": ["too big"]}}
+      ]
+    },
+    {
+      "name": "several problems are named in one sentence, up to three",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}, "maxItems": 3}, "color": {"enum": ["red", "blue"]}, "count": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["tags"]}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"tags": [{"name": 1}, {"name": 2}], "color": "x"}, "expect": {"error": ["tags[0].name", "tags[1].name", "color"]}},
+        {"run": "f", "command": "go", "input": {"tags": [{"name": 1}, {"name": 2}, {"name": 3}], "color": "x"}, "expect": {"error": ["tags[2].name", "and more"], "errorExcludes": ["color"]}}
+      ]
+    },
+    {
+      "name": "descriptions, formats, defaults and x- keywords change nothing",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"when": {"type": "string", "format": "date-time", "description": "When.", "default": "now", "examples": ["x"], "title": "When", "deprecated": true, "readOnly": true, "x-ui": {"a": 1}}}, "title": "Tags", "$schema": "https://json-schema.org/draft/2020-12/schema"}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"when": "not a date"}, "expect": {"result": {"when": "not a date"}}},
+        {"run": "f", "command": "go", "input": {}, "expect": {"result": {}}}
+      ]
+    },
+    {
+      "name": "prototype keys are refused before the schema is looked at",
+      "spec": "6.6",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {}}, "additionalProperties": true}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "raw", "input": {"text": "{\"a\":{\"constructor\":1}}"}, "expect": {"error": ["constructor", "not allowed"]}},
+        {"run": "f", "command": "raw", "input": {"text": "{nope"}, "expect": {"error": ["JSON"]}}
+      ]
+    },
+    {
+      "name": "the approval shown is the input as it was sent, and only input that fits asks for one",
+      "spec": "6, Approval",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "destructive", "input": {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}, "maxItems": 3}, "color": {"enum": ["red", "blue"]}, "count": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["tags"]}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"tags": [1]}, "expect": {"error": ["tags[0]", "object"], "errorExcludes": ["approval"]}},
+        {"approvals": "u", "expect": {"result": []}},
+        {"run": "f", "command": "go", "input": {"tags": [{"name": "a", "extra": 1}]}, "expect": {"error": ["waiting for approval"]}},
+        {"approvals": "u", "expect": {"resultMatches": [{"capability": "tags.add", "input": {"tags": [{"name": "a", "extra": 1}]}}]}},
+        {"approve": "#1"},
+        {"run": "f", "command": "go", "input": {"tags": [{"extra": 1, "name": "a"}]}, "expect": {"result": {"tags": [{"extra": 1, "name": "a"}]}}}
+      ]
+    },
+    {
+      "name": "a keyword the host can't check is refused when the surface is made",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"not": {"type": "string"}}}}, "behavior": {"echo": true}}}},
+      "surfaceError": ["tags.add", "not", "properties.a"]
+    },
+    {
+      "name": "so is one inside $defs, a union or a list",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"type": "array", "items": {"anyOf": [{"$ref": "#/$defs/A"}]}}}, "$defs": {"A": {"if": {}, "then": false}}}, "behavior": {"echo": true}}}},
+      "surfaceError": ["tags.add", "if"]
+    },
+    {
+      "name": "a keyword with a value it can't have is refused",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"type": "strng"}}}, "behavior": {"echo": true}}}},
+      "surfaceError": ["tags.add", "type", "strng"]
+    },
+    {
+      "name": "a pattern that isn't a regular expression is refused",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"pattern": "("}}}, "behavior": {"echo": true}}}},
+      "surfaceError": ["tags.add", "pattern"]
+    },
+    {
+      "name": "a $ref to somewhere else is refused",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"$ref": "https://example.com/a.json"}}}, "behavior": {"echo": true}}}},
+      "surfaceError": ["tags.add", "$ref", "$defs"]
+    },
+    {
+      "name": "a $ref to nothing is refused",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"$ref": "#/$defs/Nope"}}}, "behavior": {"echo": true}}}},
+      "surfaceError": ["tags.add", "$ref", "Nope"]
+    },
+    {
+      "name": "a schema of something other than an object is refused",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "array", "items": {"type": "string"}}, "behavior": {"echo": true}}}},
+      "surfaceError": ["tags.add", "object"]
+    },
+    {
+      "name": "a prototype key among a schema's fields is refused",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"constructor": {"type": "string"}}}, "behavior": {"echo": true}}}},
+      "surfaceError": ["tags.add", "constructor", "not allowed"]
+    },
+    {
+      "name": "the contract has the JSON Schema itself, without $schema, and flat shapes as before",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"$schema": "https://json-schema.org/draft/2020-12/schema", "type": "object", "properties": {"tags": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}, "maxItems": 3}, "color": {"enum": ["red", "blue"]}, "count": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["tags"]}, "behavior": {"echo": true}}, "tags.list": {"scope": "tags", "input": {"q": "string?"}, "behavior": {"return": []}}}},
+      "steps": [
+        {"contract": true, "expect": {"resultMatches": {"capabilities": [{"name": "tags.add", "input": {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}, "maxItems": 3}, "color": {"enum": ["red", "blue"]}, "count": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["tags"]}}, {"name": "tags.list", "input": {"q": "string?"}}]}}},
+        {"contract": true},
+        {"describe": {"excludes": ["$schema"]}}
+      ]
+    },
+    {
+      "name": "GRAFT.md gives a schema's fields, their limits and what they mean, safely inside its table",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"text": {"type": "string", "minLength": 1, "description": "Words | to\nfind."}, "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20}, "kind": {"enum": ["a", "b"]}}, "required": ["text"]}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"describe": {"includes": ["text: string", "limit?: integer", "\"a\" \\| \"b\"", "1 to 100", "20", "Words \\| to find"], "excludes": ["Words | to"]}}
+      ]
+    },
+    {
+      "name": "a schema too big for the table is described after it",
+      "spec": "2",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"field0": {"type": "string", "maxLength": 10}, "field1": {"type": "string", "maxLength": 11}, "field2": {"type": "string", "maxLength": 12}, "field3": {"type": "string", "maxLength": 13}, "field4": {"type": "string", "maxLength": 14}, "field5": {"type": "string", "maxLength": 15}, "field6": {"type": "string", "maxLength": 16}, "field7": {"type": "string", "maxLength": 17}, "field8": {"type": "string", "maxLength": 18}, "field9": {"type": "string", "maxLength": 19}, "field10": {"type": "string", "maxLength": 20}, "field11": {"type": "string", "maxLength": 21}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"describe": {"includes": ["below this table", "field0?: string", "`field11`: at most 21 characters"]}}
+      ]
+    },
+    {
+      "name": "graft try checks --call's input against the schema",
+      "spec": "10",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"tags": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string", "minLength": 1}}, "required": ["name"]}, "maxItems": 3}, "color": {"enum": ["red", "blue"]}, "count": {"type": "integer", "minimum": 1, "maximum": 10}}, "required": ["tags"]}, "behavior": {"echo": true}}}, "devMode": {"user": "ana"}},
+      "steps": [
+        {"try": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };", "args": ["--call", "tags.add", "{\"tags\":[{\"name\":1}]}"], "expect": {"resultMatches": {"ok": false}}},
+        {"try": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };", "args": ["--call", "tags.add", "{\"tags\":[]}"], "expect": {"resultMatches": {"ok": true}}}
+      ]
+    },
+    {
+      "name": "after a breaking version, a flat shape made into a schema that takes the same still fits",
+      "spec": "12, Versions",
+      "surface": {"version": "1.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"title": "string", "n": "number?", "l": "array?"}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"restart": {"version": "2.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"title": {"type": "string"}, "n": {"type": ["number", "null"]}, "l": {"type": "array", "items": {"type": "string"}}, "new": {}}, "required": ["title"]}, "behavior": {"echo": true}}}}},
+        {"restore": true, "expect": {"resultMatches": [{"feature": "f", "ok": true}]}}
+      ]
+    },
+    {
+      "name": "a schema made into a flat shape that takes the same still fits",
+      "spec": "12, Versions",
+      "surface": {"version": "1.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"title": {"$ref": "#/$defs/T"}, "n": {"type": "integer"}}, "required": ["title"], "$defs": {"T": {"type": "string"}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"restart": {"version": "2.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"title": "string", "n": "number?"}, "behavior": {"echo": true}}}}},
+        {"restore": true, "expect": {"resultMatches": [{"feature": "f", "ok": true}]}}
+      ]
+    },
+    {
+      "name": "a schema's field that is gone breaks a feature",
+      "spec": "12, Versions",
+      "surface": {"version": "1.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"restart": {"version": "2.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"type": "string"}}}, "behavior": {"echo": true}}}}},
+        {"restore": true, "expect": {"restoreErrors": {"f": ["\"b\" is gone", "graft migrate"]}}}
+      ]
+    },
+    {
+      "name": "a schema's field that takes fewer types breaks it",
+      "spec": "12, Versions",
+      "surface": {"version": "1.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"type": ["string", "null"]}, "n": {"type": "number"}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"restart": {"version": "2.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"type": "string"}, "n": {"type": "integer"}}}, "behavior": {"echo": true}}}}},
+        {"restore": true, "expect": {"restoreErrors": {"f": ["\"a\" was a string or null", "\"n\" was a number"]}}}
+      ]
+    },
+    {
+      "name": "a schema's new required field breaks it, and one that became required",
+      "spec": "12, Versions",
+      "surface": {"version": "1.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"type": "string"}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"restart": {"version": "2.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}}, "required": ["a", "b"]}, "behavior": {"echo": true}}}}},
+        {"restore": true, "expect": {"restoreErrors": {"f": ["\"a\" is now required", "\"b\" is new and required"]}}}
+      ]
+    },
+    {
+      "name": "a schema that took other fields and stops breaks it",
+      "spec": "12, Versions",
+      "surface": {"version": "1.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {}}, "additionalProperties": true}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"restart": {"version": "2.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"a": {}}}, "behavior": {"echo": true}}}}},
+        {"restore": true, "expect": {"restoreErrors": {"f": ["no other fields"]}}}
+      ]
+    },
+    {
+      "name": "a change deeper inside a schema still fits",
+      "spec": "12, Versions",
+      "surface": {"version": "1.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"t": {"type": "object", "properties": {"a": {"type": "string"}}}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"restart": {"version": "2.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"t": {"type": "object", "properties": {"b": {"type": "string"}}, "required": ["b"]}}}, "behavior": {"echo": true}}}}},
+        {"restore": true, "expect": {"resultMatches": [{"feature": "f", "ok": true}]}}
+      ]
+    },
+    {
+      "name": "the migration brief shows a deeper change as changed, and still fitting",
+      "spec": "12, Versions",
+      "surface": {"version": "1.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"t": {"type": "object", "properties": {"a": {"type": "string"}}}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"release": true},
+        {"restart": {"version": "2.0.0", "capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"t": {"type": "object", "properties": {"b": {"type": "integer"}}, "required": ["b"]}}}, "behavior": {"echo": true}}}}},
+        {"migrate": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };", "includes": ["{ a?: string }", "{ b: integer }", "still fits"], "expect": {"resultMatches": {"fits": true, "problems": [], "changed": ["`tags.add` changed"]}}}
+      ]
+    }
+  ]
+}

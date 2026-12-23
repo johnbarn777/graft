@@ -1,10 +1,13 @@
+import { renderShape } from "./shape.js";
+import { isSchema, renderBelow, renderCell, SCHEMA_NOTE, summaryOf } from "./schema-text.js";
+
 /** The first one a new feature should use: one that isn't deprecated, if there is any. */
 export const current = (list) => list.find((x) => !x.deprecated) ?? list[0];
 
 const note = (x) => (x.deprecated ? ` **Deprecated:** ${x.deprecated}` : "");
 
 /** Render a surface's contract as GRAFT.md: the whole API, for people and coding agents. */
-export function renderGuide(contract, renderShape, extend = null) {
+export function renderGuide(contract, extend = null) {
   const extending = extend?.name ?? null;
   const appCapabilities = extend?.capabilities ?? [];
   const appNetwork = extend?.network ?? [];
@@ -13,7 +16,7 @@ export function renderGuide(contract, renderShape, extend = null) {
   const example = current(capabilities);
   const exampleEvent = current(events.filter((e) => !e.name.startsWith("every.")));
   const anyDeprecated = [...capabilities, ...events, ...before].some((x) => x.deprecated);
-  const exampleCall = example ? `await graft.${example.name}(${Object.keys(example.input).length ? "{ /* … */ }" : ""})` : "null";
+  const exampleCall = example ? `await graft.${example.name}(${Object.keys(summaryOf(example.input)).length ? "{ /* … */ }" : ""})` : "null";
   const exampleScopes = example ? [example.scope] : [];
   const hostEvents = events.filter((e) => !e.name.startsWith("every."));
   const timeEvents = events.filter((e) => e.name.startsWith("every."));
@@ -73,10 +76,10 @@ export const on = {${exampleEvent ? `\n  "${exampleEvent.name}": async (payload)
 
 | Call | What it does | Input | Scope |
 | --- | --- | --- | --- |
-${capabilities.map((c) => `| \`graft.${c.name}\` | ${c.does}${note(c)}${c.approval ? " **Needs the user's approval each time.**" : ""} | ${renderShape(c.input)} | \`${c.scope}\` |`).join("\n") || "| — | This surface has no capabilities yet. | | |"}
+${capabilities.map((c) => `| \`graft.${c.name}\` | ${c.does}${note(c)}${c.approval ? " **Needs the user's approval each time.**" : ""} | ${renderCell(c.input)} | \`${c.scope}\` |`).join("\n") || "| — | This surface has no capabilities yet. | | |"}
 
-Input types: \`string\`, \`number\`, \`boolean\`, \`object\`, \`array\`, \`any\`. A \`?\` marks an optional field. Unknown fields are rejected.
-${approved.length ? `
+Input types: \`string\`, \`number\`, \`boolean\`, \`object\`, \`array\`, \`any\`. A \`?\` marks an optional field. Unknown fields are rejected.${capabilities.some((c) => isSchema(c.input)) ? SCHEMA_NOTE : ""}
+${renderBelow(capabilities, "graft.")}${approved.length ? `
 **Approval:** ${approved.map((c) => `\`graft.${c.name}\``).join(", ")} ${approved.length > 1 ? "need" : "needs"} the user's yes for each call. A call doesn't wait for it: the first one throws an error containing "waiting for approval", and nothing happens. The user is shown the call and its input. Let that error end your command, so the user sees it; if you catch it to undo an earlier step, throw it again. Once they approve, the same call with exactly the same input goes through, once: run the same command with the same input again. A call from an event handler asks too, but the handler isn't run again, so its yes is used only when a command makes the same call. If they say no, the call throws an error containing "said no": don't make that call again.
 ` : ""}
 ## Built-ins
@@ -107,8 +110,8 @@ ${appNetwork.length ? `Features in ${extending} may use these network domains, g
 
 | Capability | Does | Scope | Effect | Input |
 | --- | --- | --- | --- | --- |
-${appCapabilities.map((c) => `| \`${c.name}\` | ${c.does}${note(c)} | \`${c.scope}\` | ${c.effect} | ${renderShape(c.input)} |`).join("\n")}
-` : ""}${contract.devMode ? `
+${appCapabilities.map((c) => `| \`${c.name}\` | ${c.does}${note(c)} | \`${c.scope}\` | ${c.effect} | ${renderCell(c.input)} |`).join("\n")}
+${renderBelow(appCapabilities)}` : ""}${contract.devMode ? `
 ## Trying a feature
 
 ${extending ? `${extending} has a developer mode, and \`graft try --extensions\` tries extensions in it: it installs yours on Graft's surface over a fresh copy of ${extending} with sample data, as ${extending}'s owner, runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand the extension over.` : `${name} has a developer mode: \`graft try\` installs your feature on a fresh copy of ${name} with sample data, runs the steps you give it, and shows what happened. Nothing there touches anyone's real data. Try every change before you hand the feature over.`}

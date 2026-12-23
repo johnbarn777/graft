@@ -1,5 +1,6 @@
 // A host app under strict settings: what must compile, and (after @ts-expect-error) what must not.
 // test/types.test.js compiles it as an app that depends on graft-sdk would. It never runs.
+import { z } from "zod";
 import { surface, endpoint, serve, SPEC, type Store, type Surface, type InputOf } from "graft-sdk";
 
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -46,6 +47,43 @@ export const notes = surface({
   authenticate: (headers) => headers.authorization?.slice(7),
 });
 
+const idSchema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] } as const;
+
+// Every kind of input in one surface: each run gets its own type.
+export const mixed = surface({
+  name: "Mixed",
+  capabilities: {
+    "x.flat": { does: "Flat.", input: { id: "string", n: "number?" }, run: ({ id, n }) => { same<typeof id, string>(); same<typeof n, number | undefined>(); } },
+    "x.zod": {
+      does: "zod, with a default, a transform and a date.",
+      input: z.object({ text: z.string(), limit: z.number().default(5), at: z.coerce.date().optional(), size: z.string().transform((s) => s.length), tags: z.array(z.object({ name: z.string() })) }),
+      run: async ({ text, limit, at, size, tags }, who) => {
+        same<typeof text, string>();
+        same<typeof limit, number>();
+        same<typeof at, Date | undefined>();
+        same<typeof size, number>();
+        same<typeof tags, { name: string }[]>();
+        same<typeof who.user, string>();
+      },
+    },
+    "x.union": {
+      does: "A union.",
+      input: z.discriminatedUnion("type", [z.object({ type: z.literal("a"), n: z.number() }), z.object({ type: z.literal("b") })]),
+      run: (input) => (input.type === "a" ? input.n : null),
+    },
+    "x.json": { does: "JSON Schema.", input: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false }, run: (input) => { same<typeof input, Record<string, unknown>>(); } },
+    "x.const": { does: "As const.", input: idSchema, run: (input) => { same<typeof input, Record<string, unknown>>(); } },
+    "x.named": { does: "A flat shape with fields named like keywords.", input: { type: "string", properties: "array" }, run: ({ type, properties }) => { same<typeof type, string>(); same<typeof properties, unknown[]>(); } },
+    "x.none": { does: "No input.", run: () => 1 },
+    "x.typo": {
+      does: "Reads a field zod doesn't have.",
+      input: z.object({ id: z.string() }),
+      // @ts-expect-error: "ID" isn't a field
+      run: ({ ID }) => ID,
+    },
+  },
+});
+
 function sample(): Surface {
   return surface({ name: "Notes" });
 }
@@ -54,6 +92,8 @@ function sample(): Surface {
 surface({});
 // @ts-expect-error: not a field type
 surface({ name: "x", capabilities: { a: { does: "A.", input: { n: "int" }, run: () => 1 } } });
+// @ts-expect-error: the schema isn't an object's
+surface({ name: "x", capabilities: { a: { does: "A.", input: { type: "array", items: {} }, run: () => 1 } } });
 // @ts-expect-error: no run
 surface({ name: "x", capabilities: { a: { does: "A." } } });
 // @ts-expect-error: an option that doesn't exist

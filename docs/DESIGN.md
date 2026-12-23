@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 426 tests, 350 of them conformance cases; 298 of those cases also pass in a browser page and a web worker |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 350 of 350; `python -m unittest discover -s python/tests`: 46 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 474 tests, 389 of them conformance cases; 337 of those cases also pass in a browser page and a web worker |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 389 of 389; `python -m unittest discover -s python/tests`: 49 tests |
 | Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
-| Conformance suite | 350 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 350, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 282 of 282 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 389 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 389, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 328 of 328 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check; two features moved across a breaking surface version by fresh agents, from `graft migrate`'s brief; one feature built, approved and run on a served budget by an agent with only a URL and a token (#8598) | `node examples/actual-budget/verify.js`: 25 of 25 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Four independent reviews, the last of `graft serve` after its builder's own (5 findings fixed, phase 9b): `graft serve`'s found 5 real ones and no sign-in bypass (see 9b), v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -64,7 +64,9 @@ Commits so far, oldest first:
 - the core in a browser and a web worker, and packages with only what a host
   needs (phase 10a);
 - several processes on one store: `swap`, a check before every run, saved
-  approvals (phase 10b, first part).
+  approvals (phase 10b, first part);
+- TypeScript types for the public API (phase 10b);
+- `input` takes a JSON Schema, a zod schema or a Pydantic model (phase 10b).
 
 ## 2. Code map
 
@@ -80,7 +82,9 @@ src/
   surface.js     Surface (install, emit, tick, call checks, audit) and Feature (run, giveBack, uninstall)
   sandbox.js     one QuickJS WebAssembly instance per feature; the JSON bridge; limits and kill
   builtins.js    time.now, storage.*, net.fetch, secret checks and redaction, scheduled-event clock, limiter
-  shape.js       input shape checks; forbidden prototype keys; command declarations
+  shape.js       flat input shape checks; forbidden prototype keys; command declarations
+  schema.js      a capability's input as its host wrote it: the JSON Schema validator, and zod's schemas through Standard Schema
+  schema-text.js a JSON Schema's fields for the version checks, and its text for GRAFT.md
   describe.js    renders GRAFT.md, the agent contract
   devmode.js     graft try: opens the host's devMode, parses steps, runs them, builds and prints the report
   versions.js    what a feature uses of a contract, whether it still fits a newer one, and the graft migrate brief
@@ -99,7 +103,7 @@ python/
   graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
   graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
   graft/_surface.py      Surface and Feature, line for line with surface.js
-  graft/_builtins.py, _shape.py, _describe.py, _devmode.py, _mcp.py, _extensions.py, _versions.py,
+  graft/_builtins.py, _shape.py, _schema.py, _schema_text.py, _describe.py, _devmode.py, _mcp.py, _extensions.py, _versions.py,
          _serve.py, _request.py, _devworker.py, _hostfile.py   as in src/
   graft/__main__.py      python -m graft: as bin/graft.js, finding graft.dev.py
   conformance_runner.py  the Python runner over conformance/cases
@@ -144,7 +148,7 @@ Every capability call follows the same path:
    - it's in the feature's `needs`;
    - its scope was granted, and the policy still allows it;
    - the input is valid JSON with no prototype keys;
-   - the input matches the declared shape.
+   - the input fits the declared shape or schema.
 4. The capability runs.
 5. The result is serialized to JSON **inside the audited call**.
 6. The audit entry is written.
@@ -909,11 +913,23 @@ measured how easy. Everything so far was proven with us as the host.
      type from `input`; what features send back is `unknown` until the host
      checks it. `test/types.test.js` compiles a strict app and checks the
      types against what the code takes and really returns. The app also
-     compiles with TypeScript 5.0, 5.4, 5.9 and 6. A CommonJS app needs
+     compiles with TypeScript 5.4, 5.9 and 6. With 5.0 Graft's types do too,
+     but zod 4.6's own don't. A CommonJS app needs
      `module: nodenext` and TypeScript 5.8, or `import()`. TypeScript is now
      a dev dependency; the package itself still has one dependency.
-   - **Schemas a host already has.** `input` also takes a zod schema or JSON
-     Schema, so nothing is written twice.
+   - **Schemas a host already has. Done (2026-12-22).** `input` also takes a
+     JSON Schema (both SDKs), a zod schema (Node) or a Pydantic model class
+     (Python). Graft depends on neither library. Design below. 39 new cases
+     and 46 new mutations. In a one-off check, the validator agreed with ajv
+     on 31,000 made-up inputs, and both SDKs gave the same answers and text.
+     Karakeep's real schemas for creating and updating a bookmark open
+     unchanged. A one-off check with Pydantic 2.14 passed too; the tests use a
+     stand-in class. *Not checked:* zod's date handling beyond 4.2.0 and 4.6.7.
+     *Left open:* a bare `z.date()` with no other choice is refused, so
+     Karakeep's schema for listing bookmarks needs one change; fields unknown
+     to a schema are refused only at the top level, so zod still drops
+     misspelled ones deeper inside; a hook's `changes`, commands' inputs and
+     MCP's tool schemas are still flat.
    - **A host guide** that is enough for an agent to open a surface alone, as
      GRAFT.md is for writing a feature.
 3. **10c. Karakeep, opened by a fresh agent** in a local clone, with only the
@@ -964,6 +980,30 @@ store is the truth; what a process has loaded is a copy it checks.
    Nothing is published, so this is the cheapest time to change them.
 7. **Still per process:** the audit log, a feature's logs and run counts, and
    the limits on requests at once.
+
+##### 10b design: schemas a host already has
+
+1. **Three ways to write `input`:** a flat shape, a JSON Schema, or the host's
+   own schema object. The contract carries JSON Schema for the last two.
+2. **Graft checks JSON Schema itself,** with one small validator per SDK and no
+   dependency. A keyword it doesn't know is refused when the surface is made.
+   *Rejected:* ignoring it, as the JSON Schema spec allows: the host would think a rule
+   holds that doesn't.
+3. **A schema object checks itself,** so refinements, defaults and conversions
+   work, and `run` gets the result. Approvals and everything saved use the raw
+   JSON.
+4. **The JSON Schema comes from `~standard.jsonSchema.input`,** which zod has
+   from 4.2.0. zod 4.0 and 4.1 and `zod/mini` don't have it; the error gives
+   the line that works there.
+5. **zod's dates.** zod refuses to describe `z.date()`. Graft passes it options
+   (`unrepresentable`, `override`) through the same call, so a coerced date
+   reads as a string and `z.date()` drops out of a union. A field left with
+   nothing is refused at `surface()`, naming it, since every call that used it
+   would fail.
+6. **Unknown top-level fields are refused** even where the schema would allow
+   or drop them, because agents misspell fields.
+7. **Versions compare top-level fields by type.** An install saves only those,
+   so a big schema doesn't make each run's store check slower.
 
 #### Phase 11: UI slots
 

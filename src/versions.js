@@ -4,6 +4,7 @@ import { isCovered } from "./builtins.js";
 import { Sandbox } from "./sandbox.js";
 import { sha256 } from "./sha256.js";
 import { renderShape } from "./shape.js";
+import { renderInput, summaryOf } from "./schema-text.js";
 
 const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
 
@@ -27,23 +28,30 @@ function compareVersions(a, b) {
 const byName = (list = []) => new Map(list.map((x) => [x.name, x]));
 const hooksOf = (on) => on.filter((e) => e.startsWith("before.")).map((e) => e.slice(7));
 
-/** What a feature uses of a contract, as its install keeps it: each need's scope and input, each hook's scope and changes. */
+/** What a feature uses of a contract, as its install keeps it: each need's scope and input fields, each hook's scope and changes. */
 export function usesOf(contract, shape) {
   const caps = byName(contract.capabilities);
   const hooks = byName(contract.before);
   const pick = (names, from, fields) => Object.fromEntries(names.filter((n) => from.has(n)).map((n) => [n, Object.fromEntries(fields.map((f) => [f, from.get(n)[f]]))]));
-  return { capabilities: pick(shape.needs, caps, ["scope", "input"]), before: pick(hooksOf(shape.on), hooks, ["scope", "changes"]) };
+  const capabilities = pick(shape.needs, caps, ["scope", "input"]);
+  for (const used of Object.values(capabilities)) used.input = summaryOf(used.input);
+  return { capabilities, before: pick(hooksOf(shape.on), hooks, ["scope", "changes"]) };
 }
 
-const typeOf = (spec) => spec.replace(/\?$/, "");
+const typesOf = (spec) => spec.replace(/\?$/, "").split("|");
+const inWords = (types) => types.map((t) => (t === "null" ? t : t === "" ? "nothing" : `${/^[aio]/.test(t) ? "an" : "a"} ${t}`)).join(" or ");
+const takes = (types, t) => types.includes("any") || types.includes(t) || (t === "integer" && types.includes("number"));
 
 /** What an object that fit the shape `was` may break in the shape `now`, in words. `answers` fields are all optional. */
 function narrowed(was, now, answers = false) {
   const found = [];
+  const open = Object.hasOwn(now ?? {}, "*");
   for (const [key, spec] of Object.entries(was ?? {})) {
     const next = Object.hasOwn(now ?? {}, key) ? now[key] : null;
-    if (next === null) found.push(`"${key}" is gone`);
-    else if (typeOf(next) !== typeOf(spec) && typeOf(next) !== "any") found.push(`"${key}" was a ${typeOf(spec)} and is now a ${typeOf(next)}`);
+    if (next === null) {
+      if (key === "*") found.push("it takes no other fields now");
+      else if (!open) found.push(`"${key}" is gone`);
+    } else if (!typesOf(spec).every((t) => takes(typesOf(next), t))) found.push(`"${key}" was ${inWords(typesOf(spec))} and is now ${inWords(typesOf(next))}`);
     else if (!answers && spec.endsWith("?") && !next.endsWith("?")) found.push(`"${key}" is now required`);
   }
   if (!answers) for (const [key, spec] of Object.entries(now ?? {})) if (!Object.hasOwn(was ?? {}, key) && !spec.endsWith("?")) found.push(`"${key}" is new and required`);
@@ -70,7 +78,7 @@ export function unfit(shape, uses, contract, granted = null) {
       found.push(`"${need}" is gone`);
       continue;
     }
-    if (was) for (const problem of narrowed(was.input, now.input)) found.push(`"${need}" takes different input: ${problem}`);
+    if (was) for (const problem of narrowed(was.input, summaryOf(now.input))) found.push(`"${need}" takes different input: ${problem}`);
     scopes(`"${need}"`, was, now);
   }
   for (const event of shape.on.filter((e) => !e.startsWith("before."))) if (!events.has(event)) found.push(`the event "${event}" is gone`);
@@ -129,7 +137,7 @@ const hashOf = (source) => `sha256:${sha256(source)}`;
 export const triedLine = (file, args) => ["graft try", file, ...args].map((a, i) => (i ? quote(a) : a)).join(" ");
 
 /** One capability, event or hook, described for the brief. */
-const describeCap = (c) => `${c.does} Takes ${renderShape(c.input).replace("—", "nothing")}; scope \`${c.scope}\`, effect ${c.effect}${c.approval ? ", needs the user's approval each time" : ""}.`;
+const describeCap = (c) => `${c.does} Takes ${renderInput(c.input).replace(/^—$/, "nothing")}; scope \`${c.scope}\`, effect ${c.effect}${c.approval ? ", needs the user's approval each time" : ""}.`;
 const describeHook = (h) => `${h.means} Can change ${h.changes ? renderShape(h.changes) : "nothing"}; scope \`${h.scope}\`.`;
 
 /** Does a deprecation note name `name`, as a whole: "Use graft.time.now." names time.now, not time.now.utc. */

@@ -67,6 +67,7 @@ graft.json match the Node host's.
 | `surface({ name, capabilities, canGrant, ... })` | `graft.surface(name=..., capabilities=..., can_grant=..., ...)` |
 | `await s.install(source, { user, grant, name, origin, limits })` | `await s.install(source, user=..., grant=..., name=..., origin=..., limits=...)` |
 | `feature.hash`, `feature.origin`; audit `featureHash` | `feature.hash`, `feature.origin`; audit `feature_hash` |
+| capability `input`: a flat shape, a JSON Schema, or a zod schema | `"input"`: a flat shape, a JSON Schema, or a Pydantic model class |
 | `await s.restore()`, `await s.sync(user)`, `await s.uninstall(id)` | the same |
 | capability `effect: "destructive"`, `approve: ["destructive"]` | `"effect": "destructive"`, `approve=["destructive"]` |
 | `await s.approvals(user)`, `await s.approve(id)`, `await s.deny(id)` | the same; fields in Python style (`feature_id`, `expires_at`) |
@@ -95,6 +96,10 @@ Python-specific choices:
   `graft.GraftError`, with a message that names the fix. Any capability
   exception other than `CapabilityError` or a bare `Exception` reaches the
   feature only as "internal error"; its traceback goes to the audit log.
+- **Models.** Pass a Pydantic model class as `"input"`, and `run` gets an
+  instance of it. Graft doesn't depend on Pydantic: any class with
+  `model_json_schema()` and `model_validate(value)` works, and an exception with
+  an `errors()` method says what's wrong with the input.
 - **Results** must be JSON-safe: dicts, lists, strings, numbers, booleans,
   None. A set, an arbitrary object, or NaN is an internal error.
 - **Time.** `now` returns a `datetime`. A naive one is the host's local time;

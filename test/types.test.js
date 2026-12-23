@@ -17,6 +17,7 @@ const app = await realpath(await mkdtemp(join(tmpdir(), "graft-types-")));
 after(() => rm(app, { recursive: true, force: true }));
 await mkdir(join(app, "node_modules"));
 await symlink(root, join(app, "node_modules/graft-sdk"));
+await symlink(join(root, "node_modules/zod"), join(app, "node_modules/zod"));
 await writeFile(join(app, "package.json"), '{ "type": "module" }');
 
 /** What tsc says about files in an app that depends on graft-sdk: "" when they compile. */
@@ -64,6 +65,7 @@ test("the types match what the code takes and returns", async () => {
     about: "About.",
     capabilities: {
       "t.read": { does: "Reads.", effect: "read", input: { id: "string?" }, deprecated: "Use t.other", run: () => 1 },
+      "t.find": { does: "Finds.", input: { type: "object", properties: { tags: { type: "array", items: { type: "string" } } }, required: ["tags"] }, run: () => 1 },
       "t.wipe": { does: "Wipes.", effect: "destructive", run: () => null },
     },
     events: { "t.saved": { means: "Saved.", deprecated: "Goes." }, "t.new": "New." },

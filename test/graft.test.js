@@ -158,8 +158,7 @@ test("review: revoking a scope takes effect on the next call", async () => {
 });
 
 test("review: prototype keys are rejected at any depth, and can't be capability names", async () => {
-  const { s } = app();
-  s.capabilities.echo.input = { text: "string", meta: "object?" };
+  const { s } = app({ capabilities: { echo: { does: "Echo input.", scope: "basic", input: { text: "string", meta: "object?" }, run: ({ text }) => text } } });
   const f = await s.install(
     feature(`export const needs = ["echo"]; export const commands = {
       top: () => __graft_call("echo", '{"text":"a","__proto__":{"admin":true}}'),

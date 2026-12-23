@@ -70,9 +70,10 @@ command or event handler (section 4); a host may set others per feature.
   `write`. **Approval** is `true` when each call needs the user's yes
   (section 6, Approval); `GRAFT.md` MUST mark those capabilities and say how
   to retry.
-- **Input:** an object that maps each field to one of `string`, `number`,
-  `boolean`, `object`, `array` or `any`. A `?` suffix marks a field optional.
-  Feature commands declare their input with the same shapes (section 3).
+- **Input:** a flat shape or a JSON Schema (below). A **flat shape** maps each
+  field to one of `string`, `number`, `boolean`, `object`, `array` or `any`. A
+  `?` suffix marks a field optional. Feature commands, and a before hook's
+  `changes`, take flat shapes only (sections 3 and 7).
 - **Dev mode:** `true` when the host has a developer mode (section 10).
   `GRAFT.md` MUST then say how to try a feature there.
 - **Version:** three numbers, like `1.4.0` (semver); anything else MUST be
@@ -83,6 +84,47 @@ command or event handler (section 4); a host may set others per feature.
   instead, and when it goes. Anything but a non-empty string MUST be refused.
   The contract carries it only where it's set, and `GRAFT.md` MUST mark it
   (section 12).
+
+### Inputs from a schema
+
+A capability's `input` may be a schema the host already has, so nothing is
+written twice. In the contract, `input` is then the JSON Schema (draft 2020-12)
+of what a feature sends, as plain JSON, without `$schema` and `$id`. An `input`
+is a schema when any of its values is an object or a list; a flat shape's
+values are all strings.
+
+- **JSON Schema** (every SDK). It MUST describe an object. The host checks:
+  `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`,
+  `propertyNames`, `items`, `prefixItems`, `minItems`, `maxItems`,
+  `uniqueItems`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
+  `multipleOf`, `minLength`, `maxLength`, `pattern`, `allOf`, `anyOf`, `oneOf`,
+  and `$ref` to the schema itself (`#`, `#/$defs/...`).
+  - `title`, `description`, `default`, `example`, `examples`, `format`,
+    `deprecated`, `readOnly`, `writeOnly`, `$comment`, `contentEncoding`,
+    `contentMediaType`, `discriminator` and `x-` keywords only describe. They
+    are never checked or filled in.
+  - Any other keyword, a value a keyword can't have, and a `$ref` to anything
+    else MUST be refused when the surface is made, naming the capability and
+    the keyword. Ignoring one would accept what the host meant to refuse.
+  - Lengths count characters (Unicode code points). `1.0` is an integer, and
+    `true` isn't `1`. A `pattern` is a JavaScript regular expression with the
+    `u` flag. The Python SDK translates it, and there `\s` is ASCII only.
+  - Nesting and work MUST be bounded, since the input is the feature's. The
+    SDKs stop at 100 levels and 500,000 checks. A slow `pattern` isn't covered
+    by that: it's the host's own.
+- **The host's own schema object** (each SDK's choice). In Node, a
+  [Standard Schema](https://standardschema.dev) that also gives its JSON
+  Schema, such as zod's from 4.2. In Python, a class with `model_json_schema`
+  and `model_validate`, such as a Pydantic model. Its own library checks the
+  input, so keywords aren't refused.
+  - A schema that can't give its JSON Schema MUST be refused when the surface
+    is made, naming the fix.
+  - With zod, a coerced date is described as a string with format `date-time`.
+    A choice in a union that JSON can't carry, such as `z.date()`, is left out.
+    A field with no other choice is refused when the surface is made. A field
+    whose input goes to the host's own function first is `any`.
+
+`GRAFT.md` MUST give each schema's fields, their limits and descriptions.
 
 `GRAFT.md` MUST contain the full contract, the sandbox rules (section 4) and a
 feature template. It is written for coding agents: it must be enough to write a
@@ -271,7 +313,13 @@ For every call the host MUST check, in order, and audit the outcome:
 6. The input parses as JSON. The keys `__proto__`, `constructor` and
    `prototype` are rejected at any depth.
    Numbers are JavaScript numbers (doubles), in every host language.
-7. The input matches the declared shape. Unknown fields are rejected.
+7. The input fits the declared shape or schema. Unknown fields are rejected.
+   With a schema, that means the top-level fields it doesn't name, unless it
+   sets `additionalProperties` to something other than `false`; deeper ones are
+   up to the schema. The message is one sentence that names each field by its
+   path (`tags[0].name`) and what's expected, for a few problems at most. If
+   the host's own schema object fails instead of answering, that is an internal
+   error.
 8. If the capability needs approval, an approval for this exact call exists
    (section 6, Approval).
 
@@ -281,6 +329,9 @@ Built-ins skip steps 3–5 and 8 (they need no `needs` entry or scope), except
 Then the host calls the capability with `(input, { user, feature, featureId })`,
 spelled in the host language's own style (`who.feature_id` in Python). The
 capability MUST apply the host's normal per-user authorization for `user`.
+With the host's own schema object, `input` is what that schema returns, with
+its defaults and conversions. Approvals show, save and compare the JSON the
+feature sent.
 
 **Errors.** Refusals from steps 1–7 and plain errors deliberately thrown by a
 capability reach the feature with their message. Any other error MUST reach the
@@ -932,10 +983,14 @@ parts differ are a breaking change, in either direction.
 ### What an install records
 
 Each install records the surface's `version` as `surfaceVersion`, and what
-the feature uses of the contract: the scope and input shape of each capability
+the feature uses of the contract: the scope and input fields of each capability
 in its `needs`, and the scope and `changes` of each before hook it handles.
 `surfaceVersion` shows on the installed feature, in `features.list`
 (section 11) and in every audit entry (section 6).
+
+A schema's top-level fields are recorded like a flat shape, by type only:
+`{ "due": "string|null?", "count": "integer" }`, with `"*": "any?"` if it takes
+other fields too.
 
 ### Deprecations
 
@@ -958,7 +1013,10 @@ before section 5's own checks:
 - each capability, event, before hook, network domain and secret it uses
   still exists;
 - each capability takes any input that fit the recorded shape: no field gone,
-  none of another type (`any` takes every type), none newly required;
+  none of another type (`any` takes every type, and `number` takes `integer`),
+  none newly required. A flat shape and a schema compare the same way. Only
+  top-level fields and their types count: a narrower limit, a shorter `enum` or
+  a change deeper inside still fits, and the migration brief shows it;
 - each before hook still lets it change every field it could, with the same
   type;
 - each scope is the recorded one, or one the install was already granted.
@@ -1210,6 +1268,9 @@ starts from GRAFT.md alone has built an Actual feature on each.
   an uninstall or an answer in one process holds in the others, and scheduled
   events fire once (section 5, Several processes). Approvals are saved, so
   listing and answering them became asynchronous.
+- **Inputs from a schema:** a capability's `input` may be a JSON Schema, or a
+  schema object the host already has, such as zod's or a Pydantic model
+  (section 2, Inputs from a schema). The contract then carries the JSON Schema.
 - **Which code ran:** each install records `hash` (SHA-256 of the source) and
   an optional `origin`, and every audit entry carries `featureHash`
   (section 5).

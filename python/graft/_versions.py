@@ -10,6 +10,7 @@ import re
 
 from ._builtins import is_covered
 from ._sandbox import Sandbox
+from ._schema_text import render_input, summary_of
 from ._shape import render_shape
 
 _SEMVER = re.compile(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?", re.ASCII)
@@ -42,19 +43,31 @@ def _hooks_of(on) -> list[str]:
 
 
 def uses_of(contract: dict, shape: dict) -> dict:
-    """What a feature uses of a contract, as its install keeps it: each need's scope and input, each hook's scope and
-    changes."""
+    """What a feature uses of a contract, as its install keeps it: each need's scope and input fields, each hook's
+    scope and changes."""
     caps, hooks = _by_name(contract["capabilities"]), _by_name(contract["before"])
 
     def pick(names, source, fields):
         return {n: {f: source[n][f] for f in fields} for n in names if n in source}
 
-    return {"capabilities": pick(shape["needs"], caps, ("scope", "input")),
+    capabilities = pick(shape["needs"], caps, ("scope", "input"))
+    for used in capabilities.values():
+        used["input"] = summary_of(used["input"])
+    return {"capabilities": capabilities,
             "before": pick(_hooks_of(shape["on"]), hooks, ("scope", "changes"))}
 
 
-def _type_of(spec: str) -> str:
-    return spec[:-1] if spec.endswith("?") else spec
+def _types_of(spec: str) -> list[str]:
+    return spec.removesuffix("?").split("|")
+
+
+def _in_words(types: list[str]) -> str:
+    return " or ".join(t if t == "null" else "nothing" if not t else f"{'an' if t[0] in 'aio' else 'a'} {t}"
+                       for t in types)
+
+
+def _takes(types: list[str], t: str) -> bool:
+    return "any" in types or t in types or (t == "integer" and "number" in types)
 
 
 def _narrowed(was, now, answers=False) -> list[str]:
@@ -65,9 +78,12 @@ def _narrowed(was, now, answers=False) -> list[str]:
     for key, spec in was.items():
         after = now.get(key)
         if after is None:
-            found.append(f'"{key}" is gone')
-        elif _type_of(after) != _type_of(spec) and _type_of(after) != "any":
-            found.append(f'"{key}" was a {_type_of(spec)} and is now a {_type_of(after)}')
+            if key == "*":
+                found.append("it takes no other fields now")
+            elif "*" not in now:
+                found.append(f'"{key}" is gone')
+        elif not all(_takes(_types_of(after), t) for t in _types_of(spec)):
+            found.append(f'"{key}" was {_in_words(_types_of(spec))} and is now {_in_words(_types_of(after))}')
         elif not answers and spec.endswith("?") and not after.endswith("?"):
             found.append(f'"{key}" is now required')
     if not answers:
@@ -92,7 +108,7 @@ def unfit(shape: dict, uses: dict, contract: dict, granted=None) -> list[str]:
             found.append(f'"{need}" is gone')
             continue
         if was:
-            found += [f'"{need}" takes different input: {p}' for p in _narrowed(was["input"], now["input"])]
+            found += [f'"{need}" takes different input: {p}' for p in _narrowed(was["input"], summary_of(now["input"]))]
         scopes(f'"{need}"', was, now)
     found += [f'the event "{e}" is gone' for e in shape["on"] if not e.startswith("before.") and e not in events]
     for name in _hooks_of(shape["on"]):
@@ -168,7 +184,8 @@ def tried_line(file: str, args) -> str:
 
 
 def _describe_cap(c: dict) -> str:
-    takes = render_shape(c["input"]).replace("—", "nothing", 1)
+    takes = render_input(c["input"])
+    takes = "nothing" if takes == "—" else takes
     approval = ", needs the user's approval each time" if c.get("approval") else ""
     return f"{c['does']} Takes {takes}; scope `{c['scope']}`, effect {c['effect']}{approval}."
 

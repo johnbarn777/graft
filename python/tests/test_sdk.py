@@ -56,7 +56,17 @@ class NodeParity(unittest.TestCase):
             "schedule": True, "events": {"thing.done": "A thing finished."},
             "secrets": {"key": {"domain": "api.example.com", "does": "Your Example API key."},
                         "token": {"domain": "api.example.com", "header": "X-Api-Key", "does": "A token."}},
-            "capabilities": {"x.list": {"does": "List things.", "scope": "x:read", "input": {"q": "string?"}}},
+            "capabilities": {
+                "x.list": {"does": "List things.", "scope": "x:read", "input": {"q": "string?"}},
+                "x.tag": {"does": "Tag things.", "scope": "x:write", "input": {
+                    "type": "object", "required": ["tags"], "additionalProperties": {"type": "number", "maximum": 1e-7},
+                    "properties": {"tags": {"type": "array", "items": {"$ref": "#/$defs/Tag"}, "minItems": 1},
+                                   "kind": {"enum": ["a|b", 1.0, None], "description": "What `kind`,\n of | thing."}},
+                    "$defs": {"Tag": {"type": "object", "properties": {"name": {"type": "string"},
+                                                                      "in": {"$ref": "#/$defs/Tag"}}}}}},
+                "x.big": {"does": "Takes a lot.", "scope": "x:write", "input": {
+                    "type": "object", "properties": {f"field{i}": {"anyOf": [{"type": "integer", "default": 2.0},
+                                                                            {"type": "null"}]} for i in range(12)}}}},
         }
         script = ("import { surface } from './src/index.js';\n"
                   "const spec = JSON.parse(process.argv[1]);\n"
@@ -315,7 +325,8 @@ class NodeParity(unittest.TestCase):
                           "deprecated": "Use t.create; this goes in 2.0"},
                 "t.list": {"does": "List.", "scope": "t:read", "effect": "read", "input": {"query": "string?", "max": "number"}},
                 "t.drop": {"does": "Drop.", "scope": "t:write", "effect": "destructive"},
-                "t.old": {"does": "Old.", "scope": "t:read"}},
+                "t.old": {"does": "Old.", "scope": "t:read"},
+                "t.tag": {"does": "Tag.", "scope": "t:write", "input": {"tags": "array", "by": "string?", "at": "string"}}},
         }
         new = {
             "name": "Desk", "version": "2.0.0", "network": ["b.example.com"], "secrets": {"left": old["secrets"]["left"]},
@@ -325,10 +336,14 @@ class NodeParity(unittest.TestCase):
             "capabilities": {
                 "t.create": {"does": "Create a ticket.", "scope": "t:write", "input": {"title": "string", "cents": "number"}},
                 "t.list": {"does": "List.", "scope": "t:all", "effect": "read", "input": {"query": "string", "max": "string", "by": "string"}},
-                "t.drop": {"does": "Drop.", "scope": "t:write", "deprecated": "Use t.create"}},
+                "t.drop": {"does": "Drop.", "scope": "t:write", "deprecated": "Use t.create"},
+                "t.tag": {"does": "Tag.", "scope": "t:write", "input": {
+                    "type": "object", "required": ["tags", "to"], "properties": {
+                        "tags": {"type": "array", "items": {"type": "string"}}, "at": {"type": ["integer", "null"]},
+                        "to": {"type": "string"}}}}},
         }
         source = """export const name = "Désk \\"helper\\"";
-export const needs = ["t.add", "t.list", "t.drop"];
+export const needs = ["t.add", "t.list", "t.drop", "t.tag"];
 export const network = ["api.example.com", "b.example.com"];
 export const secrets = ["key"];
 // ```fenced```
@@ -360,7 +375,7 @@ export const on = { "ticket.opened": () => {}, "before.ticket.close": () => {}, 
         for ours, node_brief in zip(briefs, theirs["briefs"]):
             self.assertEqual(ours["markdown"], node_brief["markdown"])
             self.assertEqual(ours, node_brief)
-        self.assertEqual(len(briefs[0]["problems"]), 12, briefs[0]["problems"])
+        self.assertEqual(len(briefs[0]["problems"]), 15, briefs[0]["problems"])
         self.assertIn("````js\n", briefs[0]["markdown"])
 
     def test_graft_contract_and_migrate_print_what_the_node_cli_prints(self):
@@ -464,6 +479,86 @@ class Capabilities(unittest.TestCase):
         for bad in ({1, 2}, float("nan"), object()):
             with self.subTest(bad=repr(bad)), self.assertRaisesRegex(graft.GraftError, "internal error"):
                 run(self.call(self.surface(lambda v, who, bad=bad: bad)))
+
+
+class Invalid(ValueError):
+    """Like Pydantic's ValidationError."""
+
+    def errors(self):
+        return self.args[0]
+
+
+class NoteModel:
+    """A model class with the two methods of Pydantic's that Graft uses."""
+
+    @classmethod
+    def model_json_schema(cls):
+        return {"$defs": {"Tag": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
+                "title": "NoteModel", "type": "object", "required": ["tags"],
+                "properties": {"tags": {"type": "array", "items": {"$ref": "#/$defs/Tag"}},
+                               "limit": {"type": "integer", "default": 5}}}
+
+    @classmethod
+    def model_validate(cls, value):
+        if value.get("limit") == 13:
+            raise Exception("secret: the database is down")
+        wrong = [{"loc": ("tags", i, "name"), "msg": "Input should be a valid string", "input": t}
+                 for i, t in enumerate(value["tags"]) if not isinstance(t.get("name"), str)]
+        if wrong:
+            raise Invalid(wrong)
+        note = cls()
+        note.names, note.limit = [t["name"] for t in value["tags"]], value.pop("limit", 5)
+        return note
+
+
+class Models(unittest.TestCase):
+    SOURCE = 'export const needs = ["x.tag"]; export const commands = { go: (i) => graft.x.tag(i) };'
+
+    def surface(self, model=NoteModel, **extra):
+        return graft.surface(name="T", capabilities={"x.tag": {
+            "does": "Tag.", "scope": "x", "input": model, "run": lambda note, who: [note.names, note.limit], **extra}})
+
+    def test_run_gets_the_model_and_errors_name_the_field(self):
+        async def go():
+            s = self.surface()
+            f = await s.install(self.SOURCE, user="u", grant=["x"])
+            self.assertEqual(await f.run("go", {"tags": [{"name": "a"}]}), [["a"], 5])
+            for value, said in [({"tags": [{"name": 1}]}, r'"tags\[0\]\.name": Input should be a valid string$'),
+                                ({"tags": [{}] * 5}, r"tags\[2\]\.name.*; and more$"),
+                                ({"tags": [], "limt": 1}, 'unknown field "limt"; expected tags, limit$')]:
+                with self.assertRaisesRegex(graft.GraftError, said):
+                    await f.run("go", value)
+            with self.assertRaisesRegex(graft.GraftError, 'internal error in "x.tag"') as caught:
+                await f.run("go", {"tags": [], "limit": 13})
+            self.assertNotIn("secret", str(caught.exception))
+            self.assertIn("the database is down", s.audit_log[-1]["error"])
+            self.assertIn("`{ tags: { name: string }[], limit?: integer }`; `limit`: default `5`", s.describe())
+            self.assertEqual(json.loads(json.dumps(s.contract))["capabilities"][0]["input"], NoteModel.model_json_schema())
+
+        run(go())
+
+    def test_the_approval_keeps_the_input_as_it_was_sent(self):
+        async def go():
+            s = self.surface(effect="destructive")
+            f = await s.install(self.SOURCE, user="u", grant=["x"])
+            sent = {"tags": [{"name": "a"}], "limit": 7}
+            with self.assertRaisesRegex(graft.GraftError, "waiting for approval"):
+                await f.run("go", sent)
+            waiting = (await s.approvals("u"))[0]
+            self.assertEqual(waiting["input"], sent)
+            await s.approve(waiting["id"])
+            self.assertEqual(await f.run("go", sent), [["a"], 7])
+
+        run(go())
+
+    def test_a_model_that_cant_be_described_is_refused(self):
+        class NoSchema(NoteModel):
+            @classmethod
+            def model_json_schema(cls):
+                raise TypeError("Cannot generate a JsonSchema for core_schema.IsInstanceSchema")
+
+        with self.assertRaisesRegex(graft.GraftError, 'Capability "x.tag".*JSON Schema.*IsInstanceSchema'):
+            self.surface(NoSchema)
 
 
 class Surfaces(unittest.TestCase):

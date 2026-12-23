@@ -6,7 +6,8 @@ import {
   clockOf, timeNow, zoneProblem, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
   limiter, NET_PER_FEATURE, NET_PER_SURFACE, secretSpec, secretValueProblem, redact,
 } from "./builtins.js";
-import { checkShape, renderShape, commandProblem, commandInputProblem, shapeProblem, forbiddenKey, FORBIDDEN } from "./shape.js";
+import { canonical, checkShape, renderShape, commandProblem, commandInputProblem, shapeProblem, forbiddenKey, FORBIDDEN } from "./shape.js";
+import { openInput } from "./schema.js";
 import { renderGuide } from "./describe.js";
 import { breakingPart, unfit, usesOf, versionProblem } from "./versions.js";
 import { plain, renderLiveRequest } from "./request.js";
@@ -33,7 +34,8 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @param {string} [spec.about]              One or two sentences about the app, for feature authors.
  * @param {string} [spec.version]            Surface version, e.g. "1.0.0" (semver). Change the first number when you
  *   remove or narrow something: `restore()` then runs only the installed features that still fit, and keeps the rest.
- * @param {Record<string, Capability>} [spec.capabilities]
+ * @param {Record<string, Capability>} [spec.capabilities]  A capability's `input` is a flat shape like
+ *   { title: "string", limit: "number?" }, a JSON Schema of an object, or a schema such as zod's z.object({ ... }).
  * @param {Record<string, string | { means: string, deprecated?: string }>} [spec.events]   Event name -> what it means and its payload.
  * @param {Record<string, { means: string, scope?: string, changes?: Record<string, string>, deprecated?: string }>} [spec.before]
  *   Actions features may stop or change before you do them, e.g. { "transactions.import": { means: "...",
@@ -94,6 +96,8 @@ class Refusal extends Error {}
 
 class Surface {
   #features = new Set();
+  /** Each capability's input as openInput read it: its JSON for the contract, and its check. */
+  #inputs = new Map();
   #storage;
   #saved;
   /** One look at a user's saved installs at a time. */
@@ -146,6 +150,7 @@ class Surface {
       if (!cap.does) throw new Error(`Capability "${key}" needs a one-sentence "does" description`);
       if (cap.effect !== undefined && !EFFECTS.includes(cap.effect)) throw new Error(`Capability "${key}" effect should be "read", "write" or "destructive"`);
       checkDeprecated(`Capability "${key}"`, cap);
+      this.#inputs.set(key, openInput(cap.input ?? {}, `Capability "${key}"`));
     }
     if (!Array.isArray(approve) || !approve.every((e) => EFFECTS.includes(e))) {
       throw new Error(`approve should list the effects that need the user's approval, from "read", "write" and "destructive", like ["destructive"]`);
@@ -238,7 +243,7 @@ class Surface {
         name,
         does: cap.does,
         scope: scopeOf(name, cap),
-        input: cap.input ?? {},
+        input: this.#inputs.get(name).json,
         effect: effectOf(cap),
         approval: this.approvalEffects.includes(effectOf(cap)),
         ...(cap.deprecated && { deprecated: cap.deprecated }),
@@ -264,7 +269,7 @@ class Surface {
   }
 
   _describe(contract) {
-    return renderGuide(contract, renderShape, this._extending ? { name: this._extending.name, capabilities: this._extending.contract.capabilities, network: this._extending.contract.network, secrets: this._extending.contract.secrets } : null);
+    return renderGuide(contract, this._extending ? { name: this._extending.name, capabilities: this._extending.contract.capabilities, network: this._extending.contract.network, secrets: this._extending.contract.secrets } : null);
   }
 
   /**
@@ -986,10 +991,8 @@ class Surface {
     const cap = NAME.test(capability) ? own(this.capabilities, capability) : undefined;
     if (!cap) throw new Error(`${this.name} has no capability "${clip(capability, 100)}". Its capabilities: ${Object.keys(this.capabilities).join(", ") || "none"}`);
     const value = parseInput(capability, JSON.stringify(input ?? {}));
-    const problem = checkShape(value, cap.input ?? {});
-    if (problem) throw new Error(`${capability}: ${problem}`);
     try {
-      return JSON.parse(toJson(await cap.run(value, { user, feature: null, featureId: null })));
+      return JSON.parse(toJson(await cap.run(await this.#checked(capability, value), { user, feature: null, featureId: null })));
     } catch (error) {
       if (error instanceof Refusal || error?.constructor === Error) throw new Error(clip(error.message, 500));
       throw new Error(`${this.name} had an internal error in "${capability}"`);
@@ -1023,6 +1026,13 @@ class Surface {
     }
   }
 
+  /** The input as `run` gets it, or a refusal that says what's wrong with it. */
+  async #checked(capability, input) {
+    const { problem, value } = await this.#inputs.get(capability).check(input);
+    if (problem) throw new Refusal(`${capability}: ${problem}`);
+    return value;
+  }
+
   async #call(feature, capability, rawInput, refusal) {
     const started = performance.now();
     const entry = { at: this.now().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, surfaceVersion: feature.surfaceVersion, capability: clip(capability, 100), ok: false, ms: 0 };
@@ -1041,10 +1051,9 @@ class Surface {
       if (!feature.grant.has(scope)) throw new Refusal(`"${capability}" requires the "${scope}" scope, which wasn't granted`);
       if (!(await this.#allowed(feature.user, scope))) throw new Refusal(`${feature.user} is no longer allowed to use "${scope}"`);
       const input = parseInput(capability, rawInput);
-      const problem = checkShape(input, cap.input ?? {});
-      if (problem) throw new Refusal(`${capability}: ${problem}`);
+      const checked = await this.#checked(capability, input);
       if (this.approvalEffects.includes(effectOf(cap))) await this.#approval(feature, capability, cap, input, entry);
-      const text = toJson(await cap.run(input, { user: feature.user, feature: feature.name, featureId: feature.id }));
+      const text = toJson(await cap.run(checked, { user: feature.user, feature: feature.name, featureId: feature.id }));
       entry.ok = true;
       return text;
     } catch (error) {
@@ -1335,13 +1344,6 @@ function shown({ key, ...approval }) {
 
 function effectOf(cap) {
   return cap.effect ?? "write";
-}
-
-/** JSON with object keys sorted, so two equal inputs compare equal. */
-function canonical(value) {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
-  return JSON.stringify(value);
 }
 
 function clip(text, max) {

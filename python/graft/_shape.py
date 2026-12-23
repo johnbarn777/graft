@@ -25,6 +25,10 @@ TYPES = {
 _MISSING = object()
 
 
+def unknown_field(key: str, known) -> str:
+    return f'unknown field "{key}"' + (f"; expected {', '.join(known)}" if known else "; it takes no input")
+
+
 def check_shape(value, shape: dict) -> str | None:
     """A sentence describing what's wrong with `value`, or None if it fits `shape`."""
     if not isinstance(value, dict):
@@ -33,8 +37,7 @@ def check_shape(value, shape: dict) -> str | None:
         if key in FORBIDDEN:
             return f'field name "{key}" is not allowed'
         if key not in shape:
-            known = ", ".join(shape)
-            return f'unknown field "{key}"' + (f"; expected {known}" if known else "; it takes no input")
+            return unknown_field(key, shape)
     for key, spec in shape.items():
         optional = spec.endswith("?")
         kind = spec[:-1] if optional else spec
