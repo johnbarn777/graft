@@ -17,6 +17,8 @@ function capability(def, shared) {
     input: def.input,
     effect: def.effect,
     deprecated: def.deprecated,
+    label: def.label,
+    ...(def.explain && { explain: capability({ behavior: def.explain }, shared).run }),
     run: async (input, who) => {
       if ("return" in b) return b.return;
       if ("echo" in b) return b.echo === true ? input : input[b.echo];
@@ -32,6 +34,7 @@ function capability(def, shared) {
         if (b.wait !== false) return tell();
         return void tell().catch(() => {});
       }
+      if ("queue" in b) return void shared.queue({ emit: b.queue, user: b.user ?? who.user });
       if ("throwInternal" in b) throw new TypeError(b.throwInternal);
       if (b.never) return new Promise(() => {});
       if (b.unserializable) return { n: 1n };
@@ -139,7 +142,7 @@ const attempt = async (fn) => {
  * Run one case against a host SDK's modules: `surface`, and what the case needs of `devmode`, `mcp`, `versions`
  * and `serving` (src/devmode.js and so on). Returns { ok, reason? }.
  */
-export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
+export async function runCase(c, { surface, devmode, mcp, versions, serving, panel }) {
   const shared = { log: [] };
   /** The host's store, which a storeFails step can break. */
   const failing = (key) => {
@@ -176,10 +179,16 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
     : def.timeZone;
 
   /** Developer mode as the case describes it: a new surface with its own empty stores, and the sample user. */
-  const devSession = (dm) => {
+  const devSession = async (dm) => {
     if ("throws" in dm) throw new Error(dm.throws);
+    const made = build({ store: new Map(), secretStore: new Map(), dev: false });
+    for (const { surface, emit, restore } of dm.uses ?? []) {
+      const used = { host: s, other: surface === "other" && build({ dev: false }), itself: made }[surface];
+      if (restore) await used.restore();
+      if (emit) await used.emit(emit, {}, { user: dm.user });
+    }
     return {
-      surface: build({ store: new Map(), secretStore: new Map(), dev: false }),
+      surface: made,
       user: "user" in dm ? dm.user : "u",
       ...(dm.actions && {
         actions: Object.fromEntries(Object.entries(dm.actions).map(([name, a]) => [name, {
@@ -245,6 +254,9 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
     const heard = b.emit ? await s.emit(b.emit, b.payload ?? {}, { user }) : (await s.before(b.before, b.payload ?? {}, { user })).deliveries;
     return heard.map((d) => alias(d.id));
   };
+  /** The host's job queue: a job keeps what led to it, as JSON, and any process may do it later. */
+  const jobs = [];
+  shared.queue = (job) => jobs.push(JSON.stringify({ ...job, cause: s.cause() }));
   /** The host's processes: each its own surface and features over the one store. Steps act in "main" unless they name another. */
   const processes = new Map();
   let current = "main";
@@ -267,6 +279,8 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
           return "installed";
         }
         if (step.tick) return (await host.tick()).length;
+        if (step.uninstall) return void (await host.uninstall(ids[step.uninstall], { user: step.user })) ?? "uninstalled";
+        if (step.forget) return void (await host.forget(step.forget)) ?? "forgotten";
         if (step.run) return await mine[step.run].run(step.command, step.input ?? {});
         if (step.approveInstall) {
           const f = await host.approveInstall(step.approveInstall);
@@ -319,6 +333,25 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
     const text = repeat ? repeat.char.repeat(repeat.count) : typeof body === "string" ? body : mcpLine(body);
     const r = await served()({ method, headers: { "Content-Type": "application/json", ...(as && { Authorization: `Bearer ${as}` }), ...headers }, body: text });
     return { ...r, body: r.body ? JSON.parse(r.body) : null };
+  };
+  /**
+   * One request to the panel, as its own page sends it unless `headers` says otherwise (null leaves one out), as
+   * `{ status, headers, body }`. `as` is who the app's session says it is, and features and approvals go by the case's names.
+   */
+  const askPanel = async ({ path, method, as, headers = {}, body }) => {
+    const mounted = panel(s, { user: (request) => shared.signIn(request.headers.session), ...(def.panelLog && { log: () => def.panelLog }) });
+    const id = body?.id === undefined ? {} : { id: ids[body.id] ?? approvalId(body.id) };
+    const sent = { host: "app.example", "sec-fetch-site": "same-origin", "x-graft": "1", "content-type": "application/json", ...(as && { session: as }), ...headers };
+    const r = await mounted({
+      method: method ?? (body === undefined ? "GET" : "POST"), url: `/graft/${path}`, headers: Object.fromEntries(Object.entries(sent).filter(([, v]) => v !== null)),
+      body: body === undefined ? "" : typeof body === "string" ? body : JSON.stringify({ ...body, ...id }),
+    });
+    return { ...r, body: r.headers["content-type"] === "application/json" ? JSON.parse(r.body) : null };
+  };
+  shared.signIn = (session) => {
+    const { throws, returns } = def.panelUser ?? {};
+    if (throws) throw new Error(throws);
+    return returns ?? session;
   };
   /** Call a served tool, for its structured result, or its text. */
   const callTool = async (step) => {
@@ -383,6 +416,10 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
           break;
         case "secrets":
           problem = checkOutcome(step.expect, await attempt(() => s.secrets(step.secrets)));
+          break;
+        case "forget":
+          problem = checkOutcome(step.expect, await attempt(() => s.forget(step.forget)));
+          for (const [name, f] of Object.entries(features)) if (f.user === step.forget) delete features[name];
           break;
         case "uninstall":
           problem = checkOutcome(step.expect, await attempt(() => s.uninstall(ids[step.uninstall] ?? step.uninstall, step.user === undefined ? undefined : { user: step.user })));
@@ -474,6 +511,7 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
         }
         case "store":
           if ("size" in step.store && store.size !== step.store.size) problem = `expected ${step.store.size} entries in the store, found ${store.size}`;
+          for (const [key, value] of [...texts, ...secretStore]) if (step.store.nowhere && (key + value).includes(step.store.nowhere)) problem = `the stores must not contain ${JSON.stringify(step.store.nowhere)}, but ${key} does`;
           break;
         case "describe": {
           const md = on(step).describe();
@@ -524,6 +562,12 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
         case "serve":
           problem = checkOutcome(step.expect, await attempt(async () => void served()));
           break;
+        case "panel": {
+          const outcome = await attempt(() => askPanel(step.panel));
+          const text = JSON.stringify([outcome.value?.headers, outcome.value?.body]);
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, text) ?? extraText(step.excludes, text);
+          break;
+        }
         case "http": {
           const outcome = await attempt(async () => {
             if (!step.http.times) return http(step.http);
@@ -563,6 +607,15 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
         case "storeFails":
           shared.storeFails = step.storeFails;
           shared.storeFailsFor = step.keys;
+          break;
+        case "work":
+          problem = checkOutcome(step.expect, await attempt(async () => {
+            const heard = [];
+            for (const job of jobs.splice(0).map((text) => JSON.parse(text))) {
+              heard.push(await s.causedBy("cause" in step ? step.cause : job.cause, () => shared.tell(job, job.user)));
+            }
+            return heard;
+          }));
           break;
         case "sync":
           problem = checkOutcome(step.expect, await attempt(async () => {

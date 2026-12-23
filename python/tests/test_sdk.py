@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -202,6 +205,21 @@ class NodeParity(unittest.TestCase):
                 self.assertEqual(py.returncode, js.returncode, py.stderr)
                 self.assertEqual(same(py.stdout), same(js.stdout))
                 self.assertEqual(py.stderr, js.stderr)
+
+    def test_a_developer_mode_that_fails_to_load_names_the_apps_own_file_and_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            at = Path(folder)
+            (at / "db_broken.py").write_text("A = 1\n\nimport json\nB = json.loads('{')\n")
+            (at / "typo_broken.py").write_text("A = 1\nB = }\n")
+            dev = "import graft\ndef dev():\n    import db_broken\nsurface = graft.surface(name='App', dev_mode=dev)\n"
+            for code, says in [("import db_broken\n", r"didn't load: .*\(\S*db_broken\.py:4\)"),
+                               ("import typo_broken\n", r"didn't load: .*\(\S*typo_broken\.py:2\)"),
+                               (dev, r"App's dev_mode failed: .*\(\S*db_broken\.py:4\)")]:
+                (at / "graft.dev.py").write_text(code)
+                ran = subprocess.run([sys.executable, "-m", "graft", "try"], cwd=folder, capture_output=True, text=True,
+                                     env={**os.environ, "PYTHONPATH": str(HERE.parent), "PYTHONDONTWRITEBYTECODE": "1"})
+                self.assertEqual(ran.returncode, 1)
+                self.assertRegex(ran.stderr, says)
 
     def test_graft_new_writes_what_the_node_cli_writes(self):
         import os

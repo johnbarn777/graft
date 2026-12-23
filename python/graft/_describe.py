@@ -7,6 +7,7 @@ whichever language the host is written in.
 from __future__ import annotations
 
 import json
+import re
 
 from ._schema_text import SCHEMA_NOTE, is_schema, render_below, render_cell, summary_of
 from ._shape import render_shape
@@ -23,7 +24,12 @@ def current(items: list):
 
 
 def _note(x: dict) -> str:
-    return f" **Deprecated:** {x['deprecated']}" if x.get("deprecated") else ""
+    return f" **Deprecated:** {_cell(x['deprecated'])}" if x.get("deprecated") else ""
+
+
+def _cell(text: str) -> str:
+    """Text for one cell of a table: on one line, with its `|` escaped."""
+    return re.sub(r"\\?\|", lambda _: r"\|", re.sub(r"\s*\n\s*", " ", text.strip()))
 
 
 def render_guide(contract: dict, extend: dict | None = None) -> str:
@@ -53,7 +59,7 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
         "ignore your answer, and so does a handler that fails. Handlers run one at a time, in install order, and "
         f"each sees the changes made before it. Keep them quick: {name} is waiting.\n\n"
         "| Handler | What is about to happen | Can change | Scope |\n| --- | --- | --- | --- |\n"
-        + "\n".join(f"| `before.{h['name']}` | {h['means']}{_note(h)} | "
+        + "\n".join(f"| `before.{h['name']}` | {_cell(h['means'])}{_note(h)} | "
                     f"{render_shape(h['changes']) if h['changes'] else 'nothing (veto only)'} | `{h['scope']}` |"
                     for h in hooks) + "\n"
         if hooks else ""
@@ -94,21 +100,22 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
            "extension.\n" if extending else "")
         + (f"- `--call {capabilities[0]['name']} ['{{...}}']` calls one of {name}'s capabilities as the sample user "
            f"would in {name} itself, with no grant or approval. "
-           "Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature "
-           "still lists every capability it calls in `needs`.\n" if capabilities else "")
+           "Use it to look at the sample data, or set it up.\n" if capabilities else "")
         + (f"- `--emit <event> ['{{...}}']` sends one of {name}'s events.\n" if host_try else "")
         + (f"- `--before <hook> ['{{...}}']` asks your before hook, as in `--before {hooks[0]['name']}`.\n" if hooks else "")
         + (f"- `--tick 2027-01-02T21` moves the clock, {extending}'s and Graft's, to 09:00 (or the hour given) of "
            "that day, and the steps after it run then: use it to check what your extension does a day later. "
            "`time.now` gives it in UTC and in the sample user's time zone.\n" if extending else
            "- `--tick 2027-01-01,2027-01-02T21` moves the clock to 09:00 (or the hour given) of each day, in the "
-           "sample user's time zone, and fires the scheduled events that are due.\n" if time_try else "")
+           "sample user's time zone, and fires the scheduled events that are due. "
+           "`--zone Europe/London` gives them another zone, to try days its clocks change.\n" if time_try else "")
         + ("- `--approve` says yes, as the user would, to calls waiting for approval, then runs the command again "
            "with the same input; `--deny` says no.\n" if any(c.get("approval") for c in capabilities) else "")
         + "\nThe output shows each step's result, the sample data after the run, your feature's log and every call it "
         "made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant "
         "to test: read the error to check it. Every run starts fresh, so ids "
-        "differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope "
+        "differ between runs: in a step's JSON, write `\"$step1.id\"` for the `id` in what step 1 returned, or "
+        "`\"$step1.0.id\"` if that's a list. The sample user grants every scope "
         "(`\"*\"`), which never includes network domains or secrets: add them, as in "
         "`--grant \"*,net:<domain>,secret:<name>\"`. `--json` prints the same report as JSON, and "
         f"`--give-back \"why\"` prints your feature as a proposal for {name}'s maintainers. Run `graft` as `npx graft` "
@@ -127,7 +134,7 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
            + "." if app_secrets else "")
         + f" {extending} refuses a feature that asks for others before your check sees it."
         + "\n\n| Capability | Does | Scope | Effect | Input |\n| --- | --- | --- | --- | --- |\n"
-        + "\n".join(f"| `{c['name']}` | {c['does']}{_note(c)} | `{c['scope']}` | {c['effect']} | {render_cell(c['input'])} |"
+        + "\n".join(f"| `{c['name']}` | {_cell(c['does'])}{_note(c)} | `{c['scope']}` | {c['effect']} | {render_cell(c['input'])} |"
                     for c in app_capabilities) + "\n" + render_below(app_capabilities)
         if app_capabilities else ""
     )
@@ -142,7 +149,7 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
     has_net = any(b["name"] == "net.fetch" for b in builtins)
 
     def row(b):
-        return f"| `graft.{b['name']}` | {b['does']} | {render_shape(b['input'])} |"
+        return f"| `graft.{b['name']}` | {_cell(b['does'])} | {render_shape(b['input'])} |"
 
     net_decl = (
         f'\n// Domains you call with graft.net.fetch. The user must grant each one as "net:<domain>".\n'
@@ -166,7 +173,7 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
     )
     approval_mark = " **Needs the user's approval each time.**"
     cap_rows = "\n".join(
-        f"| `graft.{c['name']}` | {c['does']}{_note(c)}{approval_mark if c.get('approval') else ''}"
+        f"| `graft.{c['name']}` | {_cell(c['does'])}{_note(c)}{approval_mark if c.get('approval') else ''}"
         f" | {render_cell(c['input'])} | `{c['scope']}` |" for c in capabilities
     ) or "| — | This surface has no capabilities yet. | | |"
     schema_note = SCHEMA_NOTE if any(is_schema(c["input"]) for c in capabilities) else ""
@@ -175,9 +182,9 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
     approval_note = (
         f"\n**Approval:** {approved} {'need' if several else 'needs'} the user's yes for each call. A call doesn't "
         'wait for it: the first one throws an error containing "waiting for approval", and nothing happens. '
-        "The user is shown the call and its input. Let that error end your command, so the user sees it; if "
-        "you catch it to undo an earlier step, throw it again. Once they approve, the same call with exactly "
-        "the same input goes through, once: run the same command with the same input again. A call from an "
+        "The user is shown the call and its input. Let that error end your command; if "
+        "you catch it to undo an earlier step, throw it again. Once they approve, running the same command with the "
+        "same input makes the same call go through, once. A call from an "
         "event handler asks too, but the handler isn't run again, so its yes is used only when a command "
         'makes the same call. If they say no, the call throws an error containing "said no": don\'t make that '
         "call again.\n"
@@ -194,19 +201,19 @@ def render_guide(contract: dict, extend: dict | None = None) -> str:
         "response repeats it, it reads `[secret]`. If the user hasn't stored it yet, `graft.net.fetch` throws an error that says so, and nothing is sent. "
         'The user grants each secret as `"secret:<name>"`, never by "*".\n\n'
         "| Secret | What it is | Sent only to | Header |\n| --- | --- | --- | --- |\n"
-        + "\n".join(f"| `{s['name']}` | {s['does']} | `{s['domain']}` | `{s['header']}` |" for s in secrets) + "\n"
+        + "\n".join(f"| `{s['name']}` | {_cell(s['does'])} | `{s['domain']}` | `{s['header']}` |" for s in secrets) + "\n"
         if secrets else ""
     )
     if host_events:
         event_table = "| Event | What it means |\n| --- | --- |\n" + "\n".join(
-            f"| `{e['name']}` | {e['means']}{_note(e)} |" for e in host_events)
+            f"| `{e['name']}` | {_cell(e['means'])}{_note(e)} |" for e in host_events)
     else:
         event_table = "This surface has no app events yet."
     schedule_note = (
         "\n**Scheduled events** run without anyone using the app. A period missed while the app was down fires "
         "once, not once per missed period: compare `previous` with the current period to catch up. Delivery is at "
         "most once: a handler that fails is not retried, so keep track of finished work in `graft.storage`.\n\n"
-        "| Event | When |\n| --- | --- |\n" + "\n".join(f"| `{e['name']}` | {e['means']} |" for e in time_events) + "\n"
+        "| Event | When |\n| --- | --- |\n" + "\n".join(f"| `{e['name']}` | {_cell(e['means'])} |" for e in time_events) + "\n"
         if time_events else ""
     )
     scopes_hint = f", for example: `{json.dumps(example_scopes, separators=(',', ':'))}`" if example_scopes else ""
@@ -251,14 +258,15 @@ export const on = {{{first_event}}};
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
 - A command is `{{ does, input, run }}`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
 - When a command has nothing to do (it already ran, or there's nothing to undo), return a message saying so. Throw only when the user has to change something, and say what.
+- What a command returns is shown to the user. Return a short text, or a list of flat objects, which reads as a table.
 - There is no `fetch`, `require`, `import`, file system, or timers. {network_rule}
 - For the current date and hour, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
-- The sandbox is standard JavaScript without `Intl`: `toLocaleString` doesn't localize, so format numbers and dates yourself.
-- To remember things between runs (settings, learned data), use `graft.storage`, not {name}'s own data.
-- `console.log` works; output goes to the feature's log.
-- {limits_rule} Keep work small.
+- There is no `Intl`, and `toLocaleString` doesn't localize: format numbers and dates yourself.
+- To remember things between runs (settings, learned data), use `graft.storage`, not {name}'s own data. Keys are 1–200 characters: letters, digits, `.`, `_`, `:` and `-`.
+- `console.log` writes to the feature's log.
+- {limits_rule}
 - Your feature acts as the user who installed it, and sees only what they can see.
-- When several features handle the same event, they run one at a time, in install order.{deprecated_rule}
+- When several features handle the same event, they run one at a time, in install order. A feature isn't told of changes it made itself, or caused.{deprecated_rule}
 
 ## Capabilities
 

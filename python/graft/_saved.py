@@ -94,6 +94,8 @@ class Saved:
     async def remove(self, key):
         if self._store.can_delete:
             await self._ask("delete", key)
+        elif await self.get(key):
+            await self._ask("set", key, "")  # read as nothing everywhere
 
     async def update(self, key, change):
         """Give `change` the saved text (None: nothing is saved) and save what it returns; None changes nothing.

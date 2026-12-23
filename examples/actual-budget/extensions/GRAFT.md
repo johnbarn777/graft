@@ -48,14 +48,15 @@ export const on = {
 - Capabilities are async: always `await` them. Inputs and results are plain JSON.
 - A command is `{ does, input, run }`, or just an async function, which takes any input. Declare `input` whenever the command takes one: unknown, missing or mistyped fields are refused, and the error names the field.
 - When a command has nothing to do (it already ran, or there's nothing to undo), return a message saying so. Throw only when the user has to change something, and say what.
+- What a command returns is shown to the user. Return a short text, or a list of flat objects, which reads as a table.
 - There is no `fetch`, `require`, `import`, file system, or timers. For the network, use `graft.net.fetch` with domains you declare in `network`.
 - For the current date and hour, use `graft.time.now()`: the sandbox's own clock may not be in the user's time zone.
-- The sandbox is standard JavaScript without `Intl`: `toLocaleString` doesn't localize, so format numbers and dates yourself.
-- To remember things between runs (settings, learned data), use `graft.storage`, not Graft's own data.
-- `console.log` works; output goes to the feature's log.
-- Each command or event handler may run 5 s, use 32 MB and make 1000 calls (Graft may set other limits for a feature). Keep work small.
+- There is no `Intl`, and `toLocaleString` doesn't localize: format numbers and dates yourself.
+- To remember things between runs (settings, learned data), use `graft.storage`, not Graft's own data. Keys are 1–200 characters: letters, digits, `.`, `_`, `:` and `-`.
+- `console.log` writes to the feature's log.
+- Each command or event handler may run 5 s, use 32 MB and make 1000 calls (Graft may set other limits for a feature).
 - Your feature acts as the user who installed it, and sees only what they can see.
-- When several features handle the same event, they run one at a time, in install order.
+- When several features handle the same event, they run one at a time, in install order. A feature isn't told of changes it made itself, or caused.
 
 ## Capabilities
 
@@ -73,7 +74,7 @@ Available to every feature, with no `needs` entry.
 | --- | --- | --- |
 | `graft.time.now` | The current time: { at, day: "YYYY-MM-DD", month: "YYYY-MM", hour: "HH", timeZone }. day, month and hour are in the user's time zone; at is UTC (ISO 8601). Use this instead of new Date(), which may be UTC. | — |
 | `graft.storage.get` | Read a value this feature saved, or null. | `{ key: string }` |
-| `graft.storage.set` | Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature. | `{ key: string, value: any }` |
+| `graft.storage.set` | Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature, deleted when it is uninstalled. | `{ key: string, value: any }` |
 | `graft.storage.delete` | Delete a saved key. | `{ key: string }` |
 | `graft.storage.keys` | List the keys this feature saved. | — |
 | `graft.net.fetch` | Make an HTTPS request to a domain this feature declared in `network` and the user granted. Returns { status, ok, headers, body } with body as text (parse JSON yourself). Redirects are not followed: a 3xx comes back with headers.location. Pass `secret` to have the app add the user's stored key for that secret's domain (see Secrets); you never see the key. | `{ url: string, method?: string, headers?: object, body?: string, secret?: string }` |
@@ -91,7 +92,7 @@ Available to every feature, with no `needs` entry.
 
 | Event | What it means |
 | --- | --- |
-| `audit.written` | Features called capabilities on Actual Budget, or were installed, refused or uninstalled. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, internal?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. surfaceVersion is the version of Actual Budget's surface the feature was installed for; deprecated is true when the call goes away in a later version. Installs are entries too, with capability "graft.install" or "graft.uninstall" and also { outcome: "installed" | "refused" | "uninstalled", origin, grant, checks? }: featureId null when refused, error the refusal, checks each check's answer { feature, ok, veto?, error? }. Up to 100 entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries. |
+| `audit.written` | Features called capabilities on Actual Budget, or were installed, refused or uninstalled, or a user was forgotten. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, internal?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. surfaceVersion is the version of Actual Budget's surface the feature was installed for; deprecated is true when the call goes away in a later version. Installs are entries too, with capability "graft.install" or "graft.uninstall" and also { outcome: "installed" \| "refused" \| "uninstalled", origin, grant, checks? }: featureId null when refused, error the refusal, checks each check's answer { feature, ok, veto?, error? }. "graft.forget", with outcome "forgotten" and no feature, says that everything kept for user was deleted: delete what you keep about them too. Up to 100 entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries. |
 
 ## Before hooks
 
@@ -133,12 +134,12 @@ Actual Budget has a developer mode, and `graft try --extensions` tries extension
 - `--run "Command" ['{...}']` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
 - `--install '{"file":"other.js"}'` installs a feature in Actual Budget for its sample user (the user its audit entries name), so your `before.feature.install` handler runs: the step shows whether it was installed or refused, and each check's answer. Pass the code as `"source"` instead of a file, and `"grant"` (default `["*"]`) or `"origin"` as the person installing it would.
 - `--app-run '{"command":"Do the thing","input":{}}'` runs a command of a feature `--install` installed, as the sample user. Its calls go to `audit.written`, and each step shows what reached your extension.
-- `--call features.list ['{...}']` calls one of Graft's capabilities as the sample user would in Graft itself, with no grant or approval. Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature still lists every capability it calls in `needs`.
+- `--call features.list ['{...}']` calls one of Graft's capabilities as the sample user would in Graft itself, with no grant or approval. Use it to look at the sample data, or set it up.
 - `--emit <event> ['{...}']` sends one of Graft's events.
 - `--before <hook> ['{...}']` asks your before hook, as in `--before feature.install`.
 - `--tick 2027-01-02T21` moves the clock, Actual Budget's and Graft's, to 09:00 (or the hour given) of that day, and the steps after it run then: use it to check what your extension does a day later. `time.now` gives it in UTC and in the sample user's time zone.
 
-The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant to test: read the error to check it. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Graft's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Actual Budget's `graft.dev.js` or `graft.dev.py`.
+The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant to test: read the error to check it. Every run starts fresh, so ids differ between runs: in a step's JSON, write `"$step1.id"` for the `id` in what step 1 returned, or `"$step1.0.id"` if that's a list. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Graft's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Actual Budget's `graft.dev.js` or `graft.dev.py`.
 
 ## Installing
 

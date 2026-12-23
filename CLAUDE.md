@@ -31,6 +31,8 @@ API, and `docs/SPEC.md` before changing behavior.
 - `npm test`: the node:test suite in `test/`, including every conformance case.
 - `npm run conformance`: a readable conformance report. The case format is in
   `conformance/README.md`.
+- `npm run demo:panel`: the notes example with `<graft-panel>`, in a browser.
+  After changing `src/graft-panel.js`, copy it to `python/graft/`.
 - `npm run demo`: the end-to-end notes example. It regenerates
   `examples/notes/GRAFT.md`.
 - `node examples/actual-budget/verify.js`: independent checks of the

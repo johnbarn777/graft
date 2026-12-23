@@ -73,8 +73,16 @@
                 "featureHash": "sha256:af85761c5db4cd116a4397ad17e8c7b8a92b8c8431dcce8ee3a18863b794867a",
                 "capability": "note.wipe",
                 "does": "Delete a note for good.",
+                "label": "Delete a note for good.",
                 "input": {
                   "id": "n1"
+                },
+                "explanation": null,
+                "run": {
+                  "command": "wipe",
+                  "input": {
+                    "id": "n1"
+                  }
                 },
                 "status": "waiting",
                 "at": "2026-12-09T09:00:00.000Z",
@@ -1309,6 +1317,42 @@
       "spec": "6, Approval"
     },
     {
+      "name": "GRAFT.md keeps its tables whole, and gives the rules an author would trip over",
+      "spec": "2",
+      "surface": {
+        "capabilities": {
+          "note.kind": {
+            "does": "Set the kind.\nReturns \"a\" | \"b\".",
+            "label": "Not for agents",
+            "scope": "notes",
+            "deprecated": "Use a|b",
+            "behavior": {
+              "return": null
+            }
+          }
+        },
+        "events": {
+          "note.moved": "Moved. Payload: { to: \"a\" | \"b\" }"
+        }
+      },
+      "steps": [
+        {
+          "describe": {
+            "includes": [
+              "| Set the kind. Returns \"a\" \\| \"b\". **Deprecated:** Use a\\|b |",
+              "| Moved. Payload: { to: \"a\" \\| \"b\" } |",
+              "Keys are 1–200 characters",
+              "isn't told of changes it made itself",
+              "a list of flat objects"
+            ],
+            "excludes": [
+              "Not for agents"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "name": "a capability's effect must be read, write or destructive",
       "surface": {
         "capabilities": {
@@ -1339,6 +1383,235 @@
       ],
       "steps": [],
       "spec": "6, Approval"
+    },
+    {
+      "name": "an approval says what its input stands for, in the host's words, next to the exact input",
+      "spec": "6, Approval",
+      "surface": {
+        "capabilities": {
+          "note.titled": {
+            "does": "Delete by id. Returns { ok }.",
+            "scope": "notes",
+            "effect": "destructive",
+            "input": {
+              "id": "string"
+            },
+            "behavior": {
+              "echo": "id"
+            },
+            "label": "Delete one of your notes",
+            "explain": {
+              "perUser": {
+                "u": "“Groceries”\nfrom‮ Monday",
+                "v": "“Other”"
+              }
+            }
+          },
+          "note.long": {
+            "does": "Delete by id. Returns { ok }.",
+            "scope": "notes",
+            "effect": "destructive",
+            "input": {
+              "id": "string"
+            },
+            "behavior": {
+              "echo": "id"
+            },
+            "explain": {
+              "return": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+            }
+          },
+          "note.fails": {
+            "does": "Delete by id. Returns { ok }.",
+            "scope": "notes",
+            "effect": "destructive",
+            "input": {
+              "id": "string"
+            },
+            "behavior": {
+              "echo": "id"
+            },
+            "explain": {
+              "throwInternal": "postgres://db refused"
+            }
+          },
+          "note.hangs": {
+            "does": "Delete by id. Returns { ok }.",
+            "scope": "notes",
+            "effect": "destructive",
+            "input": {
+              "id": "string"
+            },
+            "behavior": {
+              "echo": "id"
+            },
+            "explain": {
+              "never": true
+            }
+          },
+          "note.odd": {
+            "does": "Delete by id. Returns { ok }.",
+            "scope": "notes",
+            "effect": "destructive",
+            "input": {
+              "id": "string"
+            },
+            "behavior": {
+              "echo": "id"
+            },
+            "explain": {
+              "echo": true
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "source": [
+            "export const needs = [\"note.titled\", \"note.long\", \"note.fails\", \"note.hangs\", \"note.odd\"];",
+            "export const commands = {",
+            "  \"titled\": (i) => graft.note.titled(i),",
+            "  \"long\": (i) => graft.note.long(i),",
+            "  \"fails\": (i) => graft.note.fails(i),",
+            "  \"hangs\": (i) => graft.note.hangs(i),",
+            "  \"odd\": (i) => graft.note.odd(i),",
+            "};"
+          ],
+          "grant": [
+            "notes"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "titled",
+          "input": {
+            "id": "n1"
+          },
+          "excludes": [
+            "postgres"
+          ],
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.titled"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "long",
+          "input": {
+            "id": "n1"
+          },
+          "excludes": [
+            "postgres"
+          ],
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.long"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "fails",
+          "input": {
+            "id": "n1"
+          },
+          "excludes": [
+            "postgres"
+          ],
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.fails"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "hangs",
+          "input": {
+            "id": "n1"
+          },
+          "excludes": [
+            "postgres"
+          ],
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.hangs"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "odd",
+          "input": {
+            "id": "n1"
+          },
+          "excludes": [
+            "postgres"
+          ],
+          "expect": {
+            "error": [
+              "waiting for approval",
+              "note.odd"
+            ]
+          }
+        },
+        {
+          "approvals": "u",
+          "excludes": [
+            "postgres",
+            "Other"
+          ],
+          "expect": {
+            "resultMatches": [
+              {
+                "capability": "note.titled",
+                "label": "Delete one of your notes",
+                "does": "Delete by id. Returns { ok }.",
+                "input": {
+                  "id": "n1"
+                },
+                "explanation": "“Groceries” from Monday"
+              },
+              {
+                "capability": "note.long",
+                "label": "Delete by id. Returns { ok }.",
+                "input": {
+                  "id": "n1"
+                },
+                "explanation": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…"
+              },
+              {
+                "capability": "note.fails",
+                "input": {
+                  "id": "n1"
+                },
+                "explanation": null
+              },
+              {
+                "capability": "note.hangs",
+                "input": {
+                  "id": "n1"
+                },
+                "explanation": null
+              },
+              {
+                "capability": "note.odd",
+                "input": {
+                  "id": "n1"
+                },
+                "explanation": null
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

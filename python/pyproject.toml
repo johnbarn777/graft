@@ -19,4 +19,4 @@ build-backend = "setuptools.build_meta"
 packages = ["graft"]
 
 [tool.setuptools.package-data]
-graft = ["quickjs.wasm", "QUICKJS-LICENSE"]
+graft = ["quickjs.wasm", "QUICKJS-LICENSE", "graft-panel.js"]

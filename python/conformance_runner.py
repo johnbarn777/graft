@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -72,6 +73,9 @@ def capability(definition, shared):
             shared["telling"].add(task)
             task.add_done_callback(shared["telling"].discard)
             return None
+        if "queue" in b:
+            shared["queue"]({"emit": b["queue"], "user": b.get("user", who.user)})
+            return None
         if "throwInternal" in b:
             raise OSError(b["throwInternal"])
         if b.get("never"):
@@ -82,7 +86,8 @@ def capability(definition, shared):
 
     return {"does": definition.get("does", "A test capability."), "scope": definition.get("scope"),
             "input": definition.get("input"), "effect": definition.get("effect"), "run": run,
-            **({"deprecated": definition["deprecated"]} if "deprecated" in definition else {})}
+            **{k: definition[k] for k in ("deprecated", "label") if k in definition},
+            **({"explain": capability({"behavior": definition["explain"]}, shared)["run"]} if "explain" in definition else {})}
 
 
 def policy_check(policy, user, scope):
@@ -145,6 +150,11 @@ def _camel(key: str) -> str:
     """feature_hash -> featureHash: audit entries in Python style, compared as the cases spell them."""
     head, *rest = key.split("_")
     return head + "".join(w[:1].upper() + w[1:] for w in rest)
+
+
+def _snake(key: str) -> str:
+    """featureHash -> feature_hash."""
+    return re.sub("[A-Z]", lambda m: "_" + m[0].lower(), key)
 
 
 # ── matching ──────────────────────────────────────────────────────────────
@@ -301,7 +311,7 @@ async def run_case(c, make_surface=graft.surface):
             raise Exception(zone["throws"])
         return zone
 
-    def dev_session(dm):
+    async def dev_session(dm):
         """Developer mode as the case describes it: a new surface with its own empty stores, and the sample user."""
         if "throws" in dm:
             raise Exception(dm["throws"])
@@ -313,7 +323,14 @@ async def run_case(c, make_surface=graft.surface):
                 return a["returns"] if "returns" in a else {"Input": input}
             return {"does": a.get("does", "A test step."), "run": run}
 
-        session = {"surface": build({}, {}, dev=False), "user": dm["user"] if "user" in dm else "u"}
+        made = build({}, {}, dev=False)
+        for use in dm.get("uses", []):
+            used = {"host": s, "itself": made}.get(use["surface"]) or build(dev=False)
+            if use.get("restore"):
+                await used.restore()
+            if "emit" in use:
+                await used.emit(use["emit"], {}, user=dm["user"])
+        session = {"surface": made, "user": dm["user"] if "user" in dm else "u"}
         if dm.get("actions"):
             session["actions"] = {k: step(a) for k, a in dm["actions"].items()}
         if "show" in dm:
@@ -397,6 +414,8 @@ async def run_case(c, make_surface=graft.surface):
         return [alias(d["id"]) for d in heard]
 
     shared["tell"] = tell
+    jobs: list[str] = []  # the host's queue: a job keeps what led to it, as JSON, and any process may do it later
+    shared["queue"] = lambda job: jobs.append(json.dumps({**job, "cause": s.cause()}))
 
     async def together(steps):
         """Steps that different processes take at the same moment. Each one's outcome is a short value; they are
@@ -410,6 +429,12 @@ async def run_case(c, make_surface=graft.surface):
                     return "installed"
                 if "tick" in step:
                     return len(await host.tick())
+                if "uninstall" in step:
+                    await host.uninstall(ids[step["uninstall"]], user=step["user"])
+                    return "uninstalled"
+                if "forget" in step:
+                    await host.forget(step["forget"])
+                    return "forgotten"
                 if "run" in step:
                     return await mine[step["run"]].run(step["command"], step.get("input", {}))
                 if "approveInstall" in step:
@@ -496,6 +521,29 @@ async def run_case(c, make_surface=graft.surface):
         r = await served()(h.get("method", "POST"), headers, text)
         return {"status": r.status, "headers": dict(r.headers), "body": json.loads(r.body) if r.body else None}
 
+    async def ask_panel(step):
+        """One request to the panel, as its own page sends it unless `headers` says otherwise (None leaves one out), as
+        {status, headers, body}. `as` is who the app's session says it is, and features and approvals go by the case's
+        names."""
+        def user(headers):
+            how = d.get("panelUser", {})
+            if "throws" in how:
+                raise Exception(how["throws"])
+            return how["returns"] if "returns" in how else headers.get("session")
+
+        panel = importlib.import_module(package + "._panel").panel
+        entries = {"log": lambda who: [{_snake(k): v for k, v in e.items()} for e in d["panelLog"]]} if "panelLog" in d else {}
+        body = step.get("body")
+        if isinstance(body, dict):
+            body = json.dumps({**body, **({"id": ids.get(body["id"], approval_id(body["id"]))} if "id" in body else {})})
+        sent = {"host": "app.example", "sec-fetch-site": "same-origin", "x-graft": "1", "content-type": "application/json",
+                **({"session": step["as"]} if "as" in step else {}), **step.get("headers", {})}
+        r = await panel(s, user=user, **entries)(
+            step.get("method", "GET" if body is None else "POST"), f"/graft/{step['path']}",
+            {k: v for k, v in sent.items() if v is not None}, body or "")
+        return {"status": r.status, "headers": dict(r.headers),
+                "body": json.loads(r.body) if r.headers["content-type"] == "application/json" else None}
+
     async def call_tool(step):
         """Call a served tool, for its structured result, or its text."""
         args = step.get("args", {})
@@ -576,6 +624,9 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(expect, await attempt(lambda: at.set_secret(sec.get("user", "u"), sec["name"], sec["value"])))
             elif kind == "secrets":
                 problem = check_outcome(expect, await attempt(lambda: s.secrets(step["secrets"])))
+            elif kind == "forget":
+                problem = check_outcome(expect, await attempt(lambda: s.forget(step["forget"])))
+                features = {k: f for k, f in features.items() if f.user != step["forget"]}
             elif kind == "uninstall":
                 problem = check_outcome(expect, await attempt(lambda: s.uninstall(
                     ids.get(step["uninstall"], step["uninstall"]), **({"user": step["user"]} if "user" in step else {}))))
@@ -671,6 +722,11 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "store":
                 if "size" in step["store"] and len(store) != step["store"]["size"]:
                     problem = f"expected {step['store']['size']} entries in the store, found {len(store)}"
+                texts = store.texts if isinstance(store, SharedStore) else store
+                kept = next((k for k, v in [*texts.items(), *secret_store.items()]
+                             if step["store"].get("nowhere") and step["store"]["nowhere"] in k + str(v)), None)
+                if kept is not None:
+                    problem = f"the stores must not contain {_show(step['store']['nowhere'])}, but {kept} does"
             elif kind == "describe":
                 md = at.describe()
                 missing = next((w for w in step["describe"].get("includes", []) if w not in md), None)
@@ -728,6 +784,12 @@ async def run_case(c, make_surface=graft.surface):
                 async def serve():
                     served()
                 problem = check_outcome(expect, await attempt(serve))
+            elif kind == "panel":
+                outcome = await attempt(lambda: ask_panel(step["panel"]))
+                value = outcome.get("value")
+                text = json.dumps([value["headers"], value["body"]], ensure_ascii=False) if value else ""
+                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text) or \
+                    extra_text(step.get("excludes"), text)
             elif kind == "http":
                 async def sent():
                     h = step["http"]
@@ -767,6 +829,15 @@ async def run_case(c, make_surface=graft.surface):
                                                                                      user=step.get("user"))))
             elif kind == "storeFails":
                 shared["storeFails"], shared["storeFailsFor"] = step["storeFails"], step.get("keys")
+            elif kind == "work":
+                async def worked():
+                    todo, heard = [json.loads(j) for j in jobs], []
+                    jobs.clear()
+                    for job in todo:
+                        with s.caused_by(step["cause"] if "cause" in step else job["cause"]):
+                            heard.append(await shared["tell"](job, job["user"]))
+                    return heard
+                problem = check_outcome(expect, await attempt(worked))
             elif kind == "sync":
                 async def synced():
                     await s.sync(step["sync"])

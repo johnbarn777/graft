@@ -71,6 +71,13 @@ def notes_surface(db):
                 "input": {"id": "string", "title": "string?", "body": "string?"},
                 "run": update,
             },
+            "notes.delete": {
+                "does": "Delete a note for good.",
+                "scope": "notes:write",
+                "effect": "destructive",
+                "input": {"id": "string"},
+                "run": lambda value, who: db[who.user].remove(find(who.user, value["id"])),
+            },
             "ai.summarize": {
                 "does": "Summarize text in one line using Notes' own model.",
                 "scope": "ai",

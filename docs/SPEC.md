@@ -84,6 +84,11 @@ command or event handler (section 4); a host may set others per feature.
   instead, and when it goes. Anything but a non-empty string MUST be refused.
   The contract carries it only where it's set, and `GRAFT.md` MUST mark it
   (section 12).
+- **Label:** a capability, event or before hook MAY have a `label`: the same in a
+  short sentence for the people who grant it, like "Add tags to your bookmarks".
+  Whatever asks a person (install requests, approvals, screens) MUST show it
+  where it's set, and `does` or `means` otherwise. The contract carries it only
+  where it's set. `GRAFT.md` doesn't: it's for agents.
 
 ### Inputs from a schema
 
@@ -128,7 +133,9 @@ values are all strings.
 
 `GRAFT.md` MUST contain the full contract, the sandbox rules (section 4) and a
 feature template. It is written for coding agents: it must be enough to write a
-working feature without other documentation.
+working feature without other documentation. That includes which storage keys
+are allowed, and that a feature isn't told of what it caused (section 7). The
+host's words MUST NOT break its tables: a `|` in them is escaped.
 
 ## 3. Features
 
@@ -272,7 +279,25 @@ MUST remain: the one with the newest id.
 
 **Uninstalling.** `uninstall(id, { user? })` removes one, running or not. With
 `user`, the person asking, an id that isn't theirs MUST be refused as if it
-didn't exist.
+didn't exist. What the feature saved (its storage and schedule history) MUST be
+deleted with it, unless another install shares it, and the person SHOULD be told
+so before they confirm. Installing the name again later starts afresh; replacing
+it, without uninstalling first, keeps the data.
+
+**Forgetting a user.** `forget(user)` deletes everything the host keeps for one
+user: installs, running or not, what they saved, their schedule history,
+install requests, approvals, their values for the surface's secrets, their place
+in lists about everybody, and their entries in an in-memory audit log.
+
+- It MUST work for features that no longer load, MUST be safe to call again, and
+  a call after one that failed halfway MUST finish the work.
+- What a run still going saves after an uninstall or a forget, in any process,
+  MUST be deleted too: after each write for a feature (storage, an approval, a
+  schedule claim), the host checks in the store that it is still installed.
+- It leaves one audit entry (section 6), which names the user and nothing of
+  what was erased. The host's documentation MUST say what it can't delete:
+  entries the app saved through `audit`, what extensions kept, and values for
+  secrets the surface no longer declares.
 
 **What the user has.** `features(user)` lists the ones running, and
 `kept(user)` the ones `restore()` kept without running, as
@@ -283,7 +308,7 @@ didn't exist.
 `inspect(source)` returns what an install screen shows, before anything is
 installed: `{ name, hash, commands: [{ name, does, input }], events, asks }`.
 `asks` has every scope the code needs, as `{ scope, means, effect?, approval? }`:
-one for each capability in `needs` (`means` is what it `does`), each before
+one for each capability in `needs` (`means` is its label, or what it `does`), each before
 hook, each domain and each secret. The host MUST load the code in a sandbox
 that can call nothing, MUST save nothing and write no audit entry, and MUST
 refuse code that doesn't fit the surface with install's errors. Strings that
@@ -415,7 +440,9 @@ when:
   `refused`, `ok` false, `featureId` null, `error` the install's error);
 - a feature is uninstalled, by the host's `uninstall(id)` (running or kept
   by `restore()`), by its own `uninstall()`, or by an install that replaces it,
-  once (`graft.uninstall`, `outcome` `uninstalled`, `ok` true).
+  once (`graft.uninstall`, `outcome` `uninstalled`, `ok` true);
+- a user was forgotten (`graft.forget`, `outcome` `forgotten`, `ok` true,
+  `feature`, `featureId`, `featureHash` and `origin` null, `grant` empty).
 
 Besides the usual `at` (the surface's clock), `user`, `feature` (its name;
 `null` for a kept install that had no name), `featureId`, `featureHash`,
@@ -437,10 +464,23 @@ is time-limited:
   says to run the same command with the same input again once approved.
   Asking again while one is waiting MUST NOT create another.
 - The host lists approvals (`approvals(user)`: id, user, feature, featureId,
-  featureHash, capability, does, input, status, at, expiresAt), and a person
+  featureHash, capability, does, label, input, explanation, run, status, at,
+  expiresAt), and a person
   answers with `approve(id)` or `deny(id)`. Both take an optional `user`, the
   person answering: an approval of somebody else's is then refused as if it
   didn't exist.
+- A capability MAY say what its input stands for, like the title behind an id:
+  `explain(input, who)`, called with the checked input and the calling user when
+  an approval is created, and saved with it as `explanation`. It MUST be shown
+  as text next to the exact input, never instead of it, on one line without
+  characters that hide or reorder, and at most 300 characters. One that throws,
+  takes over 2 seconds or returns anything but text leaves `explanation` null:
+  it MUST NOT fail the call or show its error.
+- `run` is `{ command, input }` of the command that asked, so that the host can
+  offer to run it again after a yes. It is null for an event handler's call, and
+  MAY be null when it is long (the reference: over 10,000 characters). When
+  another command, or another input, asks the same question while it waits, `run`
+  becomes that one: the last tried is the one to offer. An event's call leaves it.
 - An `approved` call goes through once: the approval is used up before the
   capability runs.
 - A `denied` call fails with an error that contains `said no`, and the
@@ -448,7 +488,8 @@ is time-limited:
 - These errors say "the user", not the user's id: they are shown to the
   person and read by the feature, and an id reads as a name. They don't
   repeat the input, which stays out of the audit log; the host shows it with
-  the approval.
+  the approval. The same goes for the other errors, install requests and tools:
+  they say "you" or "the user".
 - Approvals expire 24 hours after they were asked for, by the surface's
   clock. At most 20 MAY wait per user; past that, calls fail and say so.
 - Approvals are kept in the host's store: they survive a restart, and a yes
@@ -491,7 +532,10 @@ two that react to each other never stop.
   nothing before them, and an event the app causes reaches everyone it concerns.
 - The SDK follows async work with what its platform has: `AsyncLocalStorage`
   in Node, `contextvars` in Python. It doesn't cross a queue, another process or
-  a client: there, the event counts as the app's. In a browser, which has no
+  a client on its own. So `cause()` gives what led to the current work as JSON,
+  and `causedBy(cause, fn)` does a queued job as part of it, in any process: the
+  features in it are skipped, and a caller's limited scopes (section 13) still
+  hold. Without that, the event counts as the app's. In a browser, which has no
   such thing yet, nothing is skipped.
 - **Before hooks aren't a guard against the feature that has them.** A
   feature's own hook isn't asked about what it caused, and so not about what
@@ -577,8 +621,9 @@ feature a private JSON key-value store.
   changes nothing.
 - The namespace MUST be an unambiguous encoding of user and name, such as a JSON
   array, never a plain concatenation.
-- Storage keyed by a source hash SHOULD be deleted on uninstall, because no
-  future version can reach it.
+- Storage MUST be deleted when the last install that uses it is uninstalled
+  (section 5, Uninstalling). Otherwise nothing lists it, and any later feature
+  given that name could read it.
 - Operations on one feature's storage run one at a time, across processes too
   (section 5, Several processes).
 - When the host's store fails, the feature is told only that the app had an
@@ -705,6 +750,10 @@ these mistakes, introduced on purpose, fails at least one case:
   process installed; features started before `restore()`; a `swap` that isn't
   used, or whose loser doesn't try again; an event every process fires; a yes
   or an install request used in two processes; approvals left by an uninstall;
+- data left by an uninstall, or deleted while another install shares it; a
+  `forget` that leaves storage, secrets, approvals or the user's id, takes
+  another user's, or repeats in its audit entry what it erased; a run that
+  saves something after either;
 - extensions (section 11) that aren't asked before an install, whose veto is
   ignored, that are asked again on restore or asked as the installing user,
   that see the grant as the scopes used or don't see the code; audit entries
@@ -742,9 +791,13 @@ these mistakes, introduced on purpose, fails at least one case:
   for changed code, keeps requests without bound, or lets the agent's words
   pass for Graft's; that installs more than the request showed, or loses what
   it replaces when the install fails; that tries a feature on the real app, or
-  tells an agent the host's own errors.
+  tells an agent the host's own errors;
+- screens (section 14) that act for a user the browser names, answer or show
+  another user's things, take a request from another site or from nobody knows
+  where, can be framed or cached, show the app's own errors, or offer a yes to
+  a call they don't show whole.
 
-The Python SDK keeps 360 such broken copies as a standing test
+The Python SDK keeps 389 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -780,6 +833,11 @@ level in Python. `graft guide` prints the host's `GRAFT.md`.
 `graft try <feature.js> [steps] [options]` MUST:
 - call `devMode` once per try, and use only the surface it returns: nothing
   touches the host's own surface, and each try starts from fresh data;
+- refuse to go on when, while `devMode` ran, a surface other than the one it
+  returns was restored, or one made earlier was sent events: the app's own code
+  then used its real surface, usually because sample data was added too early.
+  It also sets the environment variable `GRAFT_DEV` before it loads the file, so
+  that the app can refuse to open its real data;
 - install the feature for the sample user, granting `--grant`'s scopes, by
   default `["*"]`, which never includes network domains or secrets
   (section 5);
@@ -790,6 +848,14 @@ level in Python. `graft guide` prints the host's `GRAFT.md`.
   of each day in the sample user's time zone, then fire what is due; later
   steps keep that clock), `--call <capability> ['{json}']`, and the host's own
   `--<step> ['{json}']`;
+- replace a string in a step's JSON that is `"$step1.id"` with that part of what
+  an earlier step returned, as the report shows it: a command's or call's
+  result, the deliveries, or a host step's sections. Steps count from 1 as
+  given, and each day of a `--tick` is one. List items go by number
+  (`"$step1.0.id"`). A reference to a later step, or one written another way
+  (`$1.id`, `{{step1.id}}`), MUST be refused before anything runs, and one that
+  finds nothing fails its step, naming what is there;
+- with `--zone <IANA name>`, use that as the sample user's time zone;
 - run `--call` as the sample user would act in the app itself: one of the
   host's capabilities (not a built-in), its input checked against the
   capability's shape, with no feature, `needs`, grant or approval, and errors
@@ -1329,6 +1395,30 @@ lines, and up to 500 characters of a waiting call's input.
   that spins uses a core for up to the CPU limit each time, so lower `limits`
   where many people share a machine.
 
+## 14. Screens
+
+A host may serve ready-made screens to its users over HTTP: in the reference
+SDKs, `panel()` and the `<graft-panel>` element. The paths and fields are the
+SDK's own. What such a host must do:
+
+- **Who.** The user MUST come only from the app's own session. An id in a
+  request that belongs to somebody else MUST be refused as if it didn't exist,
+  for every action. A sign-in check that throws, takes too long or returns
+  anything but a user's id MUST sign nobody in.
+- **From where.** An action MUST be refused unless the browser says it comes
+  from the app's own site (`Sec-Fetch-Site: same-origin`, or an `Origin` whose
+  host is the request's `Host`), and also when it says nothing. Answers MUST NOT
+  be readable, framed or cached by others.
+- **What is shown.** The app's own errors MUST NOT be, in answers or in the log.
+  An approval MUST show its whole input, or offer no yes. Offering to run the
+  command again after a yes MUST show that command's whole input too, since it
+  does more than the call: an agent may have written it. A failed run MUST show
+  its own error, not another run's question. Before saying what code would
+  replace, the host MUST look at what other processes installed. Long results are cut,
+  and say so. Names, reasons and results are a feature's or an agent's own
+  words: they MUST be shown as text, marked as theirs, without characters that
+  hide or reorder.
+
 ## Changes in 0.3
 
 0.3 adds the four items the Actual Budget proof of concept found friction on,
@@ -1367,6 +1457,18 @@ starts from GRAFT.md alone has built an Actual feature on each.
   host's store, and `restore()` runs them again after a restart with the same
   ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
   on the surface removes one, running or not.
+- **Queued jobs:** `cause()` and `causedBy(cause, fn)` carry what led to a job
+  through a queue (section 7).
+- **`graft try`** takes `"$step1.id"` in a step's JSON and `--zone`, numbers
+  steps as they were given, and names the app's own file and line when loading
+  its developer mode fails (section 10).
+- **Words for people:** `label` on capabilities, events and before hooks (section
+  2), and `explain` for what an approval's input stands for (section 6).
+  Approvals gained `label` and `explanation`; texts say "the user", not the id.
+- **Uninstalling deletes what a feature saved** (section 5), where it used to
+  stay under the feature's name, listed nowhere. `forget(user)` deletes
+  everything kept for a user. Storage of named features uninstalled before this
+  is still in the store, under keys that start with `["<user>","name",`.
 - **Several processes on one store:** with a store that has `swap`, an install,
   an uninstall or an answer in one process holds in the others, and scheduled
   events fire once (section 5, Several processes). Approvals are saved, so
@@ -1423,6 +1525,8 @@ starts from GRAFT.md alone has built an Actual feature on each.
   users (section 6); `authenticate` may limit a caller's scopes (section 13).
 - **A feature doesn't hold up the host (changed):** not with a loop, and not
   with what it hands over, which is bounded (section 4.7).
+- **Screens:** what a host that serves them must do (section 14), and an
+  approval's `run`, the command to run again after a yes (section 6).
 
 ## Changes in 0.2
 

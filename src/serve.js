@@ -92,7 +92,7 @@ function devProcess(file, ms) {
 }
 
 /** Headers as a plain object with lowercase names, from Node's, a Fetch API Headers, or a plain object. */
-function plainHeaders(headers = {}) {
+export function plainHeaders(headers = {}) {
   const pairs = typeof headers.entries === "function" ? [...headers.entries()] : Object.entries(headers);
   return Object.fromEntries(pairs.filter(([, v]) => v !== undefined).map(([k, v]) => [k.toLowerCase(), Array.isArray(v) ? v.join(", ") : String(v)]));
 }
@@ -232,21 +232,28 @@ export function endpoint(s, { dev, contracts, onRequest, devMs = DEV_MS } = {}) 
     }
   }
 
-  /** Answer a server whose body was read before this was asked: whoever sets the app up sees what to change. */
-  const taken = (error) => {
-    if (error.message === BODY_TAKEN) return refuse(500, BODY_TAKEN);
-    throw error;
-  };
+  return mounted(respond, (message) => refuse(500, message));
+}
 
+/**
+ * A handler for what the app's server has (see endpoint) around `respond(request, original)`, which takes and
+ * returns plain objects. `taken` answers when the body was read before: whoever sets the app up sees what to change.
+ */
+export function mounted(respond, taken) {
+  const answer = (request, original) =>
+    respond(request, original).catch((error) => {
+      if (error.message === BODY_TAKEN) return taken(BODY_TAKEN);
+      throw error;
+    });
   return async (request, response) => {
-    if (typeof response?.writeHead === "function") return answerNode(request, response, (r) => respond(r).catch(taken));
-    if (typeof request?.arrayBuffer !== "function") return respond(request);
-    const { status, headers, body } = await respond({ method: request.method, headers: request.headers, signal: request.signal, body: (max) => webBody(request, max) }).catch(taken);
+    if (typeof response?.writeHead === "function") return answerNode(request, response, (r) => answer(r, request));
+    if (typeof request?.arrayBuffer !== "function") return respond(request, request);
+    const { status, headers, body } = await answer({ method: request.method, url: request.url, headers: request.headers, signal: request.signal, body: (max) => webBody(request, max) }, request);
     return new Response(body || null, { status, headers });
   };
 }
 
-const BODY_TAKEN = "endpoint() needs the request's body as it was sent, but something read it first. Mount it before what parses bodies, like express.json()";
+export const BODY_TAKEN = "Graft needs the request's body as it was sent, but something read it first. Mount it before what parses bodies, like express.json()";
 
 /** Who authenticate() said is calling, and the scopes they're limited to, or null for no limit. An answer of another shape is passed on as it is, to be refused. */
 function callerOf(found) {
@@ -292,8 +299,8 @@ function nodeBody(request, max) {
 async function answerNode(request, response, respond) {
   const hangUp = new AbortController();
   response.once("close", () => response.writableFinished || hangUp.abort());
-  const { status, headers, body } = await respond({ method: request.method, headers: request.headers, signal: hangUp.signal, body: (max) => nodeBody(request, max) }).catch((error) => {
-    if (!hangUp.signal.aborted) console.error(`Graft: a request to the endpoint failed: ${error?.stack ?? error}`);
+  const { status, headers, body } = await respond({ method: request.method, url: request.url, headers: request.headers, signal: hangUp.signal, body: (max) => nodeBody(request, max) }).catch((error) => {
+    if (!hangUp.signal.aborted) console.error(`Graft: a request failed: ${error?.stack ?? error}`);
     return { status: 500, headers: {}, body: "" };
   });
   if (response.destroyed) return;

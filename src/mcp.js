@@ -248,7 +248,7 @@ function toolList(host, user) {
     {
       name: "request_install",
       title: `Ask a person to install a feature in ${app}`,
-      description: `Ask ${user === undefined ? "a person" : user} to install a feature in ${app}. This never installs it: it checks the feature installs on the sample data with grant (default ["*"], as in try), then saves the code and a request listing exactly the scopes the feature uses, for ${user === undefined ? "a person" : "them"} to approve or refuse${user === undefined ? "" : `, in ${app}. Call features to see whether they did. To update a feature of theirs, keep its name: the new one replaces it and gets its saved data`}. Try it first, and end with one whole run in which every step works: the request shows the fullest such run of exactly this code, and whoever updates the feature later repeats it.`,
+      description: `Ask ${user === undefined ? "a person" : "the user"} to install a feature in ${app}. This never installs it: it checks the feature installs on the sample data with grant (default ["*"], as in try), then saves the code and a request listing exactly the scopes the feature uses, for ${user === undefined ? "a person" : "them"} to approve or refuse${user === undefined ? "" : `, in ${app}. Call features to see whether they did. To update a feature of theirs, keep its name: the new one replaces it and gets its saved data`}. Try it first, and end with one whole run in which every step works: the request shows the fullest such run of exactly this code, and whoever updates the feature later repeats it.`,
       inputSchema: object({
         code: { type: "string", description: "The feature's source code." },
         grant: strings('The scopes it was tried with, as in try\'s --grant: default ["*"]. Add net:<domain> and secret:<name> if it uses them.'),
@@ -262,15 +262,15 @@ function toolList(host, user) {
     ...tools,
     {
       name: "features",
-      title: `${user}'s features in ${app}`,
-      description: `The features ${user} has installed in ${app}, with the commands you can run and the input each takes, any that aren't running and why, and the install requests waiting for them or denied.`,
+      title: `The user's features in ${app}`,
+      description: `The features the user has installed in ${app}, with the commands you can run and the input each takes, any that aren't running and why, and the install requests waiting for them or denied.`,
       inputSchema: object({}),
       annotations: { readOnlyHint: true },
     },
     {
       name: "run",
       title: `Run a command in ${app}`,
-      description: `Run a command of a feature ${user} has installed, on their real data in ${app}, not the sample data. Call features for the commands. A call that needs ${user}'s approval fails and says so: stop there, and run the same command with the same input again once they've approved it in ${app}. You can't approve it.`,
+      description: `Run a command of a feature the user has installed, on their real data in ${app}, not the sample data. Call features for the commands. A call that needs the user's approval fails and says so: stop there, and run the same command with the same input again once they've approved it in ${app}. You can't approve it.`,
       inputSchema: object({
         feature: { type: "string", description: "The feature's id or name, from features." },
         command: { type: "string", description: "The command's name." },
@@ -280,8 +280,8 @@ function toolList(host, user) {
     },
     {
       name: "approvals",
-      title: `Calls waiting for ${user}'s approval`,
-      description: `The calls by ${user}'s features that wait for their approval in ${app}, and answers not used yet. Only ${user} can answer, in ${app}.`,
+      title: `Calls waiting for the user's approval`,
+      description: `The calls by the user's features that wait for their approval in ${app}, and answers not used yet. Only the user can answer, in ${app}.`,
       inputSchema: object({}),
       annotations: { readOnlyHint: true },
     },
@@ -343,11 +343,11 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
       const made = await dev.request(code, { grant, why, tried: passed.get(hashOf(code))?.args ?? null });
       const { name, grant: scopes } = made.request;
       if (live) {
-        if (made.request.surfaceVersion !== host.version) throw new Error(`${app} is at ${host.version}, but its developer mode is at ${made.request.surfaceVersion}, so nothing was requested. Tell ${user} that ${app}'s graft.dev.js needs the same version`);
+        if (made.request.surfaceVersion !== host.version) throw new Error(`${app} is at ${host.version}, but its developer mode is at ${made.request.surfaceVersion}, so nothing was requested. Tell the user that ${app}'s graft.dev.js needs the same version`);
         const asked = await host._requestInstall(user, made);
         await save?.(asked);
         return {
-          content: [{ type: "text", text: `Asked ${user} to install "${name}" in ${app}: request ${asked.id}. Nothing is installed: they review the scopes it asks for (${scopes.join(", ") || "none"}) and approve or deny it in ${app}. You can't approve it. Call features to see what they answered.` }],
+          content: [{ type: "text", text: `Asked the user to install "${name}" in ${app}: request ${asked.id}. Nothing is installed: they review the scopes it asks for (${scopes.join(", ") || "none"}) and approve or deny it in ${app}. You can't approve it. Call features to see what they answered.` }],
           structuredContent: { request: { id: asked.id, status: asked.status, ...made.request } },
         };
       }
@@ -383,8 +383,8 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
         await host.sync(user);
         const found = mine().filter((f) => f.id === wanted);
         const named = found.length ? found : mine().filter((f) => f.name === wanted);
-        if (!named.length) throw new Error(`${user} has no running feature "${clip(wanted, 100)}". They have: ${mine().map((f) => `${f.name} (${f.id})`).join(", ") || "none"}. Call features for more`);
-        if (named.length > 1) throw new Error(`${user} has ${named.length} features named "${clip(wanted, 100)}". Pass the id: ${named.map((f) => f.id).join(", ")}`);
+        if (!named.length) throw new Error(`The user has no running feature "${clip(wanted, 100)}". They have: ${mine().map((f) => `${f.name} (${f.id})`).join(", ") || "none"}. Call features for more`);
+        if (named.length > 1) throw new Error(`The user has ${named.length} features named "${clip(wanted, 100)}". Pass the id: ${named.map((f) => f.id).join(", ")}`);
         const [feature] = named;
         const done = { feature: feature.name, id: feature.id, command: clip(command, 100) };
         try {
@@ -403,7 +403,7 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
 
   const info = { name: "graft", title: live ? `${app} (Graft)` : `${app} (Graft developer mode)`, version: SPEC.split("/")[1] };
   const instructions = live
-    ? `${app}'s Graft surface, for ${user}. To build a feature, read guide first: it is the whole API. Run it with try on sample data (never ${user}'s), fix what fails, then call request_install: ${user} approves it in ${app}, not you. Then features lists its commands, and run runs them on ${user}'s real data.`
+    ? `${app}'s Graft surface, for the user who signed you in. To build a feature, read guide first: it is the whole API. Run it with try on sample data (never the user's), fix what fails, then call request_install: the user approves it in ${app}, not you. Then features lists its commands, and run runs them on the user's real data.`
     : `${app}'s Graft surface, in developer mode. Read guide first: it is the whole API. Write a feature, run it with try on sample data (never the real app), fix what fails, then call request_install so a person can approve the scopes it uses.`;
   const reply = (id, result) => ({ jsonrpc: "2.0", id, result });
   const fail = (id, code, message, data) => ({ jsonrpc: "2.0", id, error: { code, message, ...(data && { data }) } });
@@ -416,7 +416,7 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
       return reply(id, await tools[name](params.arguments));
     } catch (error) {
       if (live && error.hostOnly) console.error(`Graft: ${name} failed for ${user}: ${error.message}`);
-      const text = live && error.hostOnly ? `${app} had a problem of its own, so ${name} didn't go through. Try again later, and tell ${user} if it keeps failing` : error.message;
+      const text = live && error.hostOnly ? `${app} had a problem of its own, so ${name} didn't go through. Try again later, and tell the user if it keeps failing` : error.message;
       return reply(id, { content: [{ type: "text", text }], isError: true });
     }
   }

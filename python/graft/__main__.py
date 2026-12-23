@@ -26,7 +26,7 @@ import threading
 from pathlib import Path
 
 from ._devmode import USAGE, new_feature, render_report, try_feature
-from ._hostfile import CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, find_up, load_surface, read_all
+from ._hostfile import CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, find_up, load_dev, load_surface, read_all
 from ._mcp import serve_stdio
 from ._request import plain
 from ._serve import serve
@@ -45,7 +45,7 @@ def find_host(explicit: str | None) -> tuple[Surface, Path]:
     if path is None:
         raise GraftError(f"No {DEV_FILE} here or in a folder above. Run graft in the app's folder, or pass "
                          f"--host <path to its {DEV_FILE}>")
-    return load_surface(path), path
+    return load_dev(path), path
 
 
 async def answer_typed(host: Surface, line: str) -> str | None:
@@ -74,7 +74,7 @@ async def answer_typed(host: Surface, line: str) -> str | None:
 
 
 def _shown(request: dict) -> str:
-    return f"{request['markdown']}\napprove {request['id']}, or deny {request['id']}"
+    return f"For {plain(request['user'])}:\n{request['markdown']}\napprove {request['id']}, or deny {request['id']}"
 
 
 INPUT_SHOWN = 500  # the most of a waiting call's input graft serve prints, so it can't push the rest out of sight
@@ -86,7 +86,8 @@ def _clipped(text: str, most: int) -> str:
 
 def _shown_call(a: dict) -> str:
     shown = _clipped(plain(json.dumps(a['input'], ensure_ascii=False, separators=(',', ':'))), INPUT_SHOWN)
-    return f"{a['id']}: {plain(a['user'])}'s {plain(a['feature'])} wants {a['capability']}: {a['does']} Input: {shown}"
+    stands_for = f" ({a['explanation']})" if a["explanation"] else ""
+    return f"{a['id']}: {plain(a['user'])}'s {plain(a['feature'])} wants {a['capability']}: {a['label']}{stands_for} Input: {shown}"
 
 
 async def _waiting(host) -> list[dict]:

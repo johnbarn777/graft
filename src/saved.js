@@ -43,6 +43,7 @@ export function savedIn(store) {
 
     async remove(key) {
       if (typeof store.delete === "function") await ask("delete", key);
+      else if (await get(key)) await ask("set", key, ""); // Read as nothing everywhere
     },
 
     /**

@@ -8,17 +8,18 @@ import json
 import re
 import time
 import traceback
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from inspect import isawaitable
 
 from ._builtins import (
-    BEFORE_PREFIX, BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
+    BEFORE_PREFIX, BUILTIN_CAPABILITIES, TIME_LABELS, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
     TIME_EVENTS, Refusal, Storage, clock_of, default_fetch, host_matches, is_covered, iso_utc,
     is_host_pattern, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
     zone_problem,
 )
-from ._cause import NOTHING, Cause, both, cause_now, caused_by
+from ._cause import NOTHING, Cause, both, cause_now, caused_by, watch
 from ._describe import render_guide
 from ._errors import GraftError, HostError
 from ._extensions import AUDIT_BATCH, EXTENSION_OPTIONS, graft_definition, install_payload, spec_entry
@@ -39,6 +40,8 @@ POLICY_SECONDS = 2.0
 EFFECTS = ("read", "write", "destructive")
 APPROVAL_HOURS = 24
 APPROVALS_WAITING = 20
+RUN_KEEP = 10_000  # the longest command and input kept with an approval, to offer running it again
+EXPLAINED = 300  # the most characters of a capability's explain that an approval shows
 REQUESTS_KEEP = 20
 REQUESTS_SIZE = 2 * 1024 * 1024
 _NAME = re.compile(r"^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$", re.ASCII)
@@ -69,6 +72,9 @@ def surface(**spec) -> "Surface":
                                            # restore() then runs only the features that still fit, keeps the rest
         capabilities={"notes.list": {"does": "...", "scope": "notes:read", "input": {...}, "run": fn,
                                      "effect": "read"}},   # read, write (the default) or destructive
+                                             # "label": a short sentence for people, shown where they grant or
+                                             # approve it instead of "does"; "explain": fn(input, who) saying
+                                             # what an approval's input stands for, like the title behind an id
                                              # "deprecated": "Use ... instead" on a capability, event or hook:
                                              # it still works, and GRAFT.md and the audit log say so
         events={"note.saved": "A note was saved. Payload: { id }"},
@@ -135,6 +141,8 @@ class Surface:
             raise GraftError('dev_mode should be a function that returns {"surface": ..., "user": ...}: a new surface '
                              "over sample data, and the sample user")
         self.dev_mode = dev_mode
+        if watch.get() is not None:
+            watch.get()["made"].append(self)
         if authenticate is not None and not callable(authenticate):
             raise GraftError("authenticate should be a function that takes a request's headers and returns the "
                              "signed-in user's id, or None to refuse")
@@ -167,6 +175,10 @@ class Surface:
                 raise GraftError(f'Capability "{key}" needs a run(input, who) function')
             if not cap.get("does"):
                 raise GraftError(f'Capability "{key}" needs a one-sentence "does" description')
+            _check_label(f'Capability "{key}"', cap)
+            if cap.get("explain") is not None and not callable(cap["explain"]):
+                raise GraftError(f'Capability "{key}" explain should be a function from the input to a short text for '
+                                 "the person asked to approve a call, like lambda input, who: title_of(who.user, input[\"id\"])")
             if cap.get("effect") is not None and cap["effect"] not in EFFECTS:
                 raise GraftError(f'Capability "{key}" effect should be "read", "write" or "destructive"')
             _check_deprecated(f'Capability "{key}"', cap)
@@ -181,6 +193,7 @@ class Surface:
         self.approval_effects = list(dict.fromkeys(approve))
         self._kept: dict[str, dict] = {}
         self._event_notes = {}
+        self._event_labels = dict(TIME_LABELS)
         for event, means in list(events.items()):
             if event.startswith(RESERVED_EVENT_PREFIX):
                 raise GraftError(f'"{RESERVED_EVENT_PREFIX}" events are built in; rename event "{event}"')
@@ -190,6 +203,8 @@ class Surface:
                 if not isinstance(means.get("means"), str) or not means["means"]:
                     raise GraftError(f'Event "{event}" needs a "means" sentence: what happened, and its payload')
                 _check_deprecated(f'Event "{event}"', means)
+                _check_label(f'Event "{event}"', means)
+                self._event_labels[event] = means.get("label")
                 events[event] = means["means"]
                 self._event_notes[event] = means.get("deprecated")
         self.hooks = {}
@@ -201,6 +216,7 @@ class Surface:
             if hook.get("scope") is not None and (not isinstance(hook["scope"], str) or not hook["scope"]):
                 raise GraftError(f'Before hook "{key}" scope should be a string, like "transactions:write"')
             _check_deprecated(f'Before hook "{key}"', hook)
+            _check_label(f'Before hook "{key}"', hook)
             if hook.get("changes") is not None:
                 try:
                     validate_shape(hook["changes"], f'Before hook "{key}" changes')
@@ -208,7 +224,7 @@ class Surface:
                     raise GraftError(str(error)) from None
             self.hooks[key] = {"means": hook["means"], "scope": hook.get("scope") or f"{BEFORE_PREFIX}{key}",
                                "changes": dict(hook["changes"]) if hook.get("changes") else None,
-                               **_deprecation(hook)}
+                               **_label(hook), **_deprecation(hook)}
         for pattern in network:
             if not is_host_pattern(pattern):
                 raise GraftError(f'network entry "{pattern}" should be a domain like "api.example.com" or "*.example.com"')
@@ -288,14 +304,14 @@ class Surface:
             "about": self.about,
             "version": self.version,
             "capabilities": [
-                {"name": k, "does": c["does"], "scope": _scope_of(k, c), "input": self._inputs[k][0],
+                {"name": k, "does": c["does"], **_label(c), "scope": _scope_of(k, c), "input": self._inputs[k][0],
                  "effect": _effect_of(c), "approval": _effect_of(c) in self.approval_effects,
                  **_deprecation(c)}
                 for k, c in self.capabilities.items()
             ],
-            "events": [{"name": k, "means": v, **_deprecation({"deprecated": self._event_notes.get(k)})}
+            "events": [{"name": k, "means": v, **_label({"label": self._event_labels.get(k)}), **_deprecation({"deprecated": self._event_notes.get(k)})}
                        for k, v in self.all_events.items()],
-            "before": [{"name": k, "means": h["means"], "scope": h["scope"], "changes": h["changes"], **_deprecation(h)}
+            "before": [{"name": k, "means": h["means"], **_label(h), "scope": h["scope"], "changes": h["changes"], **_deprecation(h)}
                        for k, h in self.hooks.items()],
             "builtins": [{"name": k, "does": b["does"], "input": b["input"]} for k, b in self.builtins.items()],
             "network": list(self.network),
@@ -327,8 +343,8 @@ class Surface:
 
     async def approvals(self, user: str | None = None) -> list[dict]:
         """Calls waiting for a person's answer, and answers not yet used, oldest first. Show the user
-        each one (`does` and `input` say what it will do), then call approve(id) or deny(id). An
-        approval lasts 24 hours. Pass a user for only theirs."""
+        each one: `label` says what it will do, `input` is exactly what with, and `explanation` (from the capability's
+        `explain`, or None) what that stands for. Then call approve(id) or deny(id). An approval lasts 24 hours. Pass a user for only theirs."""
         live = []
 
         def look(all):
@@ -369,34 +385,54 @@ class Surface:
 
         await self._update_list(APPROVALS_KEY, "approvals", "approvals", live)
 
-    async def _approval(self, feature, capability, cap, value, entry):
+    async def _approval(self, feature, capability, cap, value, checked, entry, command):
         """Use an approval for this exact call, or ask for one. Returns once there is a yes, used up; raises while
         there is none."""
         key = to_json([feature.id, capability, json.dumps(value, sort_keys=True, ensure_ascii=False,
                                                           separators=(",", ":"))])
+        run = command if command and len(to_json(command)) <= RUN_KEEP else None
         found = None
+        made = False
+        explanation = not_asked = object()
 
         def use_or_ask(all):
-            nonlocal found
+            nonlocal found, made
+            made = False
             found = next((a for a in all["approvals"] if a["_key"] == key), None)
             if found and found["status"] == "approved":
                 return {**all, "approvals": [a for a in all["approvals"] if a is not found]}
             if found:
-                return None
+                if found["status"] != "waiting" or not command or found["run"] == run:
+                    return None
+                # Another run asks the same: after a yes, the one tried last is the one to offer again.
+                asked, was = {**found, "run": run}, found
+                found = asked
+                return {**all, "approvals": [asked if a is was else a for a in all["approvals"]]}
             waiting = sum(1 for a in all["approvals"] if a["user"] == feature.user and a["status"] == "waiting")
             if waiting >= APPROVALS_WAITING:
                 raise Refusal(f'"{capability}" needs the user\'s approval, and {APPROVALS_WAITING} calls are already '
                               "waiting for it. Ask them to approve or deny those first")
+            if explanation is not_asked:
+                return None
             now = self.now()
             found = {
                 "id": f"a{all['next']}", "user": feature.user, "feature": feature.name, "feature_id": feature.id,
-                "feature_hash": feature.hash, "capability": capability, "does": cap["does"], "input": value,
+                "feature_hash": feature.hash, "capability": capability, "does": cap["does"],
+                "label": cap.get("label") or cap["does"], "input": value, "explanation": explanation,
+                "run": run,
                 "status": "waiting", "at": iso_utc(now), "expires_at": iso_utc(now + timedelta(hours=APPROVAL_HOURS)),
                 "_key": key, "_expires": (now + timedelta(hours=APPROVAL_HOURS)).timestamp(),
             }
+            made = True
             return {"next": all["next"] + 1, "approvals": [*all["approvals"], found]}
 
         await self._update_approvals(use_or_ask)
+        if found is None:
+            who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
+            explanation = await _explained(cap, checked, who)
+            await self._update_approvals(use_or_ask)
+        if made and await self._too_late(feature):
+            raise Refusal(f'{feature.name} was uninstalled, so "{capability}" didn\'t run')
         entry["approval"] = found["id"]
         if found["status"] == "approved":
             return
@@ -467,7 +503,7 @@ class Surface:
         request = made["request"]
         for scope in request["grant"]:
             if not await self._allowed(user, scope):
-                raise GraftError(f'{user} isn\'t allowed to grant "{scope}" on {self.name}, so nothing was requested. '
+                raise GraftError(f'This user isn\'t allowed to grant "{scope}" on {self.name}, so nothing was requested. '
                                  f'Write it without what needs "{scope}"')
         asked = []
         same_if = ("name", "hash", "why", "grant", "tried")
@@ -481,7 +517,7 @@ class Surface:
                 return None
             others = [r for r in theirs if r["name"] != request["name"]]
             if sum(1 for r in others if r["status"] == "waiting") >= REQUESTS_KEEP:
-                raise GraftError(f"{user} already has {REQUESTS_KEEP} install requests waiting. Ask them to answer "
+                raise GraftError(f"The user already has {REQUESTS_KEEP} install requests waiting. Ask them to answer "
                                  "those first")
             dropped = {r["id"] for r in theirs if r["name"] == request["name"]}
             asked[:] = [f"r{all['next']}"]
@@ -494,7 +530,7 @@ class Surface:
                 dropped.add(oldest["id"])
                 total -= len(to_json(oldest))
             if total > REQUESTS_SIZE:
-                raise GraftError(f"{user}'s waiting install requests would hold too much code. Send a smaller feature, "
+                raise GraftError(f"The user's waiting install requests would hold too much code. Send a smaller feature, "
                                  "or ask them to answer those waiting first")
             return {"next": all["next"] + 1,
                     "requests": [*(r for r in all["requests"] if r["id"] not in dropped), kept]}
@@ -530,14 +566,14 @@ class Surface:
         key = to_json([user, name])
         if value is None:
             if self._secret_store.can_delete:
-                await self._secret_store.delete(key)
+                await self._in_secret_store("delete", key)
             else:
-                await self._secret_store.set(key, "")
+                await self._in_secret_store("set", key, "")
             return
         problem = secret_value_problem(value)
         if problem:
             raise GraftError(f'The "{name}" secret wasn\'t stored: {problem}')
-        await self._secret_store.set(key, value)
+        await self._in_secret_store("set", key, value)
 
     async def secrets(self, user: str) -> list[dict]:
         """This surface's secrets and whether a user has stored each one, for your settings screen. Never the values."""
@@ -545,8 +581,15 @@ class Surface:
                 for k, s in self.secret_specs.items()]
 
     async def _secret_value(self, user: str, name: str) -> str | None:
-        value = await self._secret_store.get(to_json([user, name]))
+        value = await self._in_secret_store("get", to_json([user, name]))
         return value if isinstance(value, str) and value else None
+
+    async def _in_secret_store(self, op, *args):
+        """What goes wrong in the secret store is for the host to read, not for a feature or a user."""
+        try:
+            return await getattr(self._secret_store, op)(*args)
+        except Exception as error:
+            raise HostError(f"the secret store failed: {error}") from error
 
     # ── install ─────────────────────────────────────────────────────────────
 
@@ -560,6 +603,8 @@ class Surface:
 
         Returns [{"id", "name", "user", "ok", "error"?}]."""
         self._joined = True
+        if watch.get() is not None:
+            watch.get()["used"].append(self)
         self._start_clock()  # features to tick may come from another process
         results = []
         for user in (await self._index())["users"]:
@@ -634,8 +679,9 @@ class Surface:
             raise GraftError(f"{feature.name} was uninstalled, so it can't run. Install it again to use it")
 
     async def uninstall(self, id: str, *, user: str | None = None) -> None:
-        """Uninstall a feature by id, whether it's running or was kept by restore(). Returns once
-        it's gone from the store, so it won't come back after a restart. Pass `user`, the person
+        """Uninstall a feature by id, whether it's running or was kept by restore(). What it saved is deleted with it,
+        unless another install shares it: to update a feature and keep its data, install the new version under the
+        same name instead. Returns once it's gone from the store, so it won't come back after a restart. Pass `user`, the person
         asking, when the id comes from a request of theirs: only their own features can be uninstalled."""
         started = time.perf_counter()
         feature = next((f for f in self._features if f.id == id and user in (None, f.user)), None)
@@ -645,14 +691,67 @@ class Surface:
         users = (await self._index())["users"] if user is None else [user]
         r = next((r for r in await self._installs_of(users) if r.get("id") == id), None)
         if r is None and user is not None:
-            raise GraftError(f'{user} has no feature "{_clip(id, 100)}". It may be uninstalled already. List theirs with '
+            raise GraftError(f'This user has no feature "{_clip(id, 100)}". It may be uninstalled already. List theirs with '
                              "features(user) and kept(user)")
-        if r is None or not await self._drop(r["user"], id):
+        if r is None or not await self._drop(r["user"], id, _storage_key(r)):
             return
-        if not r.get("name") and isinstance(r.get("source"), str):
-            digest = hashlib.sha256(r["source"].encode("utf-8")).hexdigest()
-            await self._saved.remove(to_json([r["user"], "source", digest]))
         self._audit_gone(r, started)
+
+    async def forget(self, user: str) -> None:
+        """Delete everything Graft keeps for a user, for when they leave or ask you to: their features, running or
+        not, and what those saved, their install requests and approvals, and their secrets. End their sessions and
+        keys first, so that nothing new is made. Runs still going can't save anything afterwards. Call it again if it
+        fails, or to be sure. It leaves one audit entry, graft.forget. What it can't reach is yours to delete: the
+        audit entries your `audit` callback saved, what extensions kept from the audit log, and secrets this surface
+        no longer declares."""
+        if not isinstance(user, str) or not user:
+            raise GraftError("forget() needs the id of the user to forget: forget(user)")
+        started = time.perf_counter()
+        for f in self.features(user):
+            self._unload(f)
+        more = True
+        while more:
+            theirs = await self._installs_of([user])
+            ids = {r.get("id") for r in theirs}
+            keys = {_storage_key(r) for r in theirs}
+            # Their data goes first, while the list still says where it is, so that a call after a failed one can finish.
+            for key in keys:
+                await self._drop_data(key)
+            left = []
+
+            def drop(now):
+                left[:] = [r for r in now if r.get("id") not in ids]
+                return list(left) if ids else None
+
+            await self._update_installs(user, drop)
+            # Again, for what a run saved in between. From here on, a run that saves something sees its feature is gone.
+            for key in keys:
+                await self._drop_data(key)
+            for id in ids:
+                self._mine.add(id)
+                await self._drop_rest(id)
+            if not left:
+                await self._saved.remove(_installs_key(user))
+
+            def unlist(raw):
+                index = _read_index(raw)
+                return to_json({**index, "users": [u for u in index["users"] if u != user]}) if user in index["users"] else None
+
+            await self._saved.update(INSTALLS_KEY, unlist)
+            more = bool(await self._installs_of([user]))
+        if await self._saved.get(APPROVALS_KEY):
+            await self._update_approvals(lambda all: {**all, "approvals": [a for a in all["approvals"] if a["user"] != user]})
+        if await self._saved.get(REQUESTS_KEY):
+            await self._update_requests(lambda all: {**all, "requests": [r for r in all["requests"] if r["user"] != user]})
+        for name in self.secret_specs:
+            await self.set_secret(user, name, None)
+        for f in self.features(user):
+            self._unload(f)
+        self._kept = {id: k for id, k in self._kept.items() if k["user"] != user}
+        self._seen.pop(user, None)
+        self.audit_log[:] = [e for e in self.audit_log if e["user"] != user]
+        self._audit_install("forget", started, user=user, name=None, id=None, hash=None, version=self.version,
+                            origin=None, grant=[], outcome="forgotten")
 
     def _audit_gone(self, r: dict, started):
         """The audit entry for a saved install that's gone."""
@@ -662,16 +761,14 @@ class Surface:
 
     async def _remove(self, feature: "Feature", started):
         """Take a feature that was just stopped here out of the store."""
-        there = await self._drop(feature.user, feature.id)
-        if json.loads(feature.storage_key)[1] == "source":
-            await self._saved.remove(feature.storage_key)
+        there = await self._drop(feature.user, feature.id, feature.storage_key)
         if there:
             self._audit_install("uninstall", started, user=feature.user, name=feature.name, id=feature.id,
                                 hash=feature.hash, version=feature.surface_version, origin=feature.origin,
                                 grant=sorted(feature.grant), outcome="uninstalled")
 
-    async def _drop(self, user, id) -> bool:
-        """Take an install and its approvals out of the store. Returns whether it was there."""
+    async def _drop(self, user, id, storage_key) -> bool:
+        """Take an install and what was kept for it out of the store. Returns whether it was there."""
         self._mine.add(id)
         there = False
 
@@ -682,7 +779,32 @@ class Surface:
 
         await self._update_installs(user, drop)
         await self._drop_rest(id)
+        if not any(_storage_key(r) == storage_key for r in await self._installs_of([user])):
+            await self._drop_data(storage_key)
         return there
+
+    async def _drop_data(self, storage_key):
+        """Delete what was saved under a storage key (none if None), and when its scheduled events last fired."""
+        if storage_key is None:
+            return
+        await self._saved.remove(storage_key)
+        for event in TIME_EVENTS:
+            await self._saved.remove(_schedule_key(storage_key, event))
+
+    async def _too_late(self, feature: "Feature") -> bool:
+        """After saving something for a feature: if it was uninstalled meanwhile, here or in another process, delete
+        that again, and say so. Whoever uninstalled it took it off the list first and deleted what was there then."""
+        try:
+            records = await self._installs_of([feature.user])
+        except GraftError:
+            return False
+        if any(r.get("id") == feature.id for r in records):
+            return False
+        await self._drop_rest(feature.id)
+        if any(_storage_key(r) == feature.storage_key for r in records):
+            return False  # a newer version of it goes on with the same data
+        await self._drop_data(feature.storage_key)
+        return True
 
     async def _drop_rest(self, id):
         """Take what else was kept for an install that's gone out of the store."""
@@ -717,35 +839,39 @@ class Surface:
             raise GraftError(f"Feature {error}") from None
         finally:
             sandbox.dispose()
-        has = self.contract
-        hooks = {e[len(BEFORE_PREFIX):] for e in shape["on"] if e.startswith(BEFORE_PREFIX)}
         return {
             "name": _name_of(shape),
             "hash": f"sha256:{hashlib.sha256(source.encode('utf-8')).hexdigest()}",
             "commands": [{"name": _clip(c["name"], 100), "does": None if c.get("does") is None else _clip(c["does"], 500),
                           "input": c.get("input")} for c in shape["commands"]],
             "events": [e for e in dict.fromkeys(shape["on"]) if not e.startswith(BEFORE_PREFIX)],
-            "asks": [
-                *({"scope": c["scope"], "means": c["does"], "effect": c["effect"], "approval": c["approval"]}
-                  for c in has["capabilities"] if c["name"] in shape["needs"]),
-                *({"scope": h["scope"], "means": h["means"]} for h in has["before"] if h["name"] in hooks),
-                *({"scope": f"net:{d}", "means": f"Send anything it can read to {d}"} for d in dict.fromkeys(shape["network"])),
-                *({"scope": f"secret:{s['name']}", "means": f"Use your {s['name']} key with {s['domain']}. It never sees "
-                                                           "the key"} for s in has["secrets"] if s["name"] in shape["secrets"]),
-            ],
+            "asks": self._asks(shape["needs"], shape["on"], shape["network"], shape["secrets"]),
         }
+
+    def _asks(self, needs, on, network, secrets) -> list[dict]:
+        """Every scope that what a feature declares needs, and what each lets it do."""
+        has = self.contract
+        hooks = {e[len(BEFORE_PREFIX):] for e in on if e.startswith(BEFORE_PREFIX)}
+        return [
+            *({"scope": c["scope"], "means": c.get("label") or c["does"], "effect": c["effect"], "approval": c["approval"]}
+              for c in has["capabilities"] if c["name"] in needs),
+            *({"scope": h["scope"], "means": h.get("label") or h["means"]} for h in has["before"] if h["name"] in hooks),
+            *({"scope": f"net:{d}", "means": f"Send anything it can read to {d}"} for d in dict.fromkeys(network)),
+            *({"scope": f"secret:{s['name']}", "means": f"Use your {s['name']} key with {s['domain']}. It never sees the key"}
+              for s in has["secrets"] if s["name"] in secrets),
+        ]
 
     async def _load(self, source, name, limits, holder: list["Feature"], owner=None) -> Sandbox:
         """Load a feature's code in a sandbox of its own. It can call nothing until `holder` has its Feature."""
         if not isinstance(source, str):
             raise GraftError("Pass the feature's source code as a string")
 
-        async def on_call(capability, raw, refusal, cause):
+        async def on_call(capability, raw, refusal, cause, command):
             if not holder:
                 raise Refusal("Call capabilities from commands or event handlers, not while the feature loads")
             # Everything the call does in the host, its audit entry included, is this feature's doing.
-            with caused_by(both(Cause((holder[0],)), cause)):
-                return await self._call(holder[0], capability, raw, refusal)
+            with caused_by(both(Cause(((self, holder[0].id),)), cause)):
+                return await self._call(holder[0], capability, raw, refusal, command)
 
         def on_log(level, text, at):
             if not holder:
@@ -829,7 +955,7 @@ class Surface:
         granted = dict.fromkeys([*self.scopes, *(g for g in grant if g != "*")] if "*" in grant else grant)
         for scope in granted:
             if not await self._allowed(user, scope):
-                raise GraftError(f'{user} isn\'t allowed to grant "{scope}" on {self.name}')
+                raise GraftError(f'This user isn\'t allowed to grant "{scope}" on {self.name}')
         self._start_clock()
 
         holder: list[Feature] = []
@@ -847,8 +973,9 @@ class Surface:
             if gone:
                 raise GraftError(f"was installed for {self.name} {installed_for}, and {self.version} changed what "
                                  f"it uses: {'; '.join(gone)}. It's kept, but not running. Run graft migrate on "
-                                 "its code for what an agent needs to update it, install the new version, and "
-                                 f'remove this one with uninstall("{record["id"]}")')
+                                 "its code for what an agent needs to update it, and install the new version"
+                                 + (" under the same name: it replaces this one and keeps what it saved" if record.get("name")
+                                    else f', then remove this one with uninstall("{record["id"]}")'))
 
         try:
             self._fitting(sandbox, granted, fits)
@@ -858,7 +985,7 @@ class Surface:
             raise GraftError(f"{label} {error}") from None
 
         digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
-        storage_key = to_json([user, "name", name]) if name else to_json([user, "source", digest])
+        storage_key = _storage_key({"user": user, "name": name, "source": source})
         hash = f"sha256:{digest}"
         kept = _clip(origin, 500) if origin else None
         checks = None
@@ -901,6 +1028,7 @@ class Surface:
                     id = await self._new_id(user)
                     self._mine.add(id)
                     await self._update_installs(user, save)
+                await self._new_id(user, take=False)  # forget() may have taken the user off the list since
             except Exception as error:
                 sandbox.dispose()
                 label = name or shape.get("name") or "Feature"
@@ -950,17 +1078,49 @@ class Surface:
             # From here on its own: another install that shares its storage fires too.
             await self._saved.update(_fired_key(id, event), lambda saved: saved or last)
             self._last_fired[f"{feature.id}|{event}"] = await self._saved.get(_fired_key(id, event))
+        if scheduled:
+            await self._too_late(feature)
         return feature
 
     # ── events ──────────────────────────────────────────────────────────────
 
+    def cause(self) -> dict | None:
+        """What led to the work being done now, as plain JSON, or None if a person or the app itself did. Save it with
+        each job you queue, and do the job in `with surface.caused_by(job["cause"]):`: then features aren't told of
+        what they caused through a queue either, and an agent's limited key stays limited."""
+        cause = cause_now()
+        features = [id for surface, id in cause.chain if surface is self]
+        if not features and cause.scopes is None:
+            return None
+        return {"features": features, "scopes": None if cause.scopes is None else sorted(cause.scopes)}
+
+    @contextmanager
+    def caused_by(self, cause: dict | None):
+        """Do a queued job as part of what led to it: `cause` is what `cause()` gave when it was queued."""
+        if cause is None:
+            yield
+            return
+
+        def texts(v):
+            return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+        if (not isinstance(cause, dict) or not texts(cause.get("features"))
+                or not (cause.get("scopes", 0) is None or texts(cause.get("scopes")))):
+            raise GraftError("caused_by(cause) takes what cause() returned when the job was queued, saved with it as "
+                             "JSON, or None")
+        scopes = None if cause["scopes"] is None else frozenset(cause["scopes"])
+        with caused_by(both(Cause(tuple((self, id) for id in cause["features"]), scopes), cause_now())):
+            yield
+
     async def _listeners(self, user, event, cause: Cause) -> list["Feature"]:
         """A user's features that listen for an event and didn't cause it, oldest first. If the store can't be read, each run then says so."""
+        if watch.get() is not None and self not in watch.get()["made"]:
+            watch.get()["used"].append(self)
         try:
             await self._look(user)
         except GraftError:
             pass
-        return [f for f in self.features(user) if event in f.on and f not in cause.chain]
+        return [f for f in self.features(user) if event in f.on and (self, f.id) not in cause.chain]
 
     async def emit(self, event: str, payload=None, *, user: str | None = None) -> list[dict]:
         """Tell one user's features that something happened. Delivered only to features that
@@ -1007,7 +1167,7 @@ class Surface:
             deliveries.append(delivery)
             try:
                 if not await self._allowed(f.user, hook["scope"]):
-                    raise GraftError(f'{f.user} is no longer allowed to use "{hook["scope"]}"')
+                    raise GraftError(f'The user is no longer allowed to use "{hook["scope"]}"')
                 beyond = _beyond_key(cause, hook["scope"])
                 if beyond:
                     raise GraftError(f"{event} {beyond}")
@@ -1097,6 +1257,7 @@ class Surface:
         if previous is not None:  # for the next version, which carries on from here
             await self._saved.update(_schedule_key(feature.storage_key, event),
                                      lambda saved: None if saved and saved >= period else period)
+            await self._too_late(feature)
         return previous
 
     def close(self):
@@ -1158,7 +1319,7 @@ class Surface:
             with caused_by(NOTHING):
                 self._clock = asyncio.get_running_loop().create_task(every_minute())
 
-    def _forget(self, feature: "Feature"):
+    def _uninstall(self, feature: "Feature"):
         """Stop a feature at once and take it out of the store. Returns the task doing that, or None."""
         if feature not in self._features:
             return None
@@ -1188,18 +1349,20 @@ class Surface:
         """The next install's number, and every user who has had a feature."""
         return _read_index(await self._saved.get(INSTALLS_KEY))
 
-    async def _new_id(self, user) -> str:
-        """An id no install has had, for one of this user's."""
+    async def _new_id(self, user, take=True) -> str:
+        """An id no install has had, for one of this user's. With take=False, only see to it that the user is listed."""
         id = None
 
-        def take(raw):
+        def change(raw):
             nonlocal id
             index = _read_index(raw)
+            if not take and user in index["users"]:
+                return None
             id = f"f{index['next']}"
             users = index["users"]
             return to_json({"next": index["next"] + 1, "users": users if user in users else [*users, user]})
 
-        await self._saved.update(INSTALLS_KEY, take)
+        await self._saved.update(INSTALLS_KEY, change)
         return id
 
     async def _installs_of(self, users) -> list[dict]:
@@ -1258,19 +1421,12 @@ class Surface:
         """The user's checked time zone, or None for the host's own. Never raises."""
         if not callable(self.time_zone):
             return self.time_zone
-        try:
-            zone = await asyncio.wait_for(maybe_await(self.time_zone(user)), POLICY_SECONDS)
-            return zone if zone is not None and not zone_problem(zone) else None
-        except Exception:
-            return None
+        zone = await _answered(self.time_zone, user)
+        return zone if zone is not None and not zone_problem(zone) else None
 
     async def _allowed(self, user: str, scope: str) -> bool:
         """Policy fails closed: only a literal True allows, and it must answer within 2 s."""
-        try:
-            answer = await asyncio.wait_for(maybe_await(self.can_grant(user, scope)), POLICY_SECONDS)
-            return answer is True
-        except Exception:
-            return False
+        return await _answered(self.can_grant, user, scope) is True
 
     def _checked(self, capability: str, value):
         """The input as `run` gets it, or a refusal that says what's wrong with it."""
@@ -1279,7 +1435,7 @@ class Surface:
             raise Refusal(f"{capability}: {problem}")
         return checked
 
-    async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None) -> str:
+    async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None, command=None) -> str:
         started = time.perf_counter()
         entry = {"at": iso_utc(self.now()), "user": feature.user, "feature": feature.name, "feature_id": feature.id,
                  "feature_hash": feature.hash, "surface_version": feature.surface_version,
@@ -1305,11 +1461,11 @@ class Surface:
             if beyond:
                 raise Refusal(f'"{capability}" {beyond}')
             if not await self._allowed(feature.user, scope):
-                raise Refusal(f'{feature.user} is no longer allowed to use "{scope}"')
+                raise Refusal(f'The user is no longer allowed to use "{scope}"')
             value = _parse(capability, raw)
             checked = self._checked(capability, value)
             if _effect_of(cap) in self.approval_effects:
-                await self._approval(feature, capability, cap, value, entry)
+                await self._approval(feature, capability, cap, value, checked, entry, command)
             who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
             text = _result_json(await maybe_await(cap["run"](checked, who)))
             entry["ok"] = True
@@ -1354,8 +1510,8 @@ class Surface:
 
     def _audit_install(self, action, started, *, user, name, id, hash, version, origin, grant, outcome, checks=None,
                        error=None):
-        """Installs, installs an extension refused, and uninstalls are audit entries too. `capability` is
-        graft.install or graft.uninstall."""
+        """Installs, installs an extension refused, uninstalls and forget() are audit entries too: graft.install,
+        graft.uninstall and graft.forget."""
         entry = {"at": iso_utc(self.now()), "user": user, "feature": name, "feature_id": id, "feature_hash": hash,
                  "surface_version": version, "capability": f"graft.{action}", "ok": outcome != "refused",
                  "ms": round((time.perf_counter() - started) * 1000), "outcome": outcome, "origin": origin,
@@ -1374,7 +1530,10 @@ class Surface:
         if name == "time.now":
             return time_now(self.now(), await self._zone_of(feature.user))
         if name.startswith("storage."):
-            return await self._storage(feature.storage_key, name, value)
+            result = await self._storage(feature.storage_key, name, value)
+            if name in ("storage.set", "storage.delete") and await self._too_late(feature):
+                raise Refusal(f"{name}: this feature was uninstalled, and what it saved is deleted")
+            return result
         prepared = prepare_fetch(value, self.limits["ms"] / 1000)
         host = prepared.host
         entry["detail"] = f"{prepared.request.method} {host}"
@@ -1386,7 +1545,7 @@ class Surface:
         if beyond:
             raise Refusal(f"net.fetch: {host} {beyond}")
         if not await self._allowed(feature.user, f"net:{pattern}"):
-            raise Refusal(f'{feature.user} is no longer allowed to use "net:{pattern}"')
+            raise Refusal(f'The user is no longer allowed to use "net:{pattern}"')
         secret = None if value.get("secret") is None else await self._attach_secret(feature, value["secret"], prepared, entry)
         async with feature.net_slots, self._net_slots:
             response = await run_fetch(self.fetch_impl, prepared)
@@ -1405,14 +1564,14 @@ class Surface:
         if beyond:
             raise Refusal(f'net.fetch: the "{name}" secret {beyond}')
         if not await self._allowed(feature.user, f"secret:{name}"):
-            raise Refusal(f'{feature.user} is no longer allowed to use "secret:{name}"')
+            raise Refusal(f'The user is no longer allowed to use "secret:{name}"')
         headers = prepared.request.headers
         theirs = next((h for h in headers if h.lower() == spec["header"].lower()), None)
         if theirs:
             raise Refusal(f'net.fetch: don\'t set the "{theirs}" header yourself; the "{name}" secret sets it')
         value = await self._secret_value(feature.user, name)
         if not value:
-            raise Refusal(f'net.fetch: {feature.user} hasn\'t stored the "{name}" secret. Ask them to add it in {self.name}')
+            raise Refusal(f'net.fetch: the user hasn\'t stored the "{name}" secret. Ask them to add it in {self.name}')
         headers[spec["header"]] = spec["prefix"] + value
         return value
 
@@ -1543,7 +1702,7 @@ class Feature:
     def uninstall(self):
         """Stop this feature and forget it, here and in the store. Inside an event loop, returns
         the task updating the store: await it to be sure it's gone before a restart."""
-        return self.surface._forget(self)
+        return self.surface._uninstall(self)
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
@@ -1557,6 +1716,14 @@ APPROVALS_KEY = to_json(["approvals"])
 
 def _installs_key(user) -> str:
     return to_json(["installs", user])
+
+
+def _storage_key(record: dict) -> str | None:
+    """Where a saved install's own data is, or None if its record doesn't say."""
+    user, name, source = record.get("user"), record.get("name"), record.get("source")
+    if name:
+        return to_json([user, "name", name])
+    return to_json([user, "source", hashlib.sha256(source.encode("utf-8")).hexdigest()]) if isinstance(source, str) else None
 
 
 def _read(raw, empty, valid, what, key):
@@ -1656,6 +1823,32 @@ def _check_deprecated(label: str, item: dict):
                          '"Use transactions.create; this goes in 2.0"')
 
 
+def _check_label(where: str, item: dict):
+    label = item.get("label")
+    if label is not None and (not isinstance(label, str) or not label.strip()):
+        raise GraftError(f'{where} label should be a short sentence for the people who grant it, like "Add tags to '
+                         'your bookmarks"')
+
+
+def _label(item: dict) -> dict:
+    return {"label": item["label"]} if item.get("label") else {}
+
+
+async def _answered(fn, *args):
+    """What a function of the host's returns, or None if it raises or takes over 2 seconds."""
+    try:
+        return await asyncio.wait_for(maybe_await(fn(*args)), POLICY_SECONDS)
+    except Exception:
+        return None
+
+
+async def _explained(cap: dict, value, who: Who) -> str | None:
+    """What an approval's input stands for, in the host's words, or None. It may hold names other people chose, so it's
+    one plain line."""
+    text = await _answered(cap["explain"], value, who) if cap.get("explain") else None
+    return (_clip(plain(text[:10_000]), EXPLAINED) or None) if isinstance(text, str) else None
+
+
 def _deprecation(item: dict) -> dict:
     return {"deprecated": item["deprecated"]} if item.get("deprecated") else {}
 
@@ -1670,7 +1863,9 @@ def _effect_of(cap: dict) -> str:
 
 def _shown(approval: dict) -> dict:
     """An approval as the host sees it: a copy, without the internal fields."""
-    return json.loads(json.dumps({k: v for k, v in approval.items() if not k.startswith("_")}))
+    public = {k: v for k, v in approval.items() if not k.startswith("_")}
+    return json.loads(json.dumps({**public, "label": public.get("label") or public["does"],
+                                  "explanation": public.get("explanation")}))
 
 
 def _name_of(shape: dict, name=None) -> str:

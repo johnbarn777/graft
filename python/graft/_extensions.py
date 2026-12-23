@@ -42,6 +42,7 @@ def graft_definition(app) -> dict:
                 "does": f"Lists the features installed on {app.name} for a user, oldest first: [{{ id, name, hash, "
                         f"origin, surfaceVersion, grant, installedAt }}], surfaceVersion being the version of {app.name}'s "
                         "surface it was installed for, grant the scopes the user granted.",
+                "label": f"See which features each person has installed on {app.name}",
                 "scope": "features:read",
                 "effect": "read",
                 "input": {"user": "string"},
@@ -49,17 +50,21 @@ def graft_definition(app) -> dict:
             },
         },
         "events": {
-            "audit.written": f"Features called capabilities on {app.name}, or were installed, refused or uninstalled. "
-                             "Payload: { entries, dropped }: the audit "
+            "audit.written": {
+                "label": f"A feature does anything on {app.name}, or is installed or uninstalled. It is told who, which "
+                         "feature and what was called",
+                "means":       f"Features called capabilities on {app.name}, or were installed, refused or uninstalled, "
+                             "or a user was forgotten. Payload: { entries, dropped }: the audit "
                              "entries, oldest first, each { at, user, feature, featureId, featureHash, surfaceVersion, "
                              "capability, ok, ms, deprecated?, error?, internal?, detail?, approval? }, and how many were dropped since the last delivery "
                              f"because over 1,000 were waiting. surfaceVersion is the version of {app.name}'s surface the "
                              "feature was installed for; deprecated is true when the call goes away in a later version. Installs are entries too, with capability "
                              "\"graft.install\" or \"graft.uninstall\" and also { outcome: \"installed\" | \"refused\" | "
                              "\"uninstalled\", origin, grant, checks? }: featureId null when refused, error the refusal, "
-                             "checks each check's answer { feature, ok, veto?, error? }. "
+                             "checks each check's answer { feature, ok, veto?, error? }. \"graft.forget\", with outcome \"forgotten\" "
+                             "and no feature, says that everything kept for user was deleted: delete what you keep about them too. "
                              f"Up to {AUDIT_BATCH} entries at a time, one delivery "
-                             "at a time, so one command's calls may arrive over several deliveries.",
+                             "at a time, so one command's calls may arrive over several deliveries."},
         },
         "before": {
             "feature.install": {
@@ -71,6 +76,7 @@ def graft_definition(app) -> dict:
                          "as they gave it (Graft doesn't check it), or null; effect read, write or destructive. Veto it "
                          "with a reason the person installing it reads, naming what to change; say nothing to let it "
                          "through.",
+                "label": f"Read the code of every feature before anyone installs it on {app.name}, and refuse it",
                 "scope": "features:check",
             },
         },

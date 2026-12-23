@@ -11,6 +11,7 @@ import * as devmode from "../src/devmode.js";
 import * as mcp from "../src/mcp.js";
 import * as versions from "../src/versions.js";
 import * as serving from "../src/serve.js";
+import { panel } from "../src/panel.js";
 import { casesOf, runCase as run } from "./runner.js";
 
 const CASES = new URL("./cases/", import.meta.url);
@@ -25,7 +26,7 @@ export async function loadSuite(only) {
 }
 
 /** Run one case against the reference SDK, or against the modules given in its place. */
-export const runCase = (c, modules = {}) => run(c, { surface, devmode, mcp, versions, serving, ...modules });
+export const runCase = (c, modules = {}) => run(c, { surface, devmode, mcp, versions, serving, panel, ...modules });
 
 export async function runSuite(options = {}) {
   const suite = await loadSuite(options.only);

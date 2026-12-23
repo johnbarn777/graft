@@ -1,5 +1,5 @@
 // The conformance suite in a browser, on the page or in a web worker: the same cases and steps as run.js, against the
-// package's browser entry. A case is left out only if it needs graft serve's endpoint(), which is
+// package's browser entry. A case is left out only if it needs graft serve's endpoint() or panel(), which are
 // Node's, or needs Graft to follow async work, which browsers can't do yet, or runs features on another thread.
 import { surface, endpoint } from "graft-sdk";
 import * as devmode from "../../src/devmode.js";
@@ -7,7 +7,7 @@ import * as mcp from "../../src/mcp.js";
 import * as versions from "../../src/versions.js";
 import { casesOf, runCase } from "../runner.js";
 
-const NODE_ONLY = ["serve", "http", "tool"];
+const NODE_ONLY = ["serve", "http", "tool", "panel"];
 const getJSON = async (path) => (await fetch(path)).json();
 
 /** What only a browser can show, in the shape of a case. */

@@ -23,7 +23,7 @@ export const BUILTIN_CAPABILITIES = {
   "storage.set": {
     does:
       `Save a JSON value under a key, replacing any old value. Private to this feature and user; ${STORAGE_MAX_BYTES / 1024} KB in total ` +
-      "(a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature.",
+      "(a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature, deleted when it is uninstalled.",
     input: { key: "string", value: "any" },
   },
   "storage.delete": { does: "Delete a saved key.", input: { key: "string" } },
@@ -46,6 +46,9 @@ export const TIME_EVENTS = {
   "every.day": `Fires once per day, soon after it starts. ${PAYLOAD}`,
   "every.month": `Fires once per month, soon after it starts. ${PAYLOAD}`,
 };
+
+/** The same for the people who install a feature. */
+export const TIME_LABELS = { "every.hour": "An hour starts", "every.day": "A day starts", "every.month": "A month starts" };
 
 const pad = (n) => String(n).padStart(2, "0");
 

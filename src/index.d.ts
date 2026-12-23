@@ -59,6 +59,11 @@ export interface Caller {
 export interface Capability<S = Shape> {
   /** What it does, in a sentence. */
   does: string;
+  /**
+   * The same for the people who install features: a short sentence, like "Add tags to your bookmarks". Install
+   * requests, approvals and the panel show it instead of `does`, which is written for agents. Default: `does`.
+   */
+  label?: string;
   /** The permission scope it needs. Default: the capability's name. */
   scope?: string;
   /** What a call does to the user's data. Default: "write". */
@@ -71,19 +76,26 @@ export interface Capability<S = Shape> {
   /** What to use instead, and when this goes. Calls still work; GRAFT.md and the audit log say so. */
   deprecated?: string;
   /**
+   * What a call that waits for the user's yes stands for, like the title behind an id: a short text, shown as yours
+   * next to the exact input. If it fails or takes over 2 seconds, the approval is asked for without it.
+   */
+  explain?(input: InputOf<S>, who: Caller): MaybePromise<string | null | undefined>;
+  /**
    * Do it, and return JSON-safe data. Throw a plain `new Error(message)` to send that message to the feature; any
    * other error is reported to the feature as an internal error and kept in the audit log.
    */
   run(input: InputOf<S>, who: Caller): unknown;
 }
 
-/** Something features may react to: what it means and its payload, in a sentence. */
-export type EventDefinition = string | { means: string; deprecated?: string };
+/** Something features may react to: what it means and its payload, in a sentence. `label` is for people, as in Capability. */
+export type EventDefinition = string | { means: string; label?: string; deprecated?: string };
 
 /** An action features may stop or change before you do it. */
 export interface BeforeHook {
   /** What is about to happen, and its payload. */
   means: string;
+  /** What a feature that listens may do, for the people who install it. Default: `means`. */
+  label?: string;
   /** Default: "before.<action>". */
   scope?: string;
   /** The fields features may change. Default: none. */
@@ -207,7 +219,7 @@ export interface SurfaceOptions<Inputs = Record<string, any>> extends SharedOpti
   authenticate?(headers: Headers): MaybePromise<string | { user: string; scopes?: readonly string[] } | null | undefined>;
 }
 
-/** One capability call, or an install, an install that an extension refused, or an uninstall. */
+/** One capability call, or an install, an install that an extension refused, an uninstall, or a user forgotten. */
 export interface AuditEntry {
   at: string;
   user: string;
@@ -217,7 +229,7 @@ export interface AuditEntry {
   /** "sha256:<hex>" of the feature's source. */
   featureHash: string | null;
   surfaceVersion: string | null;
-  /** The capability called, or "graft.install" or "graft.uninstall". */
+  /** The capability called, or "graft.install", "graft.uninstall" or "graft.forget". */
   capability: string;
   ok: boolean;
   ms: number;
@@ -228,7 +240,7 @@ export interface AuditEntry {
   detail?: string;
   /** The id of the approval it used or waits for. */
   approval?: string;
-  outcome?: "installed" | "refused" | "uninstalled";
+  outcome?: "installed" | "refused" | "uninstalled" | "forgotten";
   origin?: string | null;
   grant?: string[];
   /** What each extension that checks installs answered. */
@@ -243,9 +255,16 @@ export interface Approval {
   featureId: string;
   featureHash: string;
   capability: string;
-  /** What the capability does. Show it with `input`. */
+  /** What the capability does, for agents. */
   does: string;
+  /** The same for the user: the capability's `label`, or its `does`. Show it with `input`. */
+  label: string;
+  /** Exactly what the call would do it with. */
   input: Record<string, unknown>;
+  /** What `input` stands for, from the capability's `explain`: up to 300 characters, which may hold names other people chose. */
+  explanation: string | null;
+  /** The command that asked, to run again after a yes. Null for an event's, or over 10,000 characters. */
+  run: { command: string; input: unknown } | null;
   status: "waiting" | "approved" | "denied";
   at: string;
   expiresAt: string;
@@ -334,9 +353,9 @@ export interface Contract {
   name: string;
   about: string;
   version: string;
-  capabilities: { name: string; does: string; scope: string; input: Shape | { [keyword: string]: unknown }; effect: Effect; approval: boolean; deprecated?: string }[];
-  events: { name: string; means: string; deprecated?: string }[];
-  before: { name: string; means: string; scope: string; changes: Shape | null; deprecated?: string }[];
+  capabilities: { name: string; does: string; label?: string; scope: string; input: Shape | { [keyword: string]: unknown }; effect: Effect; approval: boolean; deprecated?: string }[];
+  events: { name: string; means: string; label?: string; deprecated?: string }[];
+  before: { name: string; means: string; label?: string; scope: string; changes: Shape | null; deprecated?: string }[];
   builtins: { name: string; does: string; input: Shape }[];
   network: string[];
   secrets: { name: string; does: string; domain: string; header: string }[];
@@ -374,6 +393,12 @@ export interface Feature {
   uninstall(): Promise<void>;
 }
 
+/** What `cause()` returns, to save with a queued job. */
+export interface Cause {
+  features: string[];
+  scopes: string[] | null;
+}
+
 /** An open surface. Make one with `surface()`. */
 export interface Surface {
   readonly name: string;
@@ -398,14 +423,27 @@ export interface Surface {
   restore(): Promise<{ id: string; name: string | null; user: string; ok: boolean; error?: string }[]>;
   /** With several processes on one store: bring one user's features up to date before `commands` and `features`. */
   sync(user: string): Promise<void>;
-  /** Uninstall a feature by id, running or not. Pass `user`, the person asking, when the id comes from their request. */
+  /** Uninstall a feature by id, running or not. Pass `user`, the person asking, when the id comes from their request. What it saved is deleted too. */
   uninstall(id: string, options?: { user?: string }): Promise<void>;
+  /**
+   * Delete everything Graft keeps for a user who leaves: features, what they saved, requests, approvals, secrets. End
+   * their sessions first. What your `audit` callback saved is yours to delete.
+   */
+  forget(user: string): Promise<void>;
   /** A user's running features, oldest first. */
   features(user: string): Feature[];
   /** A user's installed features that aren't running, and why: what `restore` couldn't start. */
   kept(user: string): Promise<{ id: string; name: string | null; error: string }[]>;
   /** Every command a user has, for your command palette or menu. */
   commands(user: string): Command[];
+
+  /**
+   * What led to the work being done now, as plain JSON, or null if a person or the app itself did. Save it with each
+   * job you queue, so that features aren't told of what they caused through a queue either.
+   */
+  cause(): Cause | null;
+  /** Do a queued job as part of what led to it: `cause` is what `cause()` gave when it was queued. */
+  causedBy<T>(cause: Cause | null | undefined, fn: () => T | Promise<T>): Promise<T>;
 
   /** Tell one user's features that something happened, except those whose own capability call led to it. */
   emit(event: string, payload: unknown, options: { user: string }): Promise<Delivery[]>;
@@ -511,6 +549,27 @@ export interface Endpoint {
 
 /** A surface's MCP endpoint, to mount in your own web server, before anything that reads the body. Node only. */
 export function endpoint(surface: Surface, options: EndpointOptions): Endpoint;
+
+export interface PanelOptions {
+  /** The signed-in user's id, from your app's own session, or nothing to refuse. Gets the request as your server has it. */
+  user(request: any): MaybePromise<string | null | undefined | false>;
+  /** A user's saved audit entries, any order. Default: what this process has seen. */
+  log?(user: string): MaybePromise<readonly AuditEntry[]>;
+  /** The address of your `endpoint()`, shown to people who want to connect an agent. */
+  mcp?: string | null;
+}
+
+export interface Panel {
+  /** A web `Request`, as Next.js and Hono have. */
+  (request: Omit<EndpointRequest, "body"> & { readonly url: string; readonly bodyUsed: boolean; arrayBuffer(): Promise<ArrayBuffer> }): Promise<WebResponse>;
+  /** Node's own request and response, as its `http` and Express have. It answers by itself, and never rejects. */
+  (request: { method?: string | undefined; url?: string | undefined; headers: { readonly [name: string]: string | readonly string[] | undefined }; on(event: "data", listener: (chunk: Uint8Array) => void): unknown }, response: { writeHead(status: number, headers: { [name: string]: string | number }): unknown; end(body: string): unknown }): Promise<void>;
+  /** For any other server. `user` gets this object. */
+  (request: EndpointRequest & { url: string }): Promise<EndpointResponse>;
+}
+
+/** The screens for a user's features, to mount at one path, like /graft, for `<graft-panel src="/graft">`. Node only. */
+export function panel(surface: Surface, options: PanelOptions): Panel;
 
 /** Serve a surface to its users' agents over MCP, at /mcp. Node only. Put TLS in front of it. */
 export function serve(surface: Surface, options: EndpointOptions & {

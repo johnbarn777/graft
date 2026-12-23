@@ -1,7 +1,7 @@
 // A host app under strict settings: what must compile, and (after @ts-expect-error) what must not.
 // test/types.test.js compiles it as an app that depends on graft-sdk would. It never runs.
 import { z } from "zod";
-import { surface, endpoint, serve, SPEC, type Store, type Surface, type InputOf } from "graft-sdk";
+import { surface, endpoint, serve, SPEC, type Store, type Surface, type SurfaceOptions, type InputOf } from "graft-sdk";
 
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const same = <A, B>(..._: Same<A, B> extends true ? [] : ["the types differ"]) => {};
@@ -26,6 +26,14 @@ export const notes = surface({
         return db.search(who.user, text, limit);
       },
     },
+    "notes.drop": {
+      does: "Delete by id.",
+      label: "Delete one of your notes",
+      effect: "destructive",
+      input: { id: "string" },
+      explain: async ({ id }, { user }) => { same<typeof id, string>(); return db.notesFor(user).find((n) => n.id === id)?.title; },
+      run: ({ id }) => { same<typeof id, string>(); },
+    },
     "notes.method": { does: "As a method.", input: { id: "string" }, run({ id }) { return id.length; } },
     "notes.typo": {
       does: "Reads a field it didn't declare.",
@@ -34,7 +42,7 @@ export const notes = surface({
       run: ({ ID }) => ID,
     },
   },
-  events: { "note.saved": "The user saved a note.", "note.old": { means: "Old.", deprecated: "Use note.saved" } },
+  events: { "note.saved": "The user saved a note.", "note.old": { means: "Old.", label: "Old", deprecated: "Use note.saved" } },
   before: { "notes.import": { means: "Notes are about to be imported.", changes: { notes: "array" } } },
   canGrant: async (user, scope) => user === "ana" && scope !== "ai",
   audit: (entry) => entry.ms.toFixed(),
@@ -46,6 +54,24 @@ export const notes = surface({
   extensions: { user: "admin", network: ["logs.example.com"] },
   authenticate: (headers) => headers.authorization?.slice(7),
 });
+
+// HOST.md's pattern: options for the real app or the sample one, spread in last, and run still gets its types.
+export const appSurface = (app: typeof db, options: Omit<Partial<SurfaceOptions>, "capabilities"> = {}): Surface => surface({
+  name: "Spread",
+  capabilities: {
+    "a.flat": { does: "Flat.", input: { id: "string" }, run: ({ id }, { user }) => { same<typeof id, string>(); return app.search(user, id); } },
+    "a.zod": { does: "zod.", input: z.object({ n: z.number().default(1) }), run: ({ n }) => { same<typeof n, number>(); } },
+    // @ts-expect-error: "ID" isn't a field
+    "a.typo": { does: "Typo.", input: { id: "string" }, run: ({ ID }) => ID },
+  },
+  ...options,
+});
+export const sampleSurface = appSurface(db, { timeZone: "Europe/Paris", devMode: async () => ({ surface: appSurface(db), user: "ana" }) });
+export const queued = async (s: Surface) => {
+  const job = JSON.stringify({ cause: s.cause() });
+  same<number, Awaited<ReturnType<typeof s.causedBy<number>>>>();
+  return s.causedBy(JSON.parse(job).cause, () => 1);
+};
 
 const idSchema = { type: "object", properties: { id: { type: "string" } }, required: ["id"] } as const;
 

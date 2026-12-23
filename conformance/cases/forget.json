@@ -1,0 +1,497 @@
+{
+  "about": "Section 5, Forgetting a user: one call deletes everything the host keeps for a user, whatever other processes are doing.",
+  "surface": {
+    "capabilities": {
+      "thing.delete": {
+        "effect": "destructive",
+        "input": {
+          "id": "string"
+        },
+        "behavior": {
+          "return": null
+        }
+      }
+    },
+    "schedule": true,
+    "network": [
+      "api.example.com"
+    ],
+    "secrets": {
+      "api": {
+        "domain": "api.example.com",
+        "does": "A key."
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "forget(user) deletes everything kept for a user, and nothing of anyone else's",
+      "spec": "5, Forgetting a user",
+      "steps": [
+        {
+          "install": "mine",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "install": "unnamed",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "install": "theirs",
+          "user": "ben",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "mine",
+          "command": "put"
+        },
+        {
+          "run": "unnamed",
+          "command": "put"
+        },
+        {
+          "run": "theirs",
+          "command": "put"
+        },
+        {
+          "run": "mine",
+          "command": "del",
+          "input": {
+            "id": "7"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval"
+            ]
+          }
+        },
+        {
+          "run": "theirs",
+          "command": "del",
+          "input": {
+            "id": "8"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval"
+            ]
+          }
+        },
+        {
+          "secret": {
+            "user": "zoe",
+            "name": "api",
+            "value": "zoes-api-key"
+          }
+        },
+        {
+          "secret": {
+            "user": "ben",
+            "name": "api",
+            "value": "bens-api-key"
+          }
+        },
+        {
+          "forget": "zoe"
+        },
+        {
+          "store": {
+            "nowhere": "zoe"
+          }
+        },
+        {
+          "commands": "zoe",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "run": "theirs",
+          "command": "get",
+          "expect": {
+            "result": "a secret plan"
+          }
+        },
+        {
+          "approvals": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "user": "ben"
+              }
+            ]
+          }
+        },
+        {
+          "secrets": "ben",
+          "expect": {
+            "resultMatches": [
+              {
+                "stored": true
+              }
+            ]
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "theirs",
+                "ok": true
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "forget leaves one audit entry, without what it erased",
+      "spec": "5, Forgetting a user",
+      "steps": [
+        {
+          "install": "mine",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "Zoe's diary",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "mine",
+          "command": "put"
+        },
+        {
+          "forget": "zoe"
+        },
+        {
+          "audit": {
+            "last": {
+              "user": "zoe",
+              "feature": null,
+              "featureId": null,
+              "featureHash": null,
+              "capability": "graft.forget",
+              "ok": true,
+              "outcome": "forgotten",
+              "origin": null
+            }
+          }
+        },
+        {
+          "audit": {
+            "nowhere": "diary"
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "user": "zoe"
+            },
+            "count": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "forget can be called again, for anyone, and the user can come back afterwards",
+      "spec": "5, Forgetting a user",
+      "steps": [
+        {
+          "install": "mine",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "mine",
+          "command": "put"
+        },
+        {
+          "forget": "zoe"
+        },
+        {
+          "forget": "zoe"
+        },
+        {
+          "forget": "nobody"
+        },
+        {
+          "store": {
+            "nowhere": "nobody"
+          }
+        },
+        {
+          "store": {
+            "nowhere": "zoe"
+          }
+        },
+        {
+          "install": "again",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "again",
+          "command": "get",
+          "expect": {
+            "result": null
+          }
+        },
+        {
+          "restart": true
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "again",
+                "ok": true
+              }
+            ]
+          }
+        },
+        {
+          "forget": "",
+          "expect": {
+            "error": [
+              "needs the id of the user"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "forget works for a feature that no longer loads",
+      "spec": "5, Forgetting a user",
+      "steps": [
+        {
+          "install": "mine",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "mine",
+          "command": "put"
+        },
+        {
+          "restart": {
+            "capabilities": {}
+          }
+        },
+        {
+          "restore": true,
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "mine",
+                "ok": false
+              }
+            ]
+          }
+        },
+        {
+          "forget": "zoe"
+        },
+        {
+          "kept": "zoe",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "store": {
+            "nowhere": "zoe"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a forget that failed halfway is finished by the next one",
+      "spec": "5, Forgetting a user",
+      "steps": [
+        {
+          "install": "mine",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "keeper",
+          "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
+        },
+        {
+          "run": "mine",
+          "command": "put"
+        },
+        {
+          "storeFails": "disk full",
+          "keys": "[\"installs\"]"
+        },
+        {
+          "forget": "zoe",
+          "expect": {
+            "error": [
+              "disk full"
+            ]
+          }
+        },
+        {
+          "storeFails": null
+        },
+        {
+          "forget": "zoe"
+        },
+        {
+          "store": {
+            "nowhere": "zoe"
+          }
+        }
+      ]
+    },
+    {
+      "name": "what a run in another process saves after forget is deleted too",
+      "spec": "5, Forgetting a user",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "busy",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "busy",
+          "source": "export const commands = { go: async () => { for (let i = 0; i < 300; i++) await graft.storage.set({ key: \"k\", value: i }); }, get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "process": "worker",
+          "restore": true
+        },
+        {
+          "together": [
+            {
+              "process": "worker",
+              "run": "busy",
+              "command": "go"
+            },
+            {
+              "process": "main",
+              "forget": "zoe"
+            }
+          ],
+          "expect": {
+            "result": [
+              "error",
+              "forgotten"
+            ]
+          }
+        },
+        {
+          "store": {
+            "nowhere": "zoe"
+          }
+        }
+      ]
+    },
+    {
+      "name": "what a run in another process saves after an uninstall is deleted too, its approvals included",
+      "spec": "8, Storage",
+      "sharedStore": true,
+      "steps": [
+        {
+          "install": "busy",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "busy",
+          "source": "export const commands = { go: async () => { for (let i = 0; i < 300; i++) await graft.storage.set({ key: \"k\", value: i }); }, get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "install": "asks",
+          "user": "zoe",
+          "grant": [
+            "*"
+          ],
+          "name": "asks",
+          "source": "export const needs = [\"thing.delete\"];\nexport const commands = { go: async () => { for (let i = 0; i < 20; i++) await graft.thing.delete({ id: \"zoe-\" + i }).catch(() => {}); return \"done\"; } };"
+        },
+        {
+          "process": "worker",
+          "restore": true
+        },
+        {
+          "together": [
+            {
+              "process": "worker",
+              "run": "busy",
+              "command": "go"
+            },
+            {
+              "process": "worker",
+              "run": "asks",
+              "command": "go"
+            },
+            {
+              "process": "main",
+              "uninstall": "busy",
+              "user": "zoe"
+            },
+            {
+              "process": "main",
+              "uninstall": "asks",
+              "user": "zoe"
+            }
+          ],
+          "expect": {
+            "result": [
+              "done",
+              "error",
+              "uninstalled",
+              "uninstalled"
+            ]
+          }
+        },
+        {
+          "store": {
+            "nowhere": "busy"
+          }
+        },
+        {
+          "approvals": true,
+          "expect": {
+            "result": []
+          }
+        }
+      ]
+    }
+  ]
+}

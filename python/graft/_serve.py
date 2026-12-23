@@ -307,7 +307,7 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
             return refuse(429, f"You have {PER_USER} requests running. Wait for one to finish", **{"retry-after": "5"})
         person["active"] += 1
         try:
-            raw = await maybe_await(body(BODY_MAX)) if callable(body) else body
+            raw = await _body_of(body)
             raw = raw.encode("utf-8", "surrogatepass") if isinstance(raw, str) else raw
             if raw is not None and not isinstance(raw, (bytes, bytearray, memoryview)):
                 raise GraftError("endpoint() needs the request's body as it was sent, its text or bytes. Pass it before any "
@@ -341,6 +341,17 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
     return either
 
 
+class HungUp(ConnectionError):
+    """The caller hung up while its request was read. Any other ConnectionError is the app's own, and gets an answer."""
+
+
+async def _body_of(body):
+    try:
+        return await maybe_await(body(BODY_MAX)) if callable(body) else body
+    except ConnectionError as error:
+        raise HungUp(str(error)) from error
+
+
 def _caller_of(found):
     """Who authenticate() said is calling, and the scopes they're limited to, or None for no limit. An answer of
     another shape is passed on as it is, to be refused."""
@@ -358,7 +369,7 @@ async def _asgi(respond, scope, receive, send):
     """Answer one ASGI request. The body is read to its end, so that the connection can be used again, and what a
     caller who hangs up was trying on the sample data is stopped."""
     if scope["type"] != "http":
-        raise GraftError(f"endpoint() answers HTTP requests, not {scope['type']}. Mount it at a path of its own, like /mcp")
+        raise GraftError(f"Graft answers HTTP requests, not {scope['type']}. Mount it at a path of its own, like /mcp or /graft")
     headers = {}
     for key, value in scope["headers"]:
         key, value = key.decode("latin-1").lower(), value.decode("latin-1")
@@ -391,7 +402,7 @@ async def _asgi(respond, scope, receive, send):
             return
         try:
             response = answering.result()
-        except ConnectionError:
+        except HungUp:
             return
     finally:
         answering.cancel()
@@ -472,7 +483,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if self._hung_up():
                         asked.cancel()  # what it started on the sample data is stopped
                         return
-        except (ConnectionError, CancelledError):
+        except (HungUp, CancelledError):
             return
         except Exception:
             response = Response(500, {})

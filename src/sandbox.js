@@ -30,7 +30,7 @@ export class Sandbox {
   #jobs = [];
   #queue = Promise.resolve();
   #closed = false;
-  /** The run under way: { cause, within, promise, resolve, reject }. `within` calls a function in its caller's async context, so what the feature calls in the app finds what the app keeps there. */
+  /** The run under way: { cause, command, within, promise, resolve, reject }. `within` calls a function in its caller's async context, so what the feature calls in the app finds what the app keeps there. */
   #run = null;
   #calls = 0;
   #deadline = 0;
@@ -41,7 +41,7 @@ export class Sandbox {
   /** Times in a row it was stopped, with no run that worked in between. */
   stops = 0;
 
-  /** `onCall(name, input, refusal, cause)` answers a capability call, `cause` being what led to it (cause.js). `owner`'s sandboxes share what one person's may use at once. */
+  /** `onCall(name, input, refusal, cause, command)` answers a capability call, `cause` being what led to it (cause.js) and `command` the one running, `{ command, input }`, or null. `owner`'s sandboxes share what one person's may use at once. */
   static async create(options) {
     const box = new Sandbox(options);
     await box.#open();
@@ -174,7 +174,7 @@ export class Sandbox {
       };
       within(async () => {
         try {
-          answer(true, await onCall(name, input, refusal, cause));
+          answer(true, await onCall(name, input, refusal, cause, run?.command ?? null));
         } catch (error) {
           answer(false, error?.message ?? String(error));
         }
@@ -201,6 +201,7 @@ export class Sandbox {
 
   async #invokeNow(kind, name, payload, cause) {
     const json = JSON.stringify(payload === undefined ? null : payload);
+    const command = kind === "command" ? { command: name, input: payload } : null;
     // Once more if the instance is stopped for what an earlier run left behind, before this one starts.
     for (;;) {
       if (!this.#box && !this.#closed) {
@@ -214,7 +215,7 @@ export class Sandbox {
       }
       if (this.#closed) throw new Error(UNINSTALLED);
       const text = await new Promise((resolve, reject) => {
-        this.#enter({ job: { op: "invoke", kind, name, json }, begin: { cause, within: context(), promise: 0, resolve, reject } });
+        this.#enter({ job: { op: "invoke", kind, name, json }, begin: { cause, command, within: context(), promise: 0, resolve, reject } });
       });
       if (text !== NOT_STARTED) return JSON.parse(text);
     }

@@ -17,10 +17,11 @@ docs/SPEC.md; the agent-facing contract is whatever `surface.describe()` returns
 """
 
 from ._builtins import FetchRequest, FetchResponse
+from ._panel import panel
 from ._serve import Response, Served, endpoint, serve
 from ._surface import SPEC, CapabilityError, Feature, GraftError, Surface, Who, surface
 
 __all__ = [
     "SPEC", "surface", "Surface", "Feature", "Who", "GraftError", "CapabilityError", "FetchRequest", "FetchResponse",
-    "serve", "endpoint", "Served", "Response",
+    "serve", "endpoint", "panel", "Served", "Response",
 ]

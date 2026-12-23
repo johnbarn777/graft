@@ -35,6 +35,16 @@
       "approval": false
     },
     {
+      "name": "notes.delete",
+      "does": "Delete a note for good.",
+      "scope": "notes:write",
+      "input": {
+        "id": "string"
+      },
+      "effect": "destructive",
+      "approval": true
+    },
+    {
       "name": "ai.summarize",
       "does": "Summarize text in one line using Notes' own model.",
       "scope": "ai",
@@ -67,7 +77,7 @@
     },
     {
       "name": "storage.set",
-      "does": "Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature.",
+      "does": "Save a JSON value under a key, replacing any old value. Private to this feature and user; 256 KB in total (a set that would exceed it fails and changes nothing). Calls run one at a time, so each one is atomic. Kept across updates of the feature, deleted when it is uninstalled.",
       "input": {
         "key": "string",
         "value": "any"

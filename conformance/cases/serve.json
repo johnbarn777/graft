@@ -691,7 +691,7 @@
           },
           "includes": [
             "Shop",
-            "ana approves it"
+            "the user approves it"
           ],
           "expect": {
             "resultMatches": {
@@ -1820,7 +1820,7 @@
           "as": "t-bob",
           "expect": {
             "error": [
-              "bob has no running feature \"f1\""
+              "The user has no running feature \"f1\""
             ]
           }
         },
@@ -1833,7 +1833,7 @@
           "as": "t-bob",
           "expect": {
             "error": [
-              "bob has no running feature \"Adder\""
+              "The user has no running feature \"Adder\""
             ]
           }
         },
@@ -1846,7 +1846,7 @@
           "as": "t-bob",
           "expect": {
             "error": [
-              "bob has no running feature \"f9\""
+              "The user has no running feature \"f9\""
             ]
           }
         },
@@ -3061,7 +3061,7 @@
           },
           "expect": {
             "error": [
-              "ana isn't allowed to grant",
+              "isn't allowed to grant",
               "items:write"
             ]
           }
@@ -3614,7 +3614,7 @@
           "expect": {
             "error": [
               "problem of its own",
-              "tell ana"
+              "tell the user"
             ]
           }
         },
@@ -4423,6 +4423,93 @@
               "result": true
             }
           }
+        }
+      ]
+    },
+    {
+      "name": "the limit goes with a queued job that carries its cause",
+      "spec": "13, Signing in",
+      "surface": {
+        "capabilities": {
+          "items.add": {
+            "does": "Add.",
+            "scope": "items:write",
+            "behavior": {
+              "return": "added"
+            }
+          },
+          "items.save": {
+            "does": "Save.",
+            "scope": "items:save",
+            "behavior": {
+              "queue": "item.saved"
+            }
+          }
+        },
+        "events": {
+          "item.saved": "Saved."
+        },
+        "authenticate": {
+          "tokens": {
+            "t-ana": {
+              "user": "ana",
+              "scopes": [
+                "items:save"
+              ]
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "grant": [
+            "*"
+          ],
+          "source": "export const needs = [\"items.save\"]; export const commands = { save: () => graft.items.save({}) };"
+        },
+        {
+          "install": "g",
+          "user": "ana",
+          "grant": [
+            "*"
+          ],
+          "source": "export const needs = [\"items.add\"]; export const on = { \"item.saved\": async () => { const said = await graft.items.add({}).catch((e) => e.message); await graft.storage.set({ key: \"said\", value: said }); } }; export const commands = { said: () => graft.storage.get({ key: \"said\" }) };"
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "save"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "work": true,
+          "expect": {
+            "result": [
+              [
+                "g"
+              ]
+            ]
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f2",
+            "command": "said"
+          },
+          "includes": [
+            "items:write"
+          ]
         }
       ]
     },

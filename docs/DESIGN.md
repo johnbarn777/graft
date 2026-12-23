@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 546 tests, 423 of them conformance cases; 350 of those cases also pass in a browser page and a web worker |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 423 of 423; `python -m unittest discover -s python/tests`: 75 tests |
-| Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
-| Conformance suite | 423 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 423, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 362 of 362 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 569 tests, 465 of them conformance cases; 349 of the 439 there were on 2026-12-22 also passed in a browser page and a web worker |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 465 of 465; `python -m unittest discover -s python/tests`: 65 tests |
+| Spec | `graft/0.3` draft, sections 1–14; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13; screens in section 14 | [SPEC.md](SPEC.md) |
+| Conformance suite | 465 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 465, under any machine time zone (last checked at 439 cases, under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 413 of 413 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check; two features moved across a breaking surface version by fresh agents, from `graft migrate`'s brief; one feature built, approved and run on a served budget by an agent with only a URL and a token (#8598) | `node examples/actual-budget/verify.js`: 25 of 25 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Four independent reviews, the last of `graft serve` after its builder's own (5 findings fixed, phase 9b): `graft serve`'s found 5 real ones and no sign-in bypass (see 9b), v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -70,15 +70,18 @@ Commits so far, oldest first:
 - HOST.md, the guide to opening a surface on an app (phase 10b);
 - better defaults for what HOST.md had to warn hosts about: loops, stopped
   features, `inspect`, replacing by name, narrow keys, and an endpoint that
-  mounts anywhere (phase 10b).
+  mounts anywhere (phase 10b);
+- ready-made screens: `panel()` and `<graft-panel>`, in both SDKs (phase 10d);
+- what the Karakeep trial and a review of the panel found: `forget`, `label` and
+  `explain`, `cause()` and `causedBy()`, steps that use earlier results (phase 10e).
 
 ## 2. Code map
 
 ```
 HOST.md          the guide to opening a surface on an app, shipped in the package; test/hostguide.test.js runs its code
 src/
-  index.js       public entry: surface(), SPEC, serve(), endpoint()
-  browser.js     the same entry in a browser, where serve() and endpoint() say they need Node
+  index.js       public entry: surface(), SPEC, serve(), endpoint(), panel()
+  browser.js     the same entry in a browser, where serve(), endpoint() and panel() say they need Node
   index.d.ts     the public API's types, by hand: change them with the code (test/types.test.js)
   saved.js       every read-then-write on the host's store: one at a time, and with swap across processes
   sha256.js      hashes in plain JavaScript, the same in Node and browsers
@@ -99,6 +102,9 @@ src/
   versions.js    what a feature uses of a contract, whether it still fits a newer one, and the graft migrate brief
   mcp.js         the MCP server: graft mcp's guide, try, migrate and request_install, and graft serve's features, run and approvals
   serve.js       graft serve: endpoint() (sign-in, limits, the HTTP rules, for a web Request or Node's request) and serve() (a server around it)
+  panel.js       panel(): serves <graft-panel>'s file and the JSON behind it, for the app's signed-in user
+  graft-panel.js the <graft-panel> element, one file with no imports; python/graft/ has a copy, and a test compares them.
+                 Phase 11 can reuse its h, theirs, box and show, which put values on a page as text
   request.js     an install request as Markdown for a person, with the agent's words kept plain
   devworker.js   runs one try, migrate or install check for graft serve, in a process of its own
   hostfile.js    finds and loads graft.dev.js, graft.serve.js and contracts/
@@ -113,12 +119,12 @@ python/
   graft/_sandbox.py, _cell.py, _lanes.py   as sandbox.js, cell.js and lanes.js, with wasmtime on a thread pool
   graft/_surface.py      Surface and Feature, line for line with surface.js
   graft/_builtins.py, _shape.py, _schema.py, _schema_text.py, _describe.py, _devmode.py, _mcp.py, _extensions.py, _versions.py,
-         _serve.py, _request.py, _devworker.py, _hostfile.py   as in src/
+         _serve.py, _panel.py, _request.py, _devworker.py, _hostfile.py   as in src/
   graft/__main__.py      python -m graft: as bin/graft.js, finding graft.dev.py
   conformance_runner.py  the Python runner over conformance/cases
-  tests/                 the suite, Node parity (GRAFT.md, graft.json, wasm hash, graft try, graft mcp and graft migrate), broken-SDK harness
+  tests/                 the suite, the panel, Node parity (GRAFT.md, graft.json, wasm hash, graft try, graft mcp and graft migrate), broken-SDK harness
 examples/notes/  smallest end-to-end demo: one helpful feature, one malicious one (demo.js, and demo.py with a Python host);
-                 graft.dev.js and graft.dev.py open its developer mode
+                 graft.dev.js and graft.dev.py open its developer mode; panel.js serves it with <graft-panel> (npm run demo:panel)
 examples/actual-budget/
   surface.js     12 capabilities over @actual-app/api at 1.1.0, 1 event, scheduling on; next() is the breaking 2.0.0
   host.js        opens a local budget headless; bank-sync simulation
@@ -184,6 +190,8 @@ None of these may break. Each has a test or conformance case.
 | A before hook can only stop an action or change the fields the surface allows, and a failing handler never blocks it | A feature must not be able to rewrite what the host does beyond what it was offered, nor jam the host by crashing | `before()` checks each answer against `changes`, skips failures; `cases/before.json` |
 | An agent's token can ask, and never answer | Otherwise whoever holds the token grants itself scopes | No served tool calls `approveInstall`, `denyInstall`, `approve` or `deny`; `cases/serve.json` |
 | One user's agent can't tell that another user's features exist | Names and errors leak as much as data | Every served lookup filters by the signed-in user first; `cases/serve.json` |
+| The screens act only for the app's signed-in user, asked from the app's own pages | They can install and approve, so another site or another user's id must get nothing | `foreign()` and `{ user }` on every action in `panel.js`; `cases/panel.json` |
+| What a feature or an agent wrote is shown as text, marked as theirs | Otherwise a feature's name could pass for the app's own word | `theirs` and `box` in `graft-panel.js`, which never parses HTML |
 | A secret's value never enters a sandbox | A feature that could read a key could send it anywhere it may reach | Added host-side to one domain's requests only; responses scrubbed; `cases/secrets.json` |
 | Every error names the fix | Agents read errors; an error that doesn't say what to do costs another round trip | Review in code review; error-word checks in cases |
 
@@ -274,7 +282,23 @@ Change a decision only by updating this list.
 18. **A name is one feature.** Installing it again replaces the older in the
     same save as the new, so no process ever sees both or neither. Of two
     installs at the same moment, the newest id stays.
-19. **Instances move between threads, so a loop costs only itself.** One worker
+19. **Uninstalling deletes what a feature saved; updating keeps it.** People
+    expect "remove" to remove, and data nobody can see or delete is a liability.
+    Replacing a feature under its name is an update, so its data stays.
+    `forget(user)` does this for everything, and audits only that it happened.
+    The app's audit rows stay, because they are the app's.
+20. **Words for people are optional and fall back to the agent's.** `label` is
+    one sentence. `explain` runs once, when an approval is first asked for. Its
+    text sits next to the exact input and never replaces it, and its failure
+    never fails the call.
+21. **A cause crosses a queue only if the host carries it.** `cause()` is plain
+    JSON saved with the job. Graft can't see queues, and guessing would make
+    features deaf to real events. A malformed cause is refused, since ignoring
+    it would drop a key's limits.
+22. **Developer mode refuses a second surface; it doesn't watch files.** A
+    warning about files opened for writing would fire on logs and caches, and a
+    warning that is often wrong is ignored.
+23. **Instances move between threads, so a loop costs only itself.** One worker
     per feature costs about 9 MB each, and in a plain pool, ending a looping
     worker takes its neighbours' memory and runs with it. So in Node each
     instance's WebAssembly memory is shared between threads: one bit of the
@@ -923,7 +947,7 @@ guessing, and lower CPU limits where many people share one machine.
 #### Phase 10: Someone else's app
 
 > The owner approved starting 10a on 2026-12-21, and 10b with the two-process
-> fix on 2026-12-22. The rest of 10b, 10c and 10d are proposed: they were
+> fix on 2026-12-22. The rest of 10b and 10c are proposed: they were
 > revised after reading four real apps (ADOPTION.md, "What adopting Graft takes
 > today").
 
@@ -947,7 +971,7 @@ measured how easy. Everything so far was proven with us as the host.
      used. Without `graft-sdk` installed, `npx graft` looks up a package that
      isn't ours. The README links to files the package doesn't ship.
 2. **10b. What every host hits.** In this order:
-   - **A loop froze every user's requests. Done (2026-12-22),** decision 19.
+   - **A loop froze every user's requests. Done (2026-12-22),** decision 23.
      *Left:* there are 8 to 16 lanes by the machine's cores, so 4 to 8 users looping
      two features each can still take them all, and others then wait up to
      `limits.ms`; nothing limits how often a user installs a looping feature
@@ -1004,8 +1028,8 @@ measured how easy. Everything so far was proven with us as the host.
      request to a key's scopes; plain errors from the system are internal;
      `endpoint()` takes a web `Request`, Node's `(req, res)`, or ASGI in Python.
      Express, Hono and strict TypeScript were checked one-off. *Left open:*
-     - causes don't cross a queue, a process or a client, and don't exist in
-       browsers: Node's `AsyncLocalStorage` has no equal there yet;
+     - causes cross a queue only if the host carries them (`cause()`), never
+       cross a client, and don't exist in browsers: Node's `AsyncLocalStorage` has no equal there yet;
      - two features that wait for each other from two separate actions at the
        same moment can still both run out of time, since neither caused the
        other's;
@@ -1013,18 +1037,53 @@ measured how easy. Everything so far was proven with us as the host.
        run says it's stopped;
      - a key without a before hook's scope skips that hook, and the action goes
        ahead unasked;
-     - HOST.md is still 550 lines, not the 450 aimed for: over half is
-       code its test runs, and the stores, encryption and screens stay the
-       host's to write until 10d.
+     - HOST.md is still over 500 lines, not the 450 aimed for: about half is
+       code its test runs.
 3. **10c. Karakeep, opened by a fresh agent** in a local clone, with only the
    package and the guide. Record time, lines, files touched and friction. A
-   second fresh agent then builds one of its real requests.
-4. **10d. Ready-made screens** for install requests, grants, commands,
-   approvals and the log, which any app can place in its settings. They are
-   the largest cost we found. Try them in Karakeep, then in Actual.
+   second fresh agent then builds one of its real requests. **Done
+   (2026-12-22):** 18 minutes to open it, and reminders (#705) built through its
+   endpoint in 5, both run in the app.
+   [Results, and what to fix](../examples/karakeep/README.md), the first being
+   that a looping feature blocks the process.
+4. **10d. Ready-made screens (done 2026-12-22, but not tried in another app).**
+   `panel(surface, { user, log, mcp })` is one handler to mount at one path, and
+   `<graft-panel src="/graft">` one custom element: no framework, no build step,
+   no inline script or style. Both SDKs serve the same file.
+   - *Sign-in is the app's.* `user(request)` gets the server's own request.
+     Every action passes `{ user }`. 20 cases, and 27 Python mutations.
+   - *Other sites are refused* by `Sec-Fetch-Site`, or `Origin` against `Host`,
+     and an `X-Graft` header no other site can send. No word from the browser
+     is a no. Schemes aren't compared, since a proxy that ends TLS hides them.
+   - *Shaded text is somebody else's.* Whatever a feature or an agent wrote is
+     in a shaded box, and the page says so. An approval's input spells hidden
+     characters out, as `U+202E`; over 50,000 characters it can only be refused.
+   - *Approvals gained `run`,* the command that asked, to offer it again.
+   - *No narrower grant at install:* a feature without a scope it needs is
+     refused, so there is nothing to narrow yet.
+   - *Found by using it with the keyboard:* a handler set as `el.onkeydown`
+     that returns `false` cancels the key. Use `addEventListener`.
+   - *Left open:* trying it in Karakeep, then Actual, whose browser host has no
+     server to mount it on; a feature stopped 3 times isn't marked; checked in
+     Chromium only, and with no screen reader.
 
-The surface generator waits: build it only if 10c shows that writing the
-surface is slow.
+5. **10e. What the trial and a review of the panel found (done 2026-12-23, not
+   tried again in Karakeep).** The list is in
+   [Karakeep's README](../examples/karakeep/README.md); decisions 19 to 22 say
+   what was chosen. 26 new cases and 24 new Python mutations. The panel now shows
+   a command's whole input before running it again, and matches a question to
+   the exact run that asked it.
+   - *Changed for hosts:* uninstalling deletes a feature's data; texts say "the
+     user", not the id; an approval's `run` is the last command that asked; a
+     store without `delete` gets `""`; each storage write reads the store once
+     more; in a try's steps, a string like `"$step1.id"` is a reference.
+   - *Left out of HOST.md to shorten it:* the encrypting secret store and the
+     Postgres store as code, now a sentence each.
+   - *Left open:* HOST.md's length, and data that uninstalls before this change
+     left behind, which `forget` doesn't find.
+
+The surface generator isn't needed: in 10c, writing the surface was quick, and
+the plumbing and screens were what cost.
 
 **Done when:**
 - both agents succeed without reading Graft's source;
@@ -1215,6 +1274,12 @@ order above, this is newer.
   whole request stopped a real command halfway.
 - **`change` functions given to `update` may run several times,** once per lost
   swap. Assign what they find; never append to it.
+- **`GRAFT_DEV` is set before the host file loads, not after.** A module that
+  opens the real database at import time has to be able to refuse.
+- **A `ConnectionError` isn't always the caller hanging up.** The app's own code
+  raises them too. Only the body reader's counts (`HungUp` in `_serve.py`).
+- **Look for an approval by the exact input,** not by feature and command: an
+  agent's older question would show under a person's newer command.
 - **Async context has no end.** Whatever a call starts carries its cause for
   good, so `cause.js` asks when the call ended. What Graft itself starts (the
   schedule's timer, audit delivery) must start with no cause.

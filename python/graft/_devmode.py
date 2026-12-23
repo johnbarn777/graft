@@ -6,13 +6,17 @@ from __future__ import annotations
 
 import json
 import re
+import traceback
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ._builtins import maybe_await
+from ._builtins import maybe_await, zone_problem
+from ._cause import watch
+from ._errors import HostError
 from ._surface import GraftError
 
-FLAGS = ["run", "call", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]
+FLAGS = ["run", "call", "emit", "before", "tick", "grant", "approve", "deny", "json", "zone", "give-back", "request", "host", "help"]
 _ACTION_NAME = re.compile(r"[a-z][a-z0-9-]*")
 _TICK = re.compile(r"(\d{4})-(\d{2})-(\d{2})(?:T(\d{1,2})(?::(\d{2}))?)?")
 MAX_ROUNDS = 5
@@ -40,10 +44,13 @@ Options:
   --deny                       say no instead, then run the command again once
   --give-back ["why"]          print the proposal for the app's maintainers
   --request <url>              the request it answers, for the proposal
+  --zone Europe/London         the sample user's time zone, to try others and days their clocks change
   --json                       print the report as JSON
   --host <file>                the app's graft.dev.js, if it isn't here or in a folder above
 
-Every run starts from a fresh copy of the sample data, so ids differ between runs.
+Every run starts from a fresh copy of the sample data, so ids differ between runs. In a step's JSON,
+"$step1.id" is the id in what step 1 returned, and "$step1.0.id" the first item's, if that's a list:
+  --call notes.list --run "Archive" '{"id":"$step1.0.id"}'
 Exit code 1 if anything failed: install, a step, or the app's own check of its sample data.
 
 graft try                      list the app's own steps and its sample data
@@ -63,17 +70,106 @@ Add --extensions to any of these to work on Graft's own surface on the app, for 
 its guide, its template, and --install and --app-run steps that show what reaches them."""
 
 
+def where_of(error: BaseException) -> str:
+    """Where in the app's own code an error comes from, as " (file:line)", or "" when that isn't known or said already."""
+    library = (str(Path(__file__).parent), str(Path(json.__file__).parent.parent), "<")
+    for _ in range(5):
+        if error is None:
+            break
+        places = [(f.filename, f.lineno) for f in traceback.extract_tb(error.__traceback__)]
+        if isinstance(error, SyntaxError) and error.filename:
+            places.append((error.filename, error.lineno))
+        for file, line in reversed(places):
+            if not file.startswith(library) and "site-packages" not in file:
+                return "" if file in str(error) else f" ({file}:{line})"
+        error = error.__cause__ or error.__context__
+    return ""
+
+
+_REF = re.compile(r"\$step([0-9]+)((?:\.[^.\[\]]+|\[[0-9]+\])*)")
+# What people write for the same thing elsewhere.
+_NEARLY = re.compile(r"(?:\$|\{\{)\W*steps?\W*\d|\$\{?\d+\.[a-z_]\w*\}?\Z", re.I | re.ASCII)
+
+
+def _each_text(value, change):
+    """Replace each string in a step's JSON with what `change` makes of it."""
+    if isinstance(value, str):
+        return change(value)
+    if isinstance(value, list):
+        return [_each_text(v, change) for v in value]
+    if isinstance(value, dict):
+        return {k: _each_text(v, change) for k, v in value.items()}
+    return value
+
+
+def _check_refs(n: int):
+    """Refuse a reference that can't work, before anything runs."""
+    def check(text):
+        ref, said = _REF.fullmatch(text), json.dumps(text[:80], ensure_ascii=False)
+        if not ref and _NEARLY.match(text):
+            raise GraftError(f"Step {n} has {said}, which isn't how to use an earlier step's result. Write \"$step1.id\" for "
+                             "the id in what step 1 returned, or \"$step1.0.id\" if that's a list")
+        if ref and not 1 <= int(ref[1]) < n:
+            raise GraftError(f"Step {n} has {said}, but only a step before it has a result to use"
+                             + (", and it's the first" if n == 1 else ": $step1" + (f" to $step{n - 1}" if n > 2 else "")))
+        return text
+    return check
+
+
+def _value_of(done: list):
+    """What a reference stands for, given each earlier step as the report shows it."""
+    def find(text):
+        ref = _REF.fullmatch(text)
+        if not ref:
+            return text
+        step = done[int(ref[1]) - 1]
+        if "error" in step:
+            raise GraftError(f"Step {ref[1]} failed, so {text} stands for nothing")
+        value = next(step[k] for k in ("result", "deliveries", "sections") if k in step)
+        path = f"$step{ref[1]}"
+        for key in filter(None, re.split(r"[.\[\]]+", ref[2])):
+            if isinstance(value, list):
+                if not re.fullmatch("[0-9]+", key) or int(key) >= len(value):
+                    raise GraftError(f"{text}: {path} is a list of {len(value)}, which has no {_compact(key)}. Pick an item "
+                                     f"by its number, from 0: {path}.0")
+                value = value[int(key)]
+            elif isinstance(value, dict) and key in value:
+                value = value[key]
+            else:
+                what = f"{{ {', '.join(list(value)[:20])} }}" if isinstance(value, dict) else _compact(value)[:80]
+                raise GraftError(f"{text}: {path} is {what}, which has no {_compact(key)}")
+            path += f".{key}"
+        return value
+    return find
+
+
 async def open_dev_mode(host) -> dict:
     """Open the host's developer mode: a fresh surface over sample data. Raises an error naming the fix."""
     name = getattr(host, "name", None) or "This surface"
     if not callable(getattr(host, "dev_mode", None)):
         raise GraftError(f"{name} has no developer mode. Add dev_mode to surface(...): a function that returns "
                          '{"surface": ..., "user": ...}, a new surface over sample data and the sample user')
-    session = await maybe_await(host.dev_mode())
+    seen = {"made": [], "used": []}
+    token = watch.set(seen)
+    try:
+        session = await maybe_await(host.dev_mode())
+    except Exception as error:
+        raise HostError(f"{name}'s dev_mode failed: {error}{where_of(error)}") from error
+    finally:
+        watch.reset(token)
     if (not isinstance(session, dict) or not callable(getattr(session.get("surface"), "install", None))
             or not isinstance(session.get("user"), str) or not session["user"]):
         raise GraftError(f'{name}\'s dev_mode should return {{"surface": ..., "user": ...}}: a new surface over '
                          "sample data, and the sample user's id")
+    s = session["surface"]
+    # Either it made a surface and restored it, as only the real one is, or it used one that was there before.
+    if any(other is not s and other is not s.extensions for other in seen["used"]):
+        if callable(session.get("close")):
+            await maybe_await(session["close"]())
+        s.close()
+        raise GraftError(f"{name}'s dev_mode used a surface other than the one it returns, so the app's own code may "
+                         "have reached the real app. Have the app use the new surface before adding sample data: make "
+                         "it, call use_surface(surface) or what your app has for that, then add the data")
     actions = session.get("actions") or {}
     for key, action in actions.items():
         if not isinstance(key, str) or not _ACTION_NAME.fullmatch(key) or key in FLAGS:
@@ -107,7 +203,7 @@ def new_feature(host, file: str) -> dict:
 def parse_try_args(args, actions=None) -> dict:
     """Read graft try's arguments (after the feature file). Raises an error naming the fix."""
     actions = actions or {}
-    options = {"steps": [], "grant": ["*"], "approve": False, "deny": False, "json": False, "give_back": None,
+    options = {"steps": [], "grant": ["*"], "approve": False, "deny": False, "json": False, "zone": None, "give_back": None,
                "request": None}
     rest = list(args)
 
@@ -162,6 +258,10 @@ def parse_try_args(args, actions=None) -> dict:
                                 .split(",") if s.strip()]
         elif flag in ("approve", "deny", "json"):
             options[flag] = True
+        elif flag == "zone":
+            options["zone"] = value("--zone", "a time zone, like --zone Europe/London")
+            if problem := zone_problem(options["zone"]):
+                raise GraftError(f"--zone: {problem}")
         elif flag == "give-back":
             options["give_back"] = rest.pop(0) if rest and not rest[0].startswith("--") else ""
         elif flag == "request":
@@ -171,11 +271,13 @@ def parse_try_args(args, actions=None) -> dict:
         elif flag is not None:
             own = "".join(f", --{a}" for a in actions)
             raise GraftError(f"Unknown option {arg}. Steps: --run, --call, --emit, --before, --tick{own}; options: --grant, "
-                             "--approve, --deny, --give-back, --request, --json")
+                             "--approve, --deny, --zone, --give-back, --request, --json")
         else:
             raise GraftError(f'Unexpected "{arg}". To run a command, put --run before it: --run "{arg}"')
     if options["approve"] and options["deny"]:
         raise GraftError("Pass --approve or --deny, not both")
+    for n, step in enumerate(steps, 1):
+        _each_text(step.get("input", step.get("payload")), _check_refs(n))
     return options
 
 
@@ -243,6 +345,8 @@ async def try_feature(host, source: str | None, args=(), *, most_steps=None, cli
             if shown:
                 report["sample"] = shown[1]
             return report
+        if options["zone"]:
+            s.time_zone = lambda _: options["zone"]
         report = {"ok": True, "user": user, "feature": None, "steps": []}
         try:
             feature = await s.install(source, user=user, grant=options["grant"])
@@ -260,10 +364,20 @@ async def try_feature(host, source: str | None, args=(), *, most_steps=None, cli
             return [a for a in await s.approvals(user) if a["status"] == "waiting"]
 
         steps = report["steps"]
+        results: list = []
+        used = {int(n) for n in re.findall(r'"\$step([0-9]+)', json.dumps(options["steps"]))}
         for step in options["steps"]:
             kind = step["step"]
             before = len(steps)
-            if kind == "run":
+            unknown = None
+            try:
+                step = {k: _each_text(v, _value_of(results)) if k in ("input", "payload") else v for k, v in step.items()}
+            except GraftError as error:
+                unknown = str(error)
+            if unknown is not None:
+                steps.append({**step, "step": f"--{kind}" if kind in session["actions"] else kind, "ok": False, "error": unknown})
+                report["ok"] = False
+            elif kind == "run":
                 for round in range(MAX_ROUNDS + 1):
                     done = {"step": "run", "command": step["command"], "input": step["input"]}
                     try:
@@ -325,6 +439,7 @@ async def try_feature(host, source: str | None, args=(), *, most_steps=None, cli
                     steps.append({**done, "ok": False, "error": str(error)})
             if kind != "run" and not steps[-1]["ok"]:
                 report["ok"] = False
+            results.append(steps[-1] if len(results) + 1 in used else None)
             if clip_step:
                 steps[before:] = [clip_step(s) for s in steps[before:]]
 
@@ -389,8 +504,13 @@ def render_report(report: dict) -> str:
     out.append(f"Events: {', '.join(f['events']) or 'none'}")
     failed = []
     steps = report["steps"]
+    number = 0
     for i, s in enumerate(steps):
-        n = f"{i + 1}."
+        # Numbered as the steps were given, which is what $step1 counts: an answer and the run after it belong to the
+        # same one.
+        if "answered" not in s and (i == 0 or "answered" not in steps[i - 1]):
+            number += 1
+        n = f"{number}."
         kind = s["step"]
         what = (f'Run "{s["command"]}"' if kind == "run" else f"Call {s['capability']}" if kind == "call" else f"Emit {s['event']}" if kind == "emit"
                 else f"Before {s['action']}" if kind == "before"
@@ -401,7 +521,7 @@ def render_report(report: dict) -> str:
                     "again", s["answered"])
             continue
         if not s["ok"] and not (kind == "run" and i + 1 < len(steps) and "answered" in steps[i + 1]):
-            failed.append(f"step {i + 1} ({what})")
+            failed.append(f"step {number} ({what})")
         if "error" in s:
             section(f"{n} {what}: failed", s["error"])
         elif kind in ("run", "call"):

@@ -32,6 +32,8 @@ STORAGE_MAX_BYTES = 256 * 1024
 NET_PER_FEATURE = 4
 NET_PER_SURFACE = 32
 FETCH_MAX_BYTES = 1024 * 1024
+# The same for the people who install a feature.
+TIME_LABELS = {"every.hour": "An hour starts", "every.day": "A day starts", "every.month": "A month starts"}
 _KEY = re.compile(r"^[\w.:-]{1,200}$", re.ASCII)
 _NO_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 
@@ -46,7 +48,7 @@ BUILTIN_CAPABILITIES = {
     "storage.set": {
         "does": f"Save a JSON value under a key, replacing any old value. Private to this feature and user; "
         f"{STORAGE_MAX_BYTES // 1024} KB in total (a set that would exceed it fails and changes nothing). "
-        "Calls run one at a time, so each one is atomic. Kept across updates of the feature.",
+        "Calls run one at a time, so each one is atomic. Kept across updates of the feature, deleted when it is uninstalled.",
         "input": {"key": "string", "value": "any"},
     },
     "storage.delete": {"does": "Delete a saved key.", "input": {"key": "string"}},

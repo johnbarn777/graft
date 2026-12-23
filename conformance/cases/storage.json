@@ -123,9 +123,6 @@
           "command": "put"
         },
         {
-          "uninstall": "v1"
-        },
-        {
           "install": "v2",
           "name": "tagger",
           "source": "export const commands = { get: () => graft.storage.get({ key: \"k\" }) };"
@@ -135,6 +132,80 @@
           "command": "get",
           "expect": {
             "result": "saved by v1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "uninstalling a named feature deletes what it saved, and installing the name again starts afresh",
+      "spec": "8, Storage",
+      "surface": {
+        "schedule": true
+      },
+      "steps": [
+        {
+          "install": "v1",
+          "name": "tagger",
+          "source": "export const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"kept\" }), get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "v1",
+          "command": "put"
+        },
+        {
+          "uninstall": "v1"
+        },
+        {
+          "store": {
+            "nowhere": "tagger"
+          }
+        },
+        {
+          "install": "v2",
+          "name": "tagger",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: \"kept\" }), get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "v2",
+          "command": "get",
+          "expect": {
+            "result": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "uninstalling one of two installs that share storage leaves it to the other",
+      "spec": "8, Storage",
+      "steps": [
+        {
+          "install": "a",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: \"kept\" }), get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "install": "b",
+          "source": "export const commands = { put: () => graft.storage.set({ key: \"k\", value: \"kept\" }), get: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "a",
+          "command": "put"
+        },
+        {
+          "uninstall": "a"
+        },
+        {
+          "run": "b",
+          "command": "get",
+          "expect": {
+            "result": "kept"
+          }
+        },
+        {
+          "uninstall": "b"
+        },
+        {
+          "store": {
+            "nowhere": "kept"
           }
         }
       ]

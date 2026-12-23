@@ -54,6 +54,7 @@ class Run:
     cause: Cause | None
     done: asyncio.Future
     context: Context  # the caller's, which what the run calls in the host sees too
+    command: dict | None = None
     promise: int = 0
 
 
@@ -71,7 +72,8 @@ class Job:
 
 class Sandbox:
     """A run that goes over its limits is stopped, instance and all, and the next run gets a fresh one.
-    `on_call(name, raw, refusal, cause)` answers a capability call, `cause` being what led to it (_cause.py).
+    `on_call(name, raw, refusal, cause, command)` answers a capability call, `cause` being what led to it (_cause.py)
+    and `command` the one running, {"command", "input"}, or None.
     `owner`'s sandboxes share what one person's may use at once."""
 
     def __init__(self, *, source, filename, capability_names, limits, on_call, on_log, owner=None):
@@ -237,11 +239,11 @@ class Sandbox:
             read = None if reading is None else jobs[reading]
             cause = run and run.cause and both(run.cause, read and read.cause)
             context = read.context if read else run.context if run else copy_context()
-            _start(self._answer(cell, (resolve, reject), name, raw, refusal, cause, context), context.copy())
+            _start(self._answer(cell, (resolve, reject), name, raw, refusal, cause, run and run.command, context), context.copy())
 
-    async def _answer(self, cell, deferred, name, raw, refusal, cause, context):
+    async def _answer(self, cell, deferred, name, raw, refusal, cause, command, context):
         try:
-            ok, text = True, await self._on_call(name, raw, refusal, cause)
+            ok, text = True, await self._on_call(name, raw, refusal, cause, command)
         except Exception as error:
             ok, text = False, str(error)
         self._hand_in(cell, Job(answer=(*deferred, ok, text), cause=cause, context=context))
@@ -295,6 +297,7 @@ class Sandbox:
 
     async def _invoke_now(self, kind, name, payload, cause):
         text = json.dumps(payload, ensure_ascii=False)
+        command = {"command": name, "input": payload} if kind == "command" else None
         while True:
             if self._closed:
                 raise SandboxError(UNINSTALLED)
@@ -308,7 +311,7 @@ class Sandbox:
                 except Exception:
                     self.stops += 1
                     raise
-            run = Run(cause, asyncio.get_running_loop().create_future(), copy_context())
+            run = Run(cause, asyncio.get_running_loop().create_future(), copy_context(), command)
             job = Job({"op": "invoke", "kind": kind, "name": name, "json": text}, begin=run)
             self._enter(job)
             try:

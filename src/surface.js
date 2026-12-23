@@ -1,9 +1,9 @@
 import { Sandbox } from "./sandbox.js";
-import { both, causeNow, causedBy, onItsOwn, NOTHING } from "./cause.js";
+import { both, causeNow, causedBy, onItsOwn, watchNow, NOTHING } from "./cause.js";
 import { sha256 } from "./sha256.js";
 import { hostError, oneAtATime, savedIn } from "./saved.js";
 import {
-  BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX, BEFORE_PREFIX,
+  BUILTIN_CAPABILITIES, TIME_EVENTS, TIME_LABELS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX, BEFORE_PREFIX,
   clockOf, timeNow, zoneProblem, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
   limiter, NET_PER_FEATURE, NET_PER_SURFACE, secretSpec, secretValueProblem, redact,
 } from "./builtins.js";
@@ -21,7 +21,12 @@ const POLICY_MS = 2000;
 const EFFECTS = ["read", "write", "destructive"];
 const APPROVAL_MS = 24 * 60 * 60 * 1000;
 const APPROVALS_WAITING = 20;
+/** The longest command and input kept with an approval, to offer running it again. */
+const RUN_KEEP = 10_000;
+/** The most characters of a capability's explain that an approval shows. */
+const EXPLAINED = 300;
 const REQUESTS_KEEP = 20;
+let surfaces = 0;
 const REQUESTS_SIZE = 2 * 1024 * 1024;
 export const SPEC = "graft/0.3";
 const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
@@ -37,6 +42,8 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   remove or narrow something: `restore()` then runs only the installed features that still fit, and keeps the rest.
  * @param {Record<string, Capability>} [spec.capabilities]  A capability's `input` is a flat shape like
  *   { title: "string", limit: "number?" }, a JSON Schema of an object, or a schema such as zod's z.object({ ... }).
+ *   `label` is a short sentence for people, shown where they grant or approve it instead of `does`, and
+ *   `explain(input, who)` says what an approval's input stands for, like the title behind an id.
  * @param {Record<string, string | { means: string, deprecated?: string }>} [spec.events]   Event name -> what it means and its payload.
  * @param {Record<string, { means: string, scope?: string, changes?: Record<string, string>, deprecated?: string }>} [spec.before]
  *   Actions features may stop or change before you do them, e.g. { "transactions.import": { means: "...",
@@ -102,6 +109,8 @@ class Surface {
   #inputs = new Map();
   #storage;
   #saved;
+  /** Which surface of this process it is: features of two may have the same id. */
+  #number = ++surfaces;
   /** One look at a user's saved installs at a time. */
   #inOrder = oneAtATime();
   /** user -> the text of their saved installs, as last read here. */
@@ -131,6 +140,7 @@ class Surface {
       throw new Error("devMode should be a function that returns { surface, user }: a new surface over sample data, and the sample user");
     }
     this.devMode = devMode;
+    watchNow()?.made.add(this);
     if (authenticate !== undefined && typeof authenticate !== "function") {
       throw new Error("authenticate should be a function that takes a request's headers and returns the signed-in user's id, or nothing to refuse");
     }
@@ -152,6 +162,8 @@ class Surface {
       if (reserved) throw new Error(`"${reserved}" names are built in; rename capability "${key}"`);
       if (typeof cap.run !== "function") throw new Error(`Capability "${key}" needs a run(input, who) function`);
       if (!cap.does) throw new Error(`Capability "${key}" needs a one-sentence "does" description`);
+      checkLabel(`Capability "${key}"`, cap);
+      if (cap.explain !== undefined && typeof cap.explain !== "function") throw new Error(`Capability "${key}" explain should be a function from the input to a short text for the person asked to approve a call, like async ({ id }, { user }) => (await titleOf(user, id))`);
       if (cap.effect !== undefined && !EFFECTS.includes(cap.effect)) throw new Error(`Capability "${key}" effect should be "read", "write" or "destructive"`);
       checkDeprecated(`Capability "${key}"`, cap);
       this.#inputs.set(key, openInput(cap.input ?? {}, `Capability "${key}"`));
@@ -161,13 +173,16 @@ class Surface {
     }
     this.approvalEffects = [...new Set(approve)];
     const eventNotes = Object.create(null);
+    const eventLabels = { ...TIME_LABELS };
     for (const [event, means] of Object.entries(events)) {
       if (event.startsWith(RESERVED_EVENT_PREFIX)) throw new Error(`"${RESERVED_EVENT_PREFIX}" events are built in; rename event "${event}"`);
       if (event.startsWith(BEFORE_PREFIX)) throw new Error(`"${BEFORE_PREFIX}" names are for hooks; declare "${event.slice(BEFORE_PREFIX.length)}" in before, not events`);
       if (means !== null && typeof means === "object") {
         if (typeof means.means !== "string" || !means.means) throw new Error(`Event "${event}" needs a "means" sentence: what happened, and its payload`);
         checkDeprecated(`Event "${event}"`, means);
+        checkLabel(`Event "${event}"`, means);
         eventNotes[event] = means.deprecated;
+        eventLabels[event] = means.label;
       }
     }
     this.hooks = Object.create(null);
@@ -176,10 +191,11 @@ class Surface {
       if (!hook || typeof hook.means !== "string" || !hook.means) throw new Error(`Before hook "${key}" needs a "means" sentence: what is about to happen, and its payload`);
       if (hook.scope !== undefined && (typeof hook.scope !== "string" || !hook.scope)) throw new Error(`Before hook "${key}" scope should be a string, like "transactions:write"`);
       checkDeprecated(`Before hook "${key}"`, hook);
+      checkLabel(`Before hook "${key}"`, hook);
       const problem = hook.changes == null ? null : shapeProblem(hook.changes, `Before hook "${key}" changes`);
       if (problem) throw new Error(problem);
       const changes = hook.changes && Object.keys(hook.changes).length ? { ...hook.changes } : null;
-      this.hooks[key] = { means: hook.means, scope: hook.scope ?? `${BEFORE_PREFIX}${key}`, changes, ...(hook.deprecated && { deprecated: hook.deprecated }) };
+      this.hooks[key] = { means: hook.means, scope: hook.scope ?? `${BEFORE_PREFIX}${key}`, changes, ...labelOf(hook), ...(hook.deprecated && { deprecated: hook.deprecated }) };
     }
     for (const pattern of network) {
       if (!isHostPattern(pattern)) throw new Error(`network entry "${pattern}" should be a domain like "api.example.com" or "*.example.com"`);
@@ -192,6 +208,7 @@ class Surface {
     this.capabilities = Object.assign(Object.create(null), capabilities);
     this.events = Object.assign(Object.create(null), Object.fromEntries(Object.entries(events).map(([event, means]) => [event, means?.means ?? means])));
     this._eventNotes = eventNotes;
+    this._eventLabels = eventLabels;
     this.canGrant = canGrant;
     this.onAudit = audit;
     this.limits = { ...DEFAULT_LIMITS, ...limits };
@@ -246,14 +263,15 @@ class Surface {
       capabilities: Object.entries(this.capabilities).map(([name, cap]) => ({
         name,
         does: cap.does,
+        ...labelOf(cap),
         scope: scopeOf(name, cap),
         input: this.#inputs.get(name).json,
         effect: effectOf(cap),
         approval: this.approvalEffects.includes(effectOf(cap)),
         ...(cap.deprecated && { deprecated: cap.deprecated }),
       })),
-      events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means, ...(this._eventNotes[name] && { deprecated: this._eventNotes[name] }) })),
-      before: Object.entries(this.hooks).map(([name, h]) => ({ name, means: h.means, scope: h.scope, changes: h.changes, ...(h.deprecated && { deprecated: h.deprecated }) })),
+      events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means, ...labelOf({ label: this._eventLabels[name] }), ...(this._eventNotes[name] && { deprecated: this._eventNotes[name] }) })),
+      before: Object.entries(this.hooks).map(([name, h]) => ({ name, means: h.means, ...labelOf(h), scope: h.scope, changes: h.changes, ...(h.deprecated && { deprecated: h.deprecated }) })),
       builtins: Object.entries(this.builtins).map(([name, b]) => ({ name, does: b.does, input: b.input })),
       network: this.network,
       secrets: Object.entries(this.secretSpecs).map(([name, s]) => ({ name, does: s.does, domain: s.domain, header: s.header })),
@@ -278,7 +296,8 @@ class Surface {
 
   /**
    * Calls waiting for a person's answer, and answers not yet used, oldest first.
-   * Show the user each one (`does` and `input` say what it will do), then call
+   * Show the user each one: `label` says what it will do, `input` is exactly what with, and `explanation` (from the
+   * capability's `explain`, or null) what that stands for. Then call
    * approve(id) or deny(id). An approval lasts 24 hours.
    *
    * @param {string} [user]  Only this user's. Default: everyone's.
@@ -323,23 +342,42 @@ class Surface {
   }
 
   /** Use an approval for this exact call, or ask for one. Returns once there is a yes, used up; throws while there is none. */
-  async #approval(feature, capability, cap, input, entry) {
+  async #approval(feature, capability, cap, input, checked, entry, command) {
     const key = JSON.stringify([feature.id, capability, canonical(input)]);
+    const run = command && JSON.stringify(command).length <= RUN_KEEP ? command : null;
     let found;
-    await this.#updateApprovals((all) => {
+    let made;
+    let explanation;
+    const useOrAsk = (all) => {
+      made = false;
       found = all.approvals.find((a) => a.key === key);
       if (found?.status === "approved") return { ...all, approvals: all.approvals.filter((a) => a !== found) };
-      if (found) return undefined;
+      if (found) {
+        if (found.status !== "waiting" || !command || JSON.stringify(run) === JSON.stringify(found.run)) return undefined;
+        // Another run asks the same: after a yes, the one tried last is the one to offer again.
+        const asked = { ...found, run };
+        const approvals = all.approvals.map((a) => (a === found ? asked : a));
+        found = asked;
+        return { ...all, approvals };
+      }
       if (all.approvals.filter((a) => a.user === feature.user && a.status === "waiting").length >= APPROVALS_WAITING) {
         throw new Refusal(`"${capability}" needs the user's approval, and ${APPROVALS_WAITING} calls are already waiting for it. Ask them to approve or deny those first`);
       }
+      if (explanation === undefined) return undefined;
       const now = this.now();
       found = {
-        id: `a${all.next}`, user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability, does: cap.does,
-        input, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
+        id: `a${all.next}`, user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability, does: cap.does, label: cap.label ?? cap.does,
+        input, explanation, run, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
       };
+      made = true;
       return { next: all.next + 1, approvals: [...all.approvals, found] };
-    });
+    };
+    await this.#updateApprovals(useOrAsk);
+    if (!found) {
+      explanation = await explained(cap, checked, callerOf(feature));
+      await this.#updateApprovals(useOrAsk);
+    }
+    if (made && (await this.#tooLate(feature))) throw new Refusal(`${feature.name} was uninstalled, so "${capability}" didn't run`);
     entry.approval = found.id;
     if (found.status === "approved") return;
     if (found.status === "denied") {
@@ -405,7 +443,7 @@ class Surface {
   /** For serve: keep a request for the user to answer. An id is never used for anything but what it first showed. */
   async _requestInstall(user, { request, source }) {
     for (const scope of request.grant) {
-      if (!(await this.#allowed(user, scope))) throw new Error(`${user} isn't allowed to grant "${scope}" on ${this.name}, so nothing was requested. Write it without what needs "${scope}"`);
+      if (!(await this.#allowed(user, scope))) throw new Error(`This user isn't allowed to grant "${scope}" on ${this.name}, so nothing was requested. Write it without what needs "${scope}"`);
     }
     let saved;
     await this.#updateRequests(({ next, requests }) => {
@@ -413,7 +451,7 @@ class Surface {
       saved = theirs.find((r) => r.status === "waiting" && r.name === request.name && r.hash === request.hash && r.why === request.why && JSON.stringify([r.grant, r.tried]) === JSON.stringify([request.grant, request.tried]));
       if (saved) return undefined;
       const others = theirs.filter((r) => r.name !== request.name);
-      if (others.filter((r) => r.status === "waiting").length >= REQUESTS_KEEP) throw new Error(`${user} already has ${REQUESTS_KEEP} install requests waiting. Ask them to answer those first`);
+      if (others.filter((r) => r.status === "waiting").length >= REQUESTS_KEEP) throw new Error(`The user already has ${REQUESTS_KEEP} install requests waiting. Ask them to answer those first`);
       const dropped = new Set(theirs.filter((r) => r.name === request.name));
       saved = { id: `r${next}`, user, status: "waiting", at: this.now().toISOString(), ...request, source };
       const size = (r) => JSON.stringify(r).length;
@@ -424,7 +462,7 @@ class Surface {
         dropped.add(oldest);
         total -= size(oldest);
       }
-      if (total > REQUESTS_SIZE) throw new Error(`${user}'s waiting install requests would hold too much code. Send a smaller feature, or ask them to answer those waiting first`);
+      if (total > REQUESTS_SIZE) throw new Error(`The user's waiting install requests would hold too much code. Send a smaller feature, or ask them to answer those waiting first`);
       return { next: next + 1, requests: [...requests.filter((r) => !dropped.has(r)), saved] };
     });
     return (await this.installRequests(user)).find((r) => r.id === saved.id);
@@ -472,13 +510,13 @@ class Surface {
     if (!own(this.secretSpecs, name)) throw new Error(`${this.name} has no secret "${clip(name, 100)}". Declare it in surface({ secrets }). Declared: ${Object.keys(this.secretSpecs).join(", ") || "none"}`);
     const key = JSON.stringify([user, name]);
     if (value == null) {
-      if (typeof this.#secretStore.delete === "function") await this.#secretStore.delete(key);
-      else await this.#secretStore.set(key, "");
+      if (typeof this.#secretStore.delete === "function") await this.#inSecretStore("delete", key);
+      else await this.#inSecretStore("set", key, "");
       return;
     }
     const problem = secretValueProblem(value);
     if (problem) throw new Error(`The "${name}" secret wasn't stored: ${problem}`);
-    await this.#secretStore.set(key, value);
+    await this.#inSecretStore("set", key, value);
   }
 
   /** This surface's secrets and whether a user has stored each one, for your settings screen. Never the values. */
@@ -489,8 +527,17 @@ class Surface {
   }
 
   async #secretValue(user, name) {
-    const value = await this.#secretStore.get(JSON.stringify([user, name]));
+    const value = await this.#inSecretStore("get", JSON.stringify([user, name]));
     return typeof value === "string" && value ? value : null;
+  }
+
+  /** What goes wrong in the secret store is for the host to read, not for a feature or a user. */
+  async #inSecretStore(op, ...args) {
+    try {
+      return await this.#secretStore[op](...args);
+    } catch (error) {
+      throw hostError(`the secret store failed: ${error?.message ?? error}`, error);
+    }
   }
 
   /**
@@ -525,6 +572,7 @@ class Surface {
    */
   async restore() {
     this.#joined = true;
+    watchNow()?.used.add(this);
     const results = [];
     for (const user of (await this.#index()).users) results.push(...(await this.#look(user, true)));
     return results.sort((a, b) => idNumber(a.id) - idNumber(b.id));
@@ -588,6 +636,8 @@ class Surface {
 
   /**
    * Uninstall a feature by id, whether it's running or was kept by restore().
+   * What it saved is deleted with it, unless another install shares it: to update a feature and keep its data, install
+   * the new version under the same name instead.
    * Resolves once it's gone from the store, so it won't come back after a restart. Pass `{ user }`, the person
    * asking, when the id comes from a request of theirs: only their own features can be uninstalled.
    */
@@ -596,10 +646,55 @@ class Surface {
     const feature = [...this.#features].find((f) => f.id === id && (user === undefined || f.user === user));
     if (feature) return this.#remove(feature, started);
     const record = (await this.#installsOf(user === undefined ? (await this.#index()).users : [user])).find((r) => r.id === id);
-    if (!record && user !== undefined) throw new Error(`${user} has no feature "${clip(id, 100)}". It may be uninstalled already. List theirs with features(user) and kept(user)`);
-    if (!record || !(await this.#drop(record.user, id))) return;
-    if (!record.name && typeof record.source === "string") await this.#saved.remove(JSON.stringify([record.user, "source", sha256(record.source)]));
+    if (!record && user !== undefined) throw new Error(`This user has no feature "${clip(id, 100)}". It may be uninstalled already. List theirs with features(user) and kept(user)`);
+    if (!record || !(await this.#drop(record.user, id, storageKeyOf(record)))) return;
     this.#auditGone(record, started);
+  }
+
+  /**
+   * Delete everything Graft keeps for a user, for when they leave or ask you to: their features, running or not, and
+   * what those saved, their install requests and approvals, and their secrets. End their sessions and keys first, so that
+   * nothing new is made. Runs still going can't save anything afterwards. Call it again if it fails, or to be sure.
+   * It leaves one audit entry, graft.forget. What it can't reach is yours to delete: the audit entries your `audit`
+   * callback saved, what extensions kept from the audit log, and secrets this surface no longer declares.
+   */
+  async forget(user) {
+    if (typeof user !== "string" || !user) throw new Error("forget() needs the id of the user to forget: forget(user)");
+    const started = performance.now();
+    for (const f of this.features(user)) this.#unload(f);
+    for (let more = true; more; ) {
+      const records = await this.#installsOf([user]);
+      const ids = new Set(records.map((r) => r.id));
+      const keys = new Set(records.map(storageKeyOf));
+      // Their data goes first, while the list still says where it is, so that a call after a failed one can finish.
+      for (const key of keys) await this.#dropData(key);
+      let left = [];
+      await this.#updateInstalls(user, (now) => {
+        left = now.filter((r) => !ids.has(r.id));
+        return ids.size ? left : undefined;
+      });
+      // Again, for what a run saved in between. From here on, a run that saves something sees that its feature is gone.
+      for (const key of keys) await this.#dropData(key);
+      for (const id of ids) {
+        this.#mine.add(id);
+        await this.#dropRest(id);
+      }
+      if (!left.length) await this.#saved.remove(installsKey(user));
+      await this.#saved.update(INSTALLS_KEY, (raw) => {
+        const index = readIndex(raw);
+        return index.users.includes(user) ? JSON.stringify({ ...index, users: index.users.filter((u) => u !== user) }) : undefined;
+      });
+      more = (await this.#installsOf([user])).length > 0;
+    }
+    const others = (list) => list.filter((x) => x.user !== user);
+    if (await this.#saved.get(APPROVALS_KEY)) await this.#updateApprovals((all) => ({ ...all, approvals: others(all.approvals) }));
+    if (await this.#saved.get(REQUESTS_KEY)) await this.#updateRequests((all) => ({ ...all, requests: others(all.requests) }));
+    for (const name of Object.keys(this.secretSpecs)) await this.setSecret(user, name, null);
+    for (const f of this.features(user)) this.#unload(f);
+    for (const k of [...this.#kept.values()]) if (k.user === user) this.#kept.delete(k.id);
+    this.#seen.delete(user);
+    this.auditLog.splice(0, Infinity, ...others(this.auditLog));
+    this.#auditInstall("forget", started, { user, name: null, id: null, hash: null, version: this.version, origin: null, grant: [], outcome: "forgotten" });
   }
 
   /** The audit entry for a saved install that's gone. */
@@ -610,7 +705,7 @@ class Surface {
   }
 
   /** For Feature.uninstall. */
-  _forget(feature) {
+  _uninstall(feature) {
     if (!this.#features.has(feature)) return Promise.resolve();
     const done = this.#remove(feature, performance.now());
     done.catch(() => {});
@@ -620,16 +715,15 @@ class Surface {
   /** Stop a running feature at once, then take it out of the store. */
   async #remove(feature, started) {
     this.#unload(feature);
-    const there = await this.#drop(feature.user, feature.id);
-    if (JSON.parse(feature.storageKey)[1] === "source") await this.#saved.remove(feature.storageKey);
+    const there = await this.#drop(feature.user, feature.id, feature.storageKey);
     if (!there) return;
     this.#auditInstall("uninstall", started, {
       user: feature.user, name: feature.name, id: feature.id, hash: feature.hash, version: feature.surfaceVersion, origin: feature.origin, grant: [...feature.grant].sort(), outcome: "uninstalled",
     });
   }
 
-  /** Take an install and its approvals out of the store. Returns whether it was there. */
-  async #drop(user, id) {
+  /** Take an install and what was kept for it out of the store. Returns whether it was there. */
+  async #drop(user, id, storageKey) {
     this.#mine.add(id);
     let there;
     await this.#updateInstalls(user, (records) => {
@@ -637,7 +731,29 @@ class Surface {
       return there ? records.filter((r) => r.id !== id) : undefined;
     });
     await this.#dropRest(id);
+    if (!(await this.#installsOf([user])).some((r) => storageKeyOf(r) === storageKey)) await this.#dropData(storageKey);
     return there;
+  }
+
+  /** Delete what was saved under a storage key (none if null), and when its scheduled events last fired. */
+  async #dropData(storageKey) {
+    if (storageKey === null) return;
+    await this.#saved.remove(storageKey);
+    for (const event of Object.keys(TIME_EVENTS)) await this.#saved.remove(scheduleKey(storageKey, event));
+  }
+
+  /**
+   * After saving something for a feature: if it was uninstalled meanwhile, here or in another process, delete that
+   * again, and say so. Whoever uninstalled it took it off the list first and deleted what was there then.
+   */
+  async #tooLate(feature) {
+    const records = await this.#installsOf([feature.user]).catch(() => null);
+    if (!records || records.some((r) => r.id === feature.id)) return false;
+    await this.#dropRest(feature.id);
+    // A newer version of it goes on with the same data.
+    if (records.some((r) => storageKeyOf(r) === feature.storageKey)) return false;
+    await this.#dropData(feature.storageKey);
+    return true;
   }
 
   /** Take what else was kept for an install that's gone out of the store. */
@@ -657,25 +773,30 @@ class Surface {
     const sandbox = await this.#load(source, "feature", this.limits, () => null, null);
     try {
       const shape = this.#fitting(sandbox, null);
-      const does = this.contract;
-      const of = (list, names) => list.filter((x) => names.includes(x.name));
       return {
         name: nameOf(shape),
         hash: `sha256:${sha256(source)}`,
         commands: shape.commands.map((c) => ({ name: clip(c.name, 100), does: c.does == null ? null : clip(c.does, 500), input: c.input ?? null })),
         events: [...new Set(shape.on)].filter((e) => !e.startsWith(BEFORE_PREFIX)),
-        asks: [
-          ...of(does.capabilities, shape.needs).map((c) => ({ scope: c.scope, means: c.does, effect: c.effect, approval: c.approval })),
-          ...of(does.before, shape.on.filter((e) => e.startsWith(BEFORE_PREFIX)).map((e) => e.slice(BEFORE_PREFIX.length))).map((h) => ({ scope: h.scope, means: h.means })),
-          ...[...new Set(shape.network)].map((d) => ({ scope: `net:${d}`, means: `Send anything it can read to ${d}` })),
-          ...of(does.secrets, shape.secrets).map((s) => ({ scope: `secret:${s.name}`, means: `Use your ${s.name} key with ${s.domain}. It never sees the key` })),
-        ],
+        asks: this._asks(shape),
       };
     } catch (error) {
       throw new Error(`Feature ${error.message}`);
     } finally {
       sandbox.dispose();
     }
+  }
+
+  /** Every scope that what a feature declares needs, and what each lets it do. */
+  _asks({ needs, on, network, secrets }) {
+    const does = this.contract;
+    const of = (list, names) => list.filter((x) => names.includes(x.name));
+    return [
+      ...of(does.capabilities, needs).map((c) => ({ scope: c.scope, means: c.label ?? c.does, effect: c.effect, approval: c.approval })),
+      ...of(does.before, on.filter((e) => e.startsWith(BEFORE_PREFIX)).map((e) => e.slice(BEFORE_PREFIX.length))).map((h) => ({ scope: h.scope, means: h.label ?? h.means })),
+      ...[...new Set(network)].map((d) => ({ scope: `net:${d}`, means: `Send anything it can read to ${d}` })),
+      ...of(does.secrets, secrets).map((s) => ({ scope: `secret:${s.name}`, means: `Use your ${s.name} key with ${s.domain}. It never sees the key` })),
+    ];
   }
 
   /** Load a feature's code in a sandbox of its own. It can call nothing until `installed()` returns its Feature. */
@@ -687,11 +808,11 @@ class Surface {
       capabilityNames: [...Object.keys(this.capabilities), ...Object.keys(this.builtins)],
       limits,
       owner,
-      onCall: (capability, input, refusal, cause) => {
+      onCall: (capability, input, refusal, cause, command) => {
         const feature = installed();
         if (!feature) return Promise.reject(new Error("Call capabilities from commands or event handlers, not while the feature loads"));
         // Everything the call does in the host, its audit entry included, is this feature's doing.
-        return causedBy(both({ chain: [feature], scopes: null }, cause), () => this.#call(feature, capability, input, refusal));
+        return causedBy(both({ chain: [this.#keyOf(feature.id)], scopes: null }, cause), () => this.#call(feature, capability, input, refusal, command));
       },
       onLog: (level, text, at) => {
         const logs = installed()?.logs;
@@ -751,7 +872,7 @@ class Surface {
 
     const granted = new Set(grant.includes("*") ? [...this.scopes, ...grant.filter((g) => g !== "*")] : grant);
     for (const scope of granted) {
-      if (!(await this.#allowed(user, scope))) throw new Error(`${user} isn't allowed to grant "${scope}" on ${this.name}`);
+      if (!(await this.#allowed(user, scope))) throw new Error(`This user isn't allowed to grant "${scope}" on ${this.name}`);
     }
 
     let feature;
@@ -764,7 +885,7 @@ class Surface {
         if (!moved || !record.surfaceVersion) return;
         const gone = unfit(shape, record.uses ?? {}, this.contract, granted);
         if (gone.length) {
-          throw new Error(`was installed for ${this.name} ${record.surfaceVersion}, and ${this.version} changed what it uses: ${gone.join("; ")}. It's kept, but not running. Run graft migrate on its code for what an agent needs to update it, install the new version, and remove this one with uninstall("${record.id}")`);
+          throw new Error(`was installed for ${this.name} ${record.surfaceVersion}, and ${this.version} changed what it uses: ${gone.join("; ")}. It's kept, but not running. Run graft migrate on its code for what an agent needs to update it, and install the new version${record.name ? " under the same name: it replaces this one and keeps what it saved" : `, then remove this one with uninstall("${record.id}")`}`);
         }
       });
     } catch (error) {
@@ -773,7 +894,7 @@ class Surface {
     }
 
     const digest = sha256(source);
-    const storageKey = JSON.stringify(name ? [user, "name", name] : [user, "source", digest]);
+    const storageKey = storageKeyOf({ user, name, source });
     const hash = `sha256:${digest}`;
     const kept = origin ? clip(origin, 500) : null;
     let checks;
@@ -809,6 +930,7 @@ class Surface {
             return [...records.filter((r) => !replaced.includes(r)), { id, user, name: name ?? null, origin: kept, hash, grant: [...granted], limits, source, at: installedAt, ...made, ...(tried && { tried }) }];
           });
         }
+        await this.#newId(user, false); // forget() may have taken the user off the list since
       } catch (error) {
         sandbox.dispose();
         throw hostError(`${name ?? shape.name ?? "Feature"} couldn't be saved, so it wasn't installed: ${error.message}`, error);
@@ -852,13 +974,42 @@ class Surface {
       await this.#saved.update(firedKey(id, event), (saved) => (last = saved || last));
       this.#lastFired.set(`${feature.id}|${event}`, last);
     }
+    if (periods) await this.#tooLate(feature);
     return feature;
   }
 
   /** A user's features that listen for an event and didn't cause it, oldest first. If the store can't be read, each run then says so. */
+  #keyOf(id) {
+    return `${this.#number}:${id}`;
+  }
+
+  /**
+   * What led to the work being done now, as plain JSON, or null if a person or the app itself did. Save it with each
+   * job you queue, and do the job in `causedBy(job.cause, fn)`: then features aren't told of what they caused through
+   * a queue either, and an agent's limited key stays limited.
+   */
+  cause() {
+    const { chain, scopes } = causeNow();
+    const own = this.#keyOf("");
+    const features = chain.filter((key) => key.startsWith(own)).map((key) => key.slice(own.length));
+    return features.length || scopes ? { features, scopes: scopes && [...scopes] } : null;
+  }
+
+  /** Do a queued job as part of what led to it: `cause` is what `cause()` gave when it was queued. Returns what `fn` does. */
+  async causedBy(cause, fn) {
+    if (cause === null || cause === undefined) return fn();
+    const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+    if (!texts(cause.features) || !(cause.scopes === null || texts(cause.scopes))) {
+      throw new Error("causedBy(cause, fn) takes what cause() returned when the job was queued, saved with it as JSON, or null");
+    }
+    return causedBy(both({ chain: cause.features.map((id) => this.#keyOf(id)), scopes: cause.scopes && new Set(cause.scopes) }, causeNow()), fn);
+  }
+
   async #listeners(user, event, cause) {
+    const watch = watchNow();
+    if (watch && !watch.made.has(this)) watch.used.add(this);
     await this.#look(user).catch(() => {});
-    return this.features(user).filter((f) => f.on.includes(event) && !cause.chain.includes(f));
+    return this.features(user).filter((f) => f.on.includes(event) && !cause.chain.includes(this.#keyOf(f.id)));
   }
 
   /**
@@ -908,7 +1059,7 @@ class Surface {
       const delivery = { feature: f.name, id: f.id, ok: false };
       deliveries.push(delivery);
       try {
-        if (!(await this.#allowed(f.user, hook.scope))) throw new Error(`${f.user} is no longer allowed to use "${hook.scope}"`);
+        if (!(await this.#allowed(f.user, hook.scope))) throw new Error(`The user is no longer allowed to use "${hook.scope}"`);
         const beyond = beyondKey(cause, hook.scope);
         if (beyond) throw new Error(`${event} ${beyond}`);
         const answer = hookAnswer(await f._invoke("event", event, current, cause), hook, event);
@@ -992,6 +1143,7 @@ class Surface {
     });
     // For the next version, which carries on from here.
     if (previous !== null) await this.#saved.update(scheduleKey(feature.storageKey, event), (saved) => (saved >= period ? undefined : period));
+    if (previous !== null) await this.#tooLate(feature);
     return previous;
   }
 
@@ -1037,11 +1189,12 @@ class Surface {
     return readIndex(await this.#saved.get(INSTALLS_KEY));
   }
 
-  /** An id no install has had, for one of this user's. */
-  async #newId(user) {
+  /** An id no install has had, for one of this user's. With `take` false, only see to it that the user is listed. */
+  async #newId(user, take = true) {
     let id;
     await this.#saved.update(INSTALLS_KEY, (raw) => {
       const { next, users } = readIndex(raw);
+      if (!take && users.includes(user)) return undefined;
       id = `f${next}`;
       return JSON.stringify({ next: next + 1, users: users.includes(user) ? users : [...users, user] });
     });
@@ -1094,28 +1247,12 @@ class Surface {
   /** The user's checked time zone, or null for the host's own. Never throws. */
   async #zoneOf(user) {
     if (typeof this.timeZone !== "function") return this.timeZone ?? null;
-    let timer;
-    const tooSlow = new Promise((resolve) => (timer = setTimeout(resolve, POLICY_MS, null)));
-    try {
-      const zone = await Promise.race([Promise.resolve().then(() => this.timeZone(user)), tooSlow]);
-      return zone != null && !zoneProblem(zone) ? zone : null;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
+    const zone = await answered(() => this.timeZone(user));
+    return zone != null && !zoneProblem(zone) ? zone : null;
   }
 
   async #allowed(user, scope) {
-    let timer;
-    const tooSlow = new Promise((resolve) => (timer = setTimeout(resolve, POLICY_MS, false)));
-    try {
-      return (await Promise.race([Promise.resolve().then(() => this.canGrant(user, scope)), tooSlow])) === true;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
+    return (await answered(() => this.canGrant(user, scope))) === true;
   }
 
   /** The input as `run` gets it, or a refusal that says what's wrong with it. */
@@ -1125,7 +1262,7 @@ class Surface {
     return value;
   }
 
-  async #call(feature, capability, rawInput, refusal) {
+  async #call(feature, capability, rawInput, refusal, command) {
     const started = performance.now();
     const entry = { at: this.now().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, surfaceVersion: feature.surfaceVersion, capability: clip(capability, 100), ok: false, ms: 0 };
     try {
@@ -1143,11 +1280,11 @@ class Surface {
       if (!feature.grant.has(scope)) throw new Refusal(`"${capability}" requires the "${scope}" scope, which wasn't granted`);
       const beyond = beyondKey(causeNow(), scope);
       if (beyond) throw new Refusal(`"${capability}" ${beyond}`);
-      if (!(await this.#allowed(feature.user, scope))) throw new Refusal(`${feature.user} is no longer allowed to use "${scope}"`);
+      if (!(await this.#allowed(feature.user, scope))) throw new Refusal(`The user is no longer allowed to use "${scope}"`);
       const input = parseInput(capability, rawInput);
       const checked = await this.#checked(capability, input);
-      if (this.approvalEffects.includes(effectOf(cap))) await this.#approval(feature, capability, cap, input, entry);
-      const text = toJson(await cap.run(checked, { user: feature.user, feature: feature.name, featureId: feature.id }));
+      if (this.approvalEffects.includes(effectOf(cap))) await this.#approval(feature, capability, cap, input, checked, entry, command);
+      const text = toJson(await cap.run(checked, callerOf(feature)));
       entry.ok = true;
       return text;
     } catch (error) {
@@ -1171,9 +1308,7 @@ class Surface {
     this.#exportAudit(entry);
   }
 
-  /**
-   * Installs, installs an extension refused, and uninstalls are audit entries too. `capability` is graft.install or graft.uninstall.
-   */
+  /** Installs, installs an extension refused, uninstalls and forget() are audit entries too: graft.install, graft.uninstall and graft.forget. */
   #auditInstall(action, started, { user, name, id, hash, version, origin, grant, outcome, checks, error }) {
     const entry = {
       at: this.now().toISOString(), user, feature: name, featureId: id, featureHash: hash, surfaceVersion: version, capability: `graft.${action}`,
@@ -1191,7 +1326,11 @@ class Surface {
       throw new Refusal(message);
     };
     if (name === "time.now") return timeNow(this.now(), await this.#zoneOf(feature.user));
-    if (name.startsWith("storage.")) return this.#storage(feature.storageKey, name, input, fail);
+    if (name.startsWith("storage.")) {
+      const result = await this.#storage(feature.storageKey, name, input, fail);
+      if ((name === "storage.set" || name === "storage.delete") && (await this.#tooLate(feature))) fail(`${name}: this feature was uninstalled, and what it saved is deleted`);
+      return result;
+    }
     const request = prepareFetch(input, fail);
     entry.detail = `${request.init.method} ${request.host}`;
     const pattern = feature.network.find((p) => hostMatches(request.host, p) && feature.grant.has(`net:${p}`));
@@ -1200,7 +1339,7 @@ class Surface {
     }
     const beyond = beyondKey(causeNow(), `net:${pattern}`);
     if (beyond) fail(`net.fetch: ${request.host} ${beyond}`);
-    if (!(await this.#allowed(feature.user, `net:${pattern}`))) fail(`${feature.user} is no longer allowed to use "net:${pattern}"`);
+    if (!(await this.#allowed(feature.user, `net:${pattern}`))) fail(`The user is no longer allowed to use "net:${pattern}"`);
     const value = input.secret === undefined ? null : await this.#attachSecret(feature, input.secret, request, entry, fail);
     const response = await feature.netSlots(() => this.#netSlots(() => runFetch(this.fetchImpl, request, this.limits.ms)));
     return value ? redact(response, value) : response;
@@ -1216,11 +1355,11 @@ class Surface {
     if (request.host !== spec.domain) fail(`net.fetch: the "${name}" secret only goes to ${spec.domain}, not ${request.host}`);
     const beyond = beyondKey(causeNow(), `secret:${name}`);
     if (beyond) fail(`net.fetch: the "${name}" secret ${beyond}`);
-    if (!(await this.#allowed(feature.user, `secret:${name}`))) fail(`${feature.user} is no longer allowed to use "secret:${name}"`);
+    if (!(await this.#allowed(feature.user, `secret:${name}`))) fail(`The user is no longer allowed to use "secret:${name}"`);
     const theirs = Object.keys(request.init.headers).find((h) => h.toLowerCase() === spec.header.toLowerCase());
     if (theirs) fail(`net.fetch: don't set the "${theirs}" header yourself; the "${name}" secret sets it`);
     const value = await this.#secretValue(feature.user, name);
-    if (!value) fail(`net.fetch: ${feature.user} hasn't stored the "${name}" secret. Ask them to add it in ${this.name}`);
+    if (!value) fail(`net.fetch: the user hasn't stored the "${name}" secret. Ask them to add it in ${this.name}`);
     request.init.headers[spec.header] = spec.prefix + value;
     return value;
   }
@@ -1281,6 +1420,9 @@ function waitingRequest(requests, id, user) {
   if (!request) throw new Error(`No install request "${clip(id, 100)}" is waiting. It may have been answered, or replaced by a newer one for the same feature. List them with installRequests(user)`);
   return request;
 }
+
+/** Where a saved install's own data is, or null if its record doesn't say. */
+const storageKeyOf = ({ user, name, source }) => (name ? JSON.stringify([user, "name", name]) : typeof source === "string" ? JSON.stringify([user, "source", sha256(source)]) : null);
 
 /** The last period one install fired an event for; scheduleKey's is the last for any install with that storage. */
 const firedKey = (id, event) => JSON.stringify(["fired", id, event]);
@@ -1440,7 +1582,7 @@ ${this.#source.trim()}
 
   /** Stop this feature and forget it, here and in the store. Resolves once the store is updated. */
   uninstall() {
-    return this.surface._forget(this);
+    return this.surface._uninstall(this);
   }
 }
 
@@ -1454,13 +1596,42 @@ function checkDeprecated(label, { deprecated }) {
   }
 }
 
+function checkLabel(where, { label }) {
+  if (label !== undefined && (typeof label !== "string" || !label.trim())) {
+    throw new Error(`${where} label should be a short sentence for the people who grant it, like "Add tags to your bookmarks"`);
+  }
+}
+
+const labelOf = ({ label }) => (label === undefined ? {} : { label });
+
+/** What a function of the host's returns, or null if it throws or takes over 2 seconds. */
+async function answered(fn) {
+  let timer;
+  const tooSlow = new Promise((resolve) => (timer = setTimeout(resolve, POLICY_MS, null)));
+  try {
+    return await Promise.race([Promise.resolve().then(fn), tooSlow]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What an approval's input stands for, in the host's words, or null. It may hold names other people chose, so it's one plain line. */
+async function explained(cap, input, who) {
+  const text = cap.explain && (await answered(() => cap.explain(input, who)));
+  return typeof text === "string" ? clip(plain(text.slice(0, 10_000)), EXPLAINED) || null : null;
+}
+
+const callerOf = (feature) => ({ user: feature.user, feature: feature.name, featureId: feature.id });
+
 function scopeOf(name, cap) {
   return cap.scope ?? name;
 }
 
 /** An approval as the host sees it: a copy, without the internal match key. */
 function shown({ key, ...approval }) {
-  return structuredClone(approval);
+  return structuredClone({ ...approval, label: approval.label ?? approval.does, explanation: approval.explanation ?? null });
 }
 
 function effectOf(cap) {

@@ -69,10 +69,12 @@ graft.json match the Node host's.
 | `feature.hash`, `feature.origin`; audit `featureHash` | `feature.hash`, `feature.origin`; audit `feature_hash` |
 | capability `input`: a flat shape, a JSON Schema, or a zod schema | `"input"`: a flat shape, a JSON Schema, or a Pydantic model class |
 | `await s.restore()`, `await s.sync(user)`, `await s.kept(user)`, `await s.inspect(source)` | the same |
-| `await s.uninstall(id, { user })` | `await s.uninstall(id, user=...)` |
+| `await s.uninstall(id, { user })`, `await s.forget(user)` | `await s.uninstall(id, user=...)`, `await s.forget(user)` |
+| capability `label`, `explain: (input, who) => text` | `"label"`, `"explain"`: the same (may be async) |
 | capability `effect: "destructive"`, `approve: ["destructive"]` | `"effect": "destructive"`, `approve=["destructive"]` |
 | `await s.approvals(user)`, `await s.approve(id)`, `await s.deny(id)` | the same; fields in Python style (`feature_id`, `expires_at`) |
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
+| `s.cause()`, `await s.causedBy(cause, fn)` | `s.cause()`, `with s.caused_by(cause):` |
 | `timeZone: "Europe/Paris"` or `(user) => zone` | `time_zone="Europe/Paris"` or `lambda user: zone` (may be async) |
 | `before: {...}`, `await s.before(action, payload, { user })` | `before={...}`, `await s.before(action, payload, user=...)` |
 | `await s.tick()`, `s.describe()`, `s.contract` | the same |
@@ -82,6 +84,8 @@ graft.json match the Node host's.
 | `await feature.run(command, input)` | the same |
 | `authenticate: (headers) => user` or `{ user, scopes }` | `authenticate=lambda headers: user` or `{"user": ..., "scopes": [...]}` (may be async) |
 | `endpoint(s, { dev })`, for a web `Request` or Node's `(req, res)` | `graft.endpoint(s, dev=...)`, an ASGI app (`app.mount("/mcp", ...)`), or `await respond(method, headers, body)` for `.status`, `.headers`, `.body` |
+| `panel(s, { user, log, mcp })`, for a web `Request`, Node's `(req, res)`, or `{ method, url, headers, body }` | `graft.panel(s, user=..., log=..., mcp=...)`, an ASGI app (`app.mount("/graft", ...)`) whose `user` gets the ASGI scope, or `await respond(method, path, headers, body, request)` |
+| approval `run` | the same |
 | `await s.installRequests(user)`, `await s.approveInstall(id, { user })`, `await s.denyInstall(id, { user })` | `await s.install_requests(user)`, `await s.approve_install(id, user=...)`, `await s.deny_install(id, user=...)` |
 | `npx graft serve` with `graft.serve.js` | `python -m graft serve` with `graft.serve.py` |
 | `feature.giveBack({ why, request })` | `feature.give_back(why=..., request=...)` |

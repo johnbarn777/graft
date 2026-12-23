@@ -40,10 +40,10 @@ function render(contract, request, { intro, replaces, ending }) {
     if (scope.startsWith("secret:")) return [`- \`${scope}\`: has ${contract.name} add your ${scope.slice(7)} key to its requests${secrets.has(scope.slice(7)) ? ` to ${secrets.get(scope.slice(7)).domain}` : ""}; it never sees the key`];
     const calls = request.needs.filter((n) => caps.get(n)?.scope === scope).map((n) => {
       const c = caps.get(n);
-      return `  - calls ${n} (${c.effect}${c.approval ? ", asks you first each time" : ""}): ${c.does}`;
+      return `  - calls ${n} (${c.effect}${c.approval ? ", asks you first each time" : ""}): ${c.label ?? c.does}`;
     });
     const asks = request.events.filter((e) => e.startsWith("before.") && hooks.get(e.slice(7))?.scope === scope)
-      .map((e) => `  - is asked before ${e.slice(7)}: ${hooks.get(e.slice(7)).means}`);
+      .map((e) => `  - is asked before ${e.slice(7)}: ${hooks.get(e.slice(7)).label ?? hooks.get(e.slice(7)).means}`);
     return [`- \`${scope}\`, so that it:`, ...calls, ...asks];
   };
   const commands = request.commands.slice(0, COMMANDS).map((c) => words(JSON.stringify(c)));
@@ -77,7 +77,7 @@ function render(contract, request, { intro, replaces, ending }) {
 export function renderRequest(contract, request, slug, where = contract.name) {
   return render(contract, request, {
     intro: `An agent asks you to install this feature in ${where}. Nothing is installed until you do it.`,
-    ending: `To approve, install ${request.file} in ${where} for yourself, named ${words(JSON.stringify(request.name))} so its saved data carries over to later versions, granting exactly these scopes. If an older version of it is installed, uninstall that one. To refuse, delete ${slug}.js, ${slug}.json and ${slug}.md.`,
+    ending: `To approve, install ${request.file} in ${where} for yourself, named ${words(JSON.stringify(request.name))} so its saved data carries over to later versions, granting exactly these scopes. That replaces an older version of that name and keeps its data; uninstalling it first would delete that. To refuse, delete ${slug}.js, ${slug}.json and ${slug}.md.`,
   });
 }
 
@@ -88,7 +88,7 @@ export function renderLiveRequest(contract, request, replaces) {
     return [`- Replaces: your installed ${words(request.name)} (${r.id}, ${r.hash}), whose saved data it gets. ${added.length ? `New scopes: ${added.map((s) => `\`${s}\``).join(", ")}` : "No new scopes"}`];
   });
   return render(contract, request, {
-    intro: `An agent signed in as ${words(request.user)} asks to install this feature in ${contract.name}. Nothing is installed until ${words(request.user)} approves it.`,
+    intro: `An agent you signed in asks to install this feature in ${contract.name} for you. Nothing is installed until you approve it.`,
     replaces: old.length ? old : ["- Replaces: nothing that's installed"],
     ending: `This is request ${request.id}. Approving it installs exactly this code with exactly these scopes.`,
   });

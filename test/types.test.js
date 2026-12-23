@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { surface, endpoint, serve } from "../src/index.js";
+import { surface, endpoint, panel, serve } from "../src/index.js";
 import { requestOf } from "../src/mcp.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -66,10 +66,10 @@ test("the types match what the code takes and returns", async () => {
     capabilities: {
       "t.read": { does: "Reads.", effect: "read", input: { id: "string?" }, deprecated: "Use t.other", run: () => 1 },
       "t.find": { does: "Finds.", input: { type: "object", properties: { tags: { type: "array", items: { type: "string" } } }, required: ["tags"] }, run: () => 1 },
-      "t.wipe": { does: "Wipes.", effect: "destructive", run: () => null },
+      "t.wipe": { does: "Wipes.", label: "Wipe it", explain: () => "All of it", effect: "destructive", run: () => null },
     },
-    events: { "t.saved": { means: "Saved.", deprecated: "Goes." }, "t.new": "New." },
-    before: { "t.import": { means: "Importing.", changes: { n: "number" }, deprecated: "Goes." }, "t.plain": { means: "Plain." } },
+    events: { "t.saved": { means: "Saved.", label: "You save", deprecated: "Goes." }, "t.new": "New." },
+    before: { "t.import": { means: "Importing.", changes: { n: "number" }, deprecated: "Goes." }, "t.plain": { means: "Plain.", label: "Plain" } },
     network: ["api.example.com"],
     secrets: { key: { domain: "api.example.com", does: "A key." } },
     extensions: { user: "admin" },
@@ -99,6 +99,7 @@ test("the types match what the code takes and returns", async () => {
   const served = { authenticate: () => null, name: "x" };
   const respond = optionsOf((o) => endpoint(surface(served), o), { dev: s });
   keys("G.EndpointOptions", [...respond, "onRequest"]);
+  keys("G.PanelOptions", optionsOf((o) => panel(s, o), { user: () => "ana" }));
   await assert.rejects(serve(surface(served), { port: 0 }), /developer mode/);
 
   value("G.Contract", s.contract);

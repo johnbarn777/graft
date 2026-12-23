@@ -1157,6 +1157,54 @@
       "spec": "10, Over MCP"
     },
     {
+      "name": "try over MCP takes an earlier step's result too, whole even where the report cuts it",
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "try",
+              "arguments": {
+                "code": [
+                  "export const commands = {",
+                  "  Long: () => ({ text: \"x\".repeat(300000) }),",
+                  "  Size: { input: { text: \"string\" }, run: ({ text }) => text.length },",
+                  "};"
+                ],
+                "args": [
+                  "Long",
+                  "--run",
+                  "Size",
+                  "{\"text\":\"$step1.text\"}"
+                ]
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "result": {
+                "isError": false,
+                "structuredContent": {
+                  "steps": [
+                    {
+                      "ok": true
+                    },
+                    {
+                      "ok": true,
+                      "result": 300000
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
       "name": "request_install saves a request for a person and installs nothing, anywhere",
       "steps": [
         {
@@ -1239,6 +1287,70 @@
           "commands": "u",
           "expect": {
             "result": []
+          }
+        }
+      ],
+      "spec": "10, Over MCP"
+    },
+    {
+      "name": "a request tells the person, in the host's short sentences, what the feature could do",
+      "surface": {
+        "capabilities": {
+          "app.drop": {
+            "does": "Drop by id. Returns { ok }.",
+            "label": "Delete one of your things",
+            "scope": "app:write",
+            "effect": "destructive",
+            "behavior": {
+              "return": null
+            }
+          }
+        },
+        "before": {
+          "thing.save": {
+            "means": "Payload: { id }.",
+            "label": "Check each thing before it is saved",
+            "scope": "app:hooks"
+          }
+        }
+      },
+      "steps": [
+        {
+          "mcp": {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+              "name": "request_install",
+              "arguments": {
+                "code": [
+                  "export const needs = [\"app.drop\"];",
+                  "export const commands = { Drop: () => graft.app.drop() };",
+                  "export const on = { \"before.thing.save\": () => {} };"
+                ]
+              }
+            }
+          },
+          "expect": {
+            "resultMatches": {
+              "id": 1
+            }
+          }
+        },
+        {
+          "requests": true,
+          "includes": [
+            "Delete one of your things",
+            "Check each thing before it is saved"
+          ],
+          "excludes": [
+            "Returns { ok }",
+            "Payload"
+          ],
+          "expect": {
+            "resultMatches": [
+              {}
+            ]
           }
         }
       ],
