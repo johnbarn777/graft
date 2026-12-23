@@ -109,6 +109,33 @@
       ]
     },
     {
+      "name": "a pattern's \\s is JavaScript's too: every Unicode space, in a class and out",
+      "spec": "6.7",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"word": {"type": "string", "pattern": "^\\S+$"}, "flag": {"type": "string", "pattern": "^[^\\s;]+$"}, "blank": {"type": "string", "pattern": "^\\s*$"}, "odd": {"type": "string", "pattern": "^[\\S\\n]+$"}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "go", "input": {"word": "a\u00a0b"}, "expect": {"error": ["word", "match"]}},
+        {"run": "f", "command": "go", "input": {"word": "a\u2028b"}, "expect": {"error": ["word", "match"]}},
+        {"run": "f", "command": "go", "input": {"word": "a\u3000b"}, "expect": {"error": ["word", "match"]}},
+        {"run": "f", "command": "go", "input": {"word": "a b"}, "expect": {"error": ["word", "match"]}},
+        {"run": "f", "command": "go", "input": {"flag": "rm\u3000x"}, "expect": {"error": ["flag", "match"]}},
+        {"run": "f", "command": "go", "input": {"odd": "a\u00a0"}, "expect": {"error": ["odd", "match"]}},
+        {"run": "f", "command": "go", "input": {"word": "\u00e9\u200b\ud83d\ude00", "blank": "\u00a0\ufeff\t ", "flag": "rm", "odd": "a\nb"}, "expect": {"result": {"word": "\u00e9\u200b\ud83d\ude00", "blank": "\u00a0\ufeff\t ", "flag": "rm", "odd": "a\nb"}}}
+      ]
+    },
+    {
+      "name": "a number too large for JSON to write is refused, so an approval never shows null for it",
+      "spec": "6.6",
+      "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "destructive", "input": {"type": "object", "properties": {"amount": {"type": "number"}, "list": {"type": "array"}}}, "behavior": {"echo": true}}}},
+      "steps": [
+        {"install": "f", "grant": ["tags"], "source": "export const needs = [\"tags.add\"]; export const commands = { go: (i) => graft.tags.add(i), raw: ({ text }) => __graft_call(\"tags.add\", text) };"},
+        {"run": "f", "command": "raw", "input": {"text": "{\"amount\":1e999}"}, "expect": {"error": ["JSON"]}},
+        {"run": "f", "command": "raw", "input": {"text": "{\"amount\":-1e999}"}, "expect": {"error": ["JSON"]}},
+        {"run": "f", "command": "raw", "input": {"text": "{\"list\":[{\"a\":1e999}]}"}, "expect": {"error": ["JSON"]}},
+        {"approvals": "u", "expect": {"result": []}}
+      ]
+    },
+    {
       "name": "lists keep to their length, their items and no repeats",
       "spec": "6.7",
       "surface": {"capabilities": {"tags.add": {"does": "Add tags.", "scope": "tags", "effect": "write", "input": {"type": "object", "properties": {"l": {"type": "array", "items": {}, "minItems": 1, "maxItems": 2}, "u": {"type": "array", "items": {}, "uniqueItems": true}, "p": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "number"}], "items": false}}}, "behavior": {"echo": true}}}},

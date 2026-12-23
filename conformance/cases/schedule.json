@@ -66,6 +66,20 @@
       ]
     },
     {
+      "name": "two installed versions of one feature both fire, though they share storage",
+      "spec": "8, Scheduled events",
+      "steps": [
+        {"install": "f", "name": "digest", "source": "export const on = { \"every.day\": (p) => ({ v: 1, previous: p.previous }) };"},
+        {"tick": "2026-12-10T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": {"v": 1, "previous": "2026-12-09"}}]}},
+        {"install": "g", "name": "digest", "source": "export const on = { \"every.day\": (p) => ({ v: 2, previous: p.previous }) };"},
+        {"tick": "2026-12-10T10:00", "expect": {"deliveries": []}},
+        {"tick": "2026-12-11T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": {"v": 1, "previous": "2026-12-10"}}, {"feature": "g", "ok": true, "result": {"v": 2, "previous": "2026-12-10"}}]}},
+        {"restart": true},
+        {"restore": true},
+        {"tick": "2026-12-12T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": {"v": 1, "previous": "2026-12-11"}}, {"feature": "g", "ok": true, "result": {"v": 2, "previous": "2026-12-11"}}]}}
+      ]
+    },
+    {
       "name": "features fire in install order; uninstalled ones don't fire",
       "spec": "8, Scheduled events; 7",
       "steps": [

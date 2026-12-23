@@ -232,6 +232,7 @@ class Surface:
         self._mine: set[str] = set()  # ids being installed or already uninstalled here: never started from the store
         self._joined = False  # whether restore() was called, so installs from other processes run here too
         self._net_slots = asyncio.Semaphore(NET_PER_SURFACE)
+        self._added: set = set()  # users a feature was added for since the last look at them began
         self._last_fired: dict[str, str] = {}
         self._clock: asyncio.Task | None = None
         self._audit_queue: list[dict] = []
@@ -568,6 +569,7 @@ class Surface:
         async with self._in_order(user):
             # Listed before reading: each was saved before it was listed, so one that isn't saved now is gone.
             running = self.features(user)
+            self._added.discard(user)
             raw = await self._saved.get(_installs_key(user))
             if not again and user in self._seen and self._seen[user] == raw:
                 return []
@@ -585,7 +587,9 @@ class Surface:
                 if id in self._mine or (id in self._kept and not again) or any(f.id == id for f in self._features):
                     continue
                 results.append(await self._start(record))
-            self._seen[user] = raw
+            # A feature added meanwhile may be missing from what was read, so the next look compares again.
+            if user not in self._added:
+                self._seen[user] = raw
             return results
 
     async def _start(self, record) -> dict:
@@ -661,6 +665,8 @@ class Surface:
         await self._update_approvals(
             lambda all: {**all, "approvals": [a for a in all["approvals"] if a["feature_id"] != id]}
             if any(a["feature_id"] == id for a in all["approvals"]) else None)
+        for event in TIME_EVENTS:
+            await self._saved.remove(_fired_key(id, event))
         return there
 
     async def install(self, source: str, *, user: str, grant=(), name: str | None = None, origin: str | None = None,
@@ -837,6 +843,7 @@ class Surface:
         self._features.append(feature)
         # It may have been uninstalled elsewhere already, so the next look compares it with the store.
         self._seen.pop(user, None)
+        self._added.add(user)
         self._mine.discard(id)
         if record is None:
             self._audit_install("install", started, user=user, name=feature.name, id=id, hash=hash,
@@ -848,7 +855,10 @@ class Surface:
             if event not in TIME_EVENTS:
                 continue
             await self._saved.update(_schedule_key(storage_key, event), lambda saved: saved or periods[event])
-            self._last_fired[f"{feature.id}|{event}"] = await self._saved.get(_schedule_key(storage_key, event))
+            last = await self._saved.get(_schedule_key(storage_key, event))
+            # From here on its own: another install that shares its storage fires too.
+            await self._saved.update(_fired_key(id, event), lambda saved: saved or last)
+            self._last_fired[f"{feature.id}|{event}"] = await self._saved.get(_fired_key(id, event))
         return feature
 
     # ── events ──────────────────────────────────────────────────────────────
@@ -985,7 +995,10 @@ class Surface:
             previous = None if saved and saved >= period else saved or last
             return None if previous is None else period
 
-        await self._saved.update(_schedule_key(feature.storage_key, event), take)
+        await self._saved.update(_fired_key(feature.id, event), take)
+        if previous is not None:  # for the next version, which carries on from here
+            await self._saved.update(_schedule_key(feature.storage_key, event),
+                                     lambda saved: None if saved and saved >= period else period)
         return previous
 
     def close(self):
@@ -1502,6 +1515,11 @@ def _result_json(result) -> str:
         return to_json(result)
     except (TypeError, ValueError, RecursionError) as error:
         raise TypeError(f"result isn't JSON: {error}") from None
+
+
+def _fired_key(id: str, event: str) -> str:
+    """The last period one install fired an event for; _schedule_key's is the last for any install with that storage."""
+    return to_json(["fired", id, event])
 
 
 def _schedule_key(storage_key: str, event: str) -> str:

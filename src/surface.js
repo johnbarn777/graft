@@ -104,6 +104,8 @@ class Surface {
   #inOrder = oneAtATime();
   /** user -> the text of their saved installs, as last read here. */
   #seen = new Map();
+  /** Users a feature was added for since the last look at them began: what that look read may be older. */
+  #added = new Set();
   /** Ids being installed or already uninstalled here: never started from the store. */
   #mine = new Set();
   /** Whether restore() was called, so installs from other processes run here too. */
@@ -540,6 +542,7 @@ class Surface {
     return this.#inOrder(user, async () => {
       // Listed before reading: each of these was saved before it was listed, so one that isn't saved now is gone.
       const running = this.features(user);
+      this.#added.delete(user);
       const raw = await this.#saved.get(installsKey(user));
       if (raw === this.#seen.get(user) && !again) return [];
       const records = readInstalls(raw, user);
@@ -551,7 +554,7 @@ class Surface {
         if (this.#mine.has(record.id) || (this.#kept.has(record.id) && !again) || this.features(user).some((f) => f.id === record.id)) continue;
         results.push(await this.#start(record));
       }
-      this.#seen.set(user, raw);
+      if (!this.#added.has(user)) this.#seen.set(user, raw);
       return results;
     });
   }
@@ -626,6 +629,7 @@ class Surface {
     });
     this.#kept.delete(id);
     await this.#updateApprovals((all) => (all.approvals.some((a) => a.featureId === id) ? { ...all, approvals: all.approvals.filter((a) => a.featureId !== id) } : undefined));
+    for (const event of Object.keys(TIME_EVENTS)) await this.#saved.remove(firedKey(id, event));
     return there;
   }
 
@@ -753,6 +757,7 @@ class Surface {
     this.#features.add(feature);
     // It may have been uninstalled elsewhere already, so the next look compares it with the store.
     this.#seen.delete(user);
+    this.#added.add(user);
     this.#mine.delete(id);
     if (!record) {
       const shown = [...(grant.includes("*") ? ["*"] : []), ...granted].sort();
@@ -762,10 +767,9 @@ class Surface {
     for (const event of feature.on) {
       if (!(event in TIME_EVENTS)) continue;
       let last;
-      await this.#saved.update(scheduleKey(storageKey, event), (saved) => {
-        last = saved || periods[event];
-        return last;
-      });
+      await this.#saved.update(scheduleKey(storageKey, event), (saved) => (last = saved || periods[event]));
+      // From here on its own: another install that shares its storage fires too.
+      await this.#saved.update(firedKey(id, event), (saved) => (last = saved || last));
       this.#lastFired.set(`${feature.id}|${event}`, last);
     }
     return feature;
@@ -896,10 +900,12 @@ class Surface {
   /** Take a period for this process to fire, before firing it. Returns the last one fired, or null if another process has this one. */
   async #claim(feature, event, period, last) {
     let previous;
-    await this.#saved.update(scheduleKey(feature.storageKey, event), (saved) => {
+    await this.#saved.update(firedKey(feature.id, event), (saved) => {
       previous = saved && saved >= period ? null : saved || last;
       return previous === null ? undefined : period;
     });
+    // For the next version, which carries on from here.
+    if (previous !== null) await this.#saved.update(scheduleKey(feature.storageKey, event), (saved) => (saved >= period ? undefined : period));
     return previous;
   }
 
@@ -1185,18 +1191,27 @@ function waitingRequest(requests, id, user) {
   return request;
 }
 
+/** The last period one install fired an event for; scheduleKey's is the last for any install with that storage. */
+const firedKey = (id, event) => JSON.stringify(["fired", id, event]);
+
 function scheduleKey(storageKey, event) {
   return JSON.stringify(["schedule", ...JSON.parse(storageKey), event]);
 }
 
 function parseInput(capability, rawInput) {
   let forbidden = null;
+  let tooLarge = false;
   let input;
   try {
-    input = JSON.parse(rawInput, (key, value) => (FORBIDDEN.has(key) ? ((forbidden = key), undefined) : value));
+    input = JSON.parse(rawInput, (key, value) => {
+      if (value === Infinity || value === -Infinity) tooLarge = true;
+      return FORBIDDEN.has(key) ? ((forbidden = key), undefined) : value;
+    });
   } catch {
     throw new Refusal(`${capability}: input must be JSON`);
   }
+  // 1e999 parses as Infinity, which JSON can't write: an approval would show null.
+  if (tooLarge) throw new Refusal(`${capability}: input must be JSON`);
   if (forbidden) throw new Refusal(`${capability}: field name "${forbidden}" is not allowed`);
   return input;
 }
