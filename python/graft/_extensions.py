@@ -52,7 +52,7 @@ def graft_definition(app) -> dict:
             "audit.written": f"Features called capabilities on {app.name}, or were installed, refused or uninstalled. "
                              "Payload: { entries, dropped }: the audit "
                              "entries, oldest first, each { at, user, feature, featureId, featureHash, surfaceVersion, "
-                             "capability, ok, ms, deprecated?, error?, detail?, approval? }, and how many were dropped since the last delivery "
+                             "capability, ok, ms, deprecated?, error?, internal?, detail?, approval? }, and how many were dropped since the last delivery "
                              f"because over 1,000 were waiting. surfaceVersion is the version of {app.name}'s surface the "
                              "feature was installed for; deprecated is true when the call goes away in a later version. Installs are entries too, with capability "
                              "\"graft.install\" or \"graft.uninstall\" and also { outcome: \"installed\" | \"refused\" | "

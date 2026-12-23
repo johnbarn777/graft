@@ -28,6 +28,7 @@ from pathlib import Path
 from socketserver import TCPServer, ThreadingMixIn
 
 from ._builtins import maybe_await
+from ._cause import NOTHING, Cause, caused_by
 from ._mcp import ABSENT, LocalDev, PROTOCOL_VERSIONS, STATELESS_VERSIONS, mcp_server, read_json, unsupported, version_in
 from ._surface import GraftError, HostError, Surface
 
@@ -139,7 +140,8 @@ class _Queued:
 
     async def _wait(self, op, *args):
         async with self.one, self.everyone:
-            return await getattr(self.dev, op)(*args)
+            with caused_by(NOTHING):  # on sample data, not limited by the caller's scopes
+                return await getattr(self.dev, op)(*args)
 
     async def try_feature(self, *args):
         return await self._wait("try_feature", *args)
@@ -187,7 +189,8 @@ def _mismatch(headers: dict, message) -> dict | None:
 def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=lambda: [], on_request=None,
              dev_seconds: float = DEV_SECONDS) -> Callable[..., Awaitable[Response]]:
     """A surface's MCP endpoint, to mount in your own web server: an async function
-    `respond(method, headers, body)`, called by position, that returns a Response with status, headers and body. `headers` is a mapping.
+    `respond(method, headers, body)`, called by position, that returns a Response with status, headers and body. It's
+    also an ASGI app, so Starlette and FastAPI take `app.mount("/mcp", endpoint(surface, dev=...))`. `headers` is a mapping.
     `body` is the request's text or bytes, or a function (max) -> them, sync or async, called only once the caller is
     signed in, which returns None when there are more than `max` bytes.
 
@@ -249,13 +252,14 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
         if "origin" in headers:
             return refuse(403, "Requests from web pages aren't served here: they carry an Origin header. Connect from an "
                                "MCP client")
-        user = await signed_in(dict(headers))
+        user, scopes = _caller_of(await signed_in(dict(headers)))
         if user is None or user is False or user == "":
             return refuse(401, "Not signed in. Send the sign-in header this app gave you, like Authorization: Bearer "
                                "<token>", **{"www-authenticate": "Bearer"})
         if not isinstance(user, str):
-            return refuse(500, "This app's authenticate should return the user's id as a string, or nothing to refuse. It "
-                               "returned something else, so nobody was signed in")
+            return refuse(500, "This app's authenticate should return the user's id as a string, {\"user\": ..., "
+                               "\"scopes\": [\"notes:read\"]} to limit what this caller's agent may use, or nothing to "
+                               "refuse. It returned something else, so nobody was signed in")
         if not re.match(r"application/json\s*(;|$)", headers.get("content-type", ""), re.I):
             return refuse(415, "Send Content-Type: application/json")
         person = person_of(user)
@@ -279,7 +283,8 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
             wrong = _mismatch(headers, message)
             if wrong:
                 return answer(400, wrong)
-            response = await person["server"].handle(text)
+            with caused_by(Cause(scopes=scopes)):
+                response = await person["server"].handle(text)
             if response is None:
                 return answer(202)
             stateless = headers.get("mcp-protocol-version") in STATELESS_VERSIONS
@@ -288,7 +293,72 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
         finally:
             person["active"] -= 1
 
-    return respond
+    async def either(*args):
+        if args and isinstance(args[0], Mapping):
+            return await _asgi(respond, *args)
+        return await respond(*args)
+
+    return either
+
+
+def _caller_of(found):
+    """Who authenticate() said is calling, and the scopes they're limited to, or None for no limit. An answer of
+    another shape is passed on as it is, to be refused."""
+    if not isinstance(found, Mapping):
+        return found, None
+    user, scopes = found.get("user"), found.get("scopes")
+    fits = isinstance(user, str) and user and set(found) <= {"user", "scopes"}
+    if not fits or ("scopes" in found and not (isinstance(scopes, (list, tuple, set, frozenset))
+                                               and all(isinstance(s, str) and s for s in scopes))):
+        return found, None
+    return user, None if scopes is None else frozenset(scopes)
+
+
+async def _asgi(respond, scope, receive, send):
+    """Answer one ASGI request. The body is read to its end, so that the connection can be used again, and what a
+    caller who hangs up started is stopped."""
+    if scope["type"] != "http":
+        raise GraftError(f"endpoint() answers HTTP requests, not {scope['type']}. Mount it at a path of its own, like /mcp")
+    headers = {}
+    for key, value in scope["headers"]:
+        key, value = key.decode("latin-1").lower(), value.decode("latin-1")
+        headers[key] = f"{headers[key]}, {value}" if key in headers else value
+    ended = asyncio.Event()
+
+    async def body(most):
+        parts, size = [], 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                raise ConnectionError("the caller hung up")
+            part = message.get("body", b"")
+            size += len(part)
+            if size <= most:
+                parts.append(part)
+            if not message.get("more_body"):
+                ended.set()
+                return b"".join(parts) if size <= most else None
+
+    async def hung_up():
+        await ended.wait()
+        while (await receive())["type"] != "http.disconnect":
+            pass
+
+    answering, gone = asyncio.ensure_future(respond(scope["method"], headers, body)), asyncio.ensure_future(hung_up())
+    try:
+        await asyncio.wait({answering, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not answering.done():
+            return
+        try:
+            response = answering.result()
+        except ConnectionError:
+            return
+    finally:
+        answering.cancel()
+        gone.cancel()
+    await send({"type": "http.response.start", "status": response.status, "headers": [
+        (k.encode("latin-1"), v.encode("latin-1")) for k, v in {**response.headers, "content-length": str(len(response.body))}.items()]})
+    await send({"type": "http.response.body", "body": response.body})
 
 
 class _Handler(BaseHTTPRequestHandler):

@@ -516,7 +516,7 @@ class McpServer:
                    "commands": [{"command": c["command"], "does": c["does"], "input": c["input"]}
                                 for c in commands if c["id"] == f.id]} for f in self.host.features(self.user)),
                 *({"id": k["id"], "name": k["name"], "running": False, "error": k["error"]}
-                  for k in self.host._kept_for(self.user)),
+                  for k in await self.host.kept(self.user)),
             ],
             "requests": [{k: r[k] for k in ("id", "name", "hash", "status", "at")}
                          for r in await self.host.install_requests(self.user)],

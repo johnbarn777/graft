@@ -204,10 +204,10 @@ export interface SurfaceOptions<Inputs = Record<string, any>> extends SharedOpti
   devMode?(): MaybePromise<DevSession>;
   extensions?: ExtensionOptions;
   /** For `serve`: the signed-in user's id for a request's headers, or nothing to refuse. Asked on every request. */
-  authenticate?(headers: Headers): MaybePromise<string | null | undefined>;
+  authenticate?(headers: Headers): MaybePromise<string | { user: string; scopes?: readonly string[] } | null | undefined>;
 }
 
-/** One capability call. With `extensions`, installs, refusals and uninstalls are entries too. */
+/** One capability call, or an install, an install that an extension refused, or an uninstall. */
 export interface AuditEntry {
   at: string;
   user: string;
@@ -223,6 +223,8 @@ export interface AuditEntry {
   ms: number;
   deprecated?: true;
   error?: string;
+  /** `error` is an internal one, and may hold a stack trace: keep it for admins. The feature was only told "internal error". */
+  internal?: true;
   detail?: string;
   /** The id of the approval it used or waits for. */
   approval?: string;
@@ -388,20 +390,24 @@ export interface Surface {
   /** GRAFT.md: the whole contract, for people and coding agents. */
   describe(): string;
 
-  /** Install a feature for one user. */
+  /** What a feature is and asks for, for an install screen. Nothing is installed, and it can't call anything. */
+  inspect(source: string): Promise<Inspection>;
+  /** Install a feature for one user. With the `name` of one they have, it replaces that one and keeps its data. */
   install(source: string, options: InstallOptions): Promise<Feature>;
   /** Run saved installs again. Call it once at startup. One that can't run is kept, with the reason in `error`. */
   restore(): Promise<{ id: string; name: string | null; user: string; ok: boolean; error?: string }[]>;
   /** With several processes on one store: bring one user's features up to date before `commands` and `features`. */
   sync(user: string): Promise<void>;
-  /** Uninstall a feature by id, running or not. */
-  uninstall(id: string): Promise<void>;
-  /** A user's features, oldest first. */
+  /** Uninstall a feature by id, running or not. Pass `user`, the person asking, when the id comes from their request. */
+  uninstall(id: string, options?: { user?: string }): Promise<void>;
+  /** A user's running features, oldest first. */
   features(user: string): Feature[];
+  /** A user's installed features that aren't running, and why: what `restore` couldn't start. */
+  kept(user: string): Promise<{ id: string; name: string | null; error: string }[]>;
   /** Every command a user has, for your command palette or menu. */
   commands(user: string): Command[];
 
-  /** Tell one user's features that something happened. */
+  /** Tell one user's features that something happened, except those whose own capability call led to it. */
   emit(event: string, payload: unknown, options: { user: string }): Promise<Delivery[]>;
   /** Ask one user's features before you do something they may stop or change. */
   before<P extends object>(action: string, payload: P, options: { user: string }): Promise<BeforeResult<P>>;
@@ -431,6 +437,17 @@ export interface Surface {
   flush(): Promise<void>;
   /** Stop the scheduler. */
   close(): void;
+}
+
+/** What a feature is and asks for. All of it but `scope`, `means`, `effect` and `approval` is the feature's own words. */
+export interface Inspection {
+  name: string;
+  /** "sha256:<hex>" of the source. */
+  hash: string;
+  commands: { name: string; does: string | null; input: { [field: string]: string } | null }[];
+  events: string[];
+  /** Every scope it needs, and what that lets it do. One scope may be here more than once. */
+  asks: { scope: string; means: string; effect?: Effect; approval?: boolean }[];
 }
 
 export interface EndpointOptions {
@@ -480,8 +497,20 @@ export interface EndpointResponse {
  */
 export function surface<const Inputs>(options: SurfaceOptions<Inputs>): Surface;
 
-/** A surface's MCP endpoint, to mount in your own web server. Node only. */
-export function endpoint(surface: Surface, options: EndpointOptions): (request: EndpointRequest) => Promise<EndpointResponse>;
+/** The platform's own `Response`, where its types are loaded. */
+type WebResponse = typeof globalThis extends { Response: { prototype: infer R } } ? R : unknown;
+
+export interface Endpoint {
+  /** A web `Request`, as Next.js and Hono have. */
+  (request: Omit<EndpointRequest, "body"> & { readonly bodyUsed: boolean; arrayBuffer(): Promise<ArrayBuffer> }): Promise<WebResponse>;
+  /** Node's own request and response, as its `http` and Express have. It answers by itself, and never rejects. */
+  (request: { method?: string | undefined; headers: { readonly [name: string]: string | readonly string[] | undefined }; on(event: "data", listener: (chunk: Uint8Array) => void): unknown }, response: { writeHead(status: number, headers: { [name: string]: string | number }): unknown; end(body: string): unknown }): Promise<void>;
+  /** For any other server. */
+  (request: EndpointRequest): Promise<EndpointResponse>;
+}
+
+/** A surface's MCP endpoint, to mount in your own web server, before anything that reads the body. Node only. */
+export function endpoint(surface: Surface, options: EndpointOptions): Endpoint;
 
 /** Serve a surface to its users' agents over MCP, at /mcp. Node only. Put TLS in front of it. */
 export function serve(surface: Surface, options: EndpointOptions & {

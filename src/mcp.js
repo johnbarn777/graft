@@ -372,7 +372,7 @@ export function mcpServer(host, { save, contracts = () => [], requests = () => [
               id: f.id, name: f.name, running: true, hash: f.hash, surfaceVersion: f.surfaceVersion, grant: [...f.grant].sort(), events: [...f.on],
               commands: commands.filter((c) => c.id === f.id).map(({ command, does, input }) => ({ command, does, input })),
             })),
-            ...host._keptFor(user).map(({ id, name, error }) => ({ id, name, running: false, error })),
+            ...(await host.kept(user)).map(({ id, name, error }) => ({ id, name, running: false, error })),
           ],
           requests: (await host.installRequests(user)).map(({ id, name, hash, status, at }) => ({ id, name, hash, status, at })),
         });

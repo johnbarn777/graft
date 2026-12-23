@@ -30,6 +30,10 @@
     "default": "./src/index.js"
   },
   "imports": {
+    "#async-context": {
+      "browser": "./src/async-context.browser.js",
+      "default": "./src/async-context.js"
+    },
     "#read-source": {
       "browser": "./src/read-source.browser.js",
       "default": "./src/read-source.js"
