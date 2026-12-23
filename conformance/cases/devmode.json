@@ -1556,6 +1556,94 @@
       ]
     },
     {
+      "name": "only a string in a reference's exact form is one, and $$ writes that form as plain text",
+      "spec": "10, Developer mode",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "actions": {
+            "sync": {
+              "does": "Sync the sample data.",
+              "returns": {
+                "Imported": [
+                  1,
+                  2
+                ],
+                "ok": false
+              }
+            },
+            "echo": {
+              "does": "Echo."
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const name = \"Tester\";",
+            "export const needs = [\"app.who\", \"app.delete\"];",
+            "export const commands = {",
+            "  \"Who\": async () => graft.app.who(),",
+            "  \"Set\": { does: \"Remember v.\", input: { v: \"number\" }, run: async ({ v }) => { await graft.storage.set({ key: \"v\", value: v }); return v; } },",
+            "  \"Get\": async () => (await graft.storage.get({ key: \"v\" })) ?? null,",
+            "  \"Fail\": async () => { throw new Error(\"it broke\"); },",
+            "  \"Now\": async () => graft.time.now(),",
+            "  \"Delete\": { input: { id: \"string\" }, run: async ({ id }) => graft.app.delete({ id }) },",
+            "};",
+            "export const on = {",
+            "  \"thing.happened\": async (p) => { if (p.n < 0) throw new Error(\"negative\"); return p.n * 2; },",
+            "  \"every.day\": async () => graft.time.now(),",
+            "};"
+          ],
+          "args": [
+            "Who",
+            "--echo",
+            "{\"t\": [\"$5.off\", \"$step1 is done\", \"$step1.\", \"$steps\", \"$$5\", \"$$step1 is done\", \"$$step1.app\", \"$$$step1[0]\", \"{{name}} step 1\", \"$1.id\"]}",
+            "--echo",
+            "{\"t\": \"$$step1\"}"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "steps": [
+                {
+                  "step": "run"
+                },
+                {
+                  "step": "--echo",
+                  "sections": {
+                    "Input": {
+                      "t": [
+                        "$5.off",
+                        "$step1 is done",
+                        "$step1.",
+                        "$steps",
+                        "$$5",
+                        "$$step1 is done",
+                        "$step1.app",
+                        "$$step1[0]",
+                        "{{name}} step 1",
+                        "$1.id"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "step": "--echo",
+                  "sections": {
+                    "Input": {
+                      "t": "$step1"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "a reference that finds nothing fails its step, and the error shows what there is",
       "spec": "10",
       "surface": {
@@ -1674,7 +1762,7 @@
             "Who",
             "--run",
             "Delete",
-            "{\"id\": \"$1.id\"}"
+            "{\"id\": \"${steps[1].id}\"}"
           ],
           "expect": {
             "error": [

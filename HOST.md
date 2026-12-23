@@ -218,8 +218,10 @@ anyone visits. When it stops: `(await graft()).close()`, then `await settled()`.
 - **`secrets`**, like `{ github: { domain: "api.github.com", does: "A token." } }`,
   are keys users store. They are added to requests there, and features never see
   them. They need a `secretStore`: a store like the one below, in a table of its
-  own, that encrypts in `set` and decrypts in `get`, with a key kept out of the
-  database.
+  own, that encrypts with AES-256-GCM, using a key kept out of the database. Use
+  a fresh random IV for each `set`, and the row's whole key (user and name) as
+  additional data, so that a row copied to another user doesn't decrypt. `get`
+  returns `null` when nothing is stored.
 - **`timeZone`** decides when a user's day starts. Without it, everyone's starts
   with the server's.
 - **`audit`** gets every capability call, install and uninstall, and features'
