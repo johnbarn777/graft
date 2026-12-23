@@ -83,7 +83,8 @@ def capability(definition, shared):
 
     return {"does": definition.get("does", "A test capability."), "scope": definition.get("scope"),
             "input": definition.get("input"), "effect": definition.get("effect"), "run": run,
-            **({"deprecated": definition["deprecated"]} if "deprecated" in definition else {})}
+            **{k: definition[k] for k in ("deprecated", "label") if k in definition},
+            **({"explain": capability({"behavior": definition["explain"]}, shared)["run"]} if "explain" in definition else {})}
 
 
 def policy_check(policy, user, scope):

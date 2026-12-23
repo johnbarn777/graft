@@ -109,7 +109,7 @@ def panel(surface: Surface, *, user, log=None, mcp: str | None = None):
     def uses(events, asks):
         """What a feature or a request may do, and what it listens for, in the surface's words."""
         return {"asks": asks[:ASKS], "tooMany": len(asks) > ASKS,
-                "events": [e["means"] for e in s.contract["events"] if e["name"] in events]}
+                "events": [e.get("label") or e["means"] for e in s.contract["events"] if e["name"] in events]}
 
     def names(commands):
         return {"commands": [_line(c) for c in commands[:FIELDS]], "more": max(0, len(commands) - FIELDS)}
@@ -139,7 +139,7 @@ def panel(surface: Surface, *, user, log=None, mcp: str | None = None):
             text, run = _pretty(a["input"]), a.get("run")
             again = run and any(c["id"] == a["feature_id"] and c["command"] == run["command"] for c in commands)
             return {"id": a["id"], "featureId": a["feature_id"], "feature": _line(a["feature"]), "capability": a["capability"],
-                    "does": a["does"], "status": a["status"], "at": a["at"], "expiresAt": a["expires_at"],
+                    "label": a["label"], "explanation": _line(a["explanation"], 301), "status": a["status"], "at": a["at"], "expiresAt": a["expires_at"],
                     "input": text if len(text) <= INPUT else None, "size": len(text),
                     "run": {**run, "name": _line(run["command"])} if again else None}
 

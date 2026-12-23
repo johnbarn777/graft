@@ -86,7 +86,8 @@ def _clipped(text: str, most: int) -> str:
 
 def _shown_call(a: dict) -> str:
     shown = _clipped(plain(json.dumps(a['input'], ensure_ascii=False, separators=(',', ':'))), INPUT_SHOWN)
-    return f"{a['id']}: {plain(a['user'])}'s {plain(a['feature'])} wants {a['capability']}: {a['does']} Input: {shown}"
+    stands_for = f" ({a['explanation']})" if a["explanation"] else ""
+    return f"{a['id']}: {plain(a['user'])}'s {plain(a['feature'])} wants {a['capability']}: {a['label']}{stands_for} Input: {shown}"
 
 
 async def _waiting(host) -> list[dict]:

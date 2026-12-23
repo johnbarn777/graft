@@ -17,6 +17,8 @@ function capability(def, shared) {
     input: def.input,
     effect: def.effect,
     deprecated: def.deprecated,
+    label: def.label,
+    ...(def.explain && { explain: capability({ behavior: def.explain }, shared).run }),
     run: async (input, who) => {
       if ("return" in b) return b.return;
       if ("echo" in b) return b.echo === true ? input : input[b.echo];

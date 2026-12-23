@@ -82,7 +82,7 @@ warning, not a failure.
 | --- | --- |
 | `name` | Surface name. Default `"Test"`. |
 | `version` | The surface version. Default: the SDK's. |
-| `capabilities` | `{ "<name>": { scope, input?, does?, effect?, deprecated?, behavior } }`. `input` uses the shape types `string number boolean object array any`, with `?` for optional, or is a JSON Schema. |
+| `capabilities` | `{ "<name>": { scope, input?, does?, label?, effect?, deprecated?, behavior, explain? } }`. `explain` is a behavior too (below). `input` uses the shape types `string number boolean object array any`, with `?` for optional, or is a JSON Schema. |
 | `events` | `{ "<event>": "description" }` |
 | `before` | `{ "<action>": { means, scope?, changes? } }`, the before hooks, as the SDK takes them. |
 | `network` | The surface's domain allowlist. |

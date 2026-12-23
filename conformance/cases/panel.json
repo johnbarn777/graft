@@ -172,7 +172,6 @@
                   {
                     "feature": "Tidy",
                     "capability": "items.wipe",
-                    "does": "Delete an item.",
                     "status": "waiting",
                     "input": "{\n  \"id\": \"i1\"\n}",
                     "run": {
@@ -181,7 +180,9 @@
                         "id": "i1"
                       },
                       "name": "Wipe"
-                    }
+                    },
+                    "label": "Delete an item.",
+                    "explanation": null
                   }
                 ],
                 "secrets": [
@@ -210,6 +211,112 @@
                 "commands": [],
                 "approvals": [],
                 "log": []
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "people read the host's short sentences, not what's written for agents",
+      "spec": "14",
+      "surface": {
+        "schedule": true,
+        "capabilities": {
+          "items.drop": {
+            "does": "Delete by id. Returns { ok }.",
+            "label": "Delete one of your items",
+            "scope": "items:write",
+            "effect": "destructive",
+            "input": {
+              "id": "string"
+            },
+            "behavior": {
+              "echo": "id"
+            },
+            "explain": {
+              "return": "“Lamp”"
+            }
+          }
+        },
+        "before": {
+          "item.save": {
+            "means": "Payload: { id }.",
+            "label": "Check each item before it is saved",
+            "scope": "items:hooks"
+          }
+        },
+        "events": {
+          "item.gone": {
+            "means": "Payload: { id }.",
+            "label": "You delete an item"
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "source": [
+            "export const name = \"Bin\";",
+            "export const needs = [\"items.drop\"];",
+            "export const commands = { Drop: (i) => graft.items.drop(i) };",
+            "export const on = { \"item.gone\": () => {}, \"before.item.save\": () => {}, \"every.day\": () => {} };"
+          ],
+          "user": "ana",
+          "grant": [
+            "*"
+          ]
+        },
+        {
+          "run": "f",
+          "command": "Drop",
+          "input": {
+            "id": "i1"
+          },
+          "expect": {
+            "error": [
+              "waiting for approval"
+            ]
+          }
+        },
+        {
+          "panel": {
+            "path": "state",
+            "as": "ana"
+          },
+          "excludes": [
+            "Returns { ok }",
+            "Payload"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 200,
+              "body": {
+                "features": [
+                  {
+                    "events": [
+                      "You delete an item",
+                      "A day starts"
+                    ],
+                    "asks": [
+                      {
+                        "scope": "items:write",
+                        "means": "Delete one of your items"
+                      },
+                      {
+                        "scope": "items:hooks",
+                        "means": "Check each item before it is saved"
+                      }
+                    ]
+                  }
+                ],
+                "approvals": [
+                  {
+                    "label": "Delete one of your items",
+                    "explanation": "“Lamp”",
+                    "input": "{\n  \"id\": \"i1\"\n}"
+                  }
+                ]
               }
             }
           }

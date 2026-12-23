@@ -84,7 +84,7 @@ export function panel(s, { user: userOf, log = (user) => s.auditLog.filter((e) =
   /** What a feature or a request may do, and what it listens for, in the surface's words. */
   const uses = ({ events, asks }) => ({
     asks: asks.slice(0, ASKS), tooMany: asks.length > ASKS,
-    events: Object.entries(s.allEvents).filter(([name]) => events.includes(name)).map(([, means]) => means),
+    events: s.contract.events.filter(({ name }) => events.includes(name)).map((e) => e.label ?? e.means),
   });
   const usesOf = (declared, on) => uses({ events: on, asks: s._asks({ ...declared, on }) });
   const names = (commands) => ({ commands: commands.slice(0, FIELDS).map((c) => line(c)), more: Math.max(0, commands.length - FIELDS) });
@@ -119,7 +119,7 @@ export function panel(s, { user: userOf, log = (user) => s.auditLog.filter((e) =
         const input = inputOf(a);
         const again = a.run && commands.some((c) => c.id === a.featureId && c.command === a.run.command);
         return {
-          id: a.id, featureId: a.featureId, feature: line(a.feature), capability: a.capability, does: a.does, status: a.status, at: a.at, expiresAt: a.expiresAt,
+          id: a.id, featureId: a.featureId, feature: line(a.feature), capability: a.capability, label: a.label, explanation: line(a.explanation, 301), status: a.status, at: a.at, expiresAt: a.expiresAt,
           input: input.length <= INPUT ? input : null, size: input.length, run: again ? { ...a.run, name: line(a.run.command) } : null,
         };
       }),

@@ -3,7 +3,7 @@ import { both, causeNow, causedBy, onItsOwn, watchNow, NOTHING } from "./cause.j
 import { sha256 } from "./sha256.js";
 import { hostError, oneAtATime, savedIn } from "./saved.js";
 import {
-  BUILTIN_CAPABILITIES, TIME_EVENTS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX, BEFORE_PREFIX,
+  BUILTIN_CAPABILITIES, TIME_EVENTS, TIME_LABELS, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX, BEFORE_PREFIX,
   clockOf, timeNow, zoneProblem, createStorage, isHostPattern, hostMatches, isCovered, prepareFetch, runFetch,
   limiter, NET_PER_FEATURE, NET_PER_SURFACE, secretSpec, secretValueProblem, redact,
 } from "./builtins.js";
@@ -23,6 +23,8 @@ const APPROVAL_MS = 24 * 60 * 60 * 1000;
 const APPROVALS_WAITING = 20;
 /** The longest command and input kept with an approval, to offer running it again. */
 const RUN_KEEP = 10_000;
+/** The most characters of a capability's explain that an approval shows. */
+const EXPLAINED = 300;
 const REQUESTS_KEEP = 20;
 const REQUESTS_SIZE = 2 * 1024 * 1024;
 export const SPEC = "graft/0.3";
@@ -39,6 +41,8 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  *   remove or narrow something: `restore()` then runs only the installed features that still fit, and keeps the rest.
  * @param {Record<string, Capability>} [spec.capabilities]  A capability's `input` is a flat shape like
  *   { title: "string", limit: "number?" }, a JSON Schema of an object, or a schema such as zod's z.object({ ... }).
+ *   `label` is a short sentence for people, shown where they grant or approve it instead of `does`, and
+ *   `explain(input, who)` says what an approval's input stands for, like the title behind an id.
  * @param {Record<string, string | { means: string, deprecated?: string }>} [spec.events]   Event name -> what it means and its payload.
  * @param {Record<string, { means: string, scope?: string, changes?: Record<string, string>, deprecated?: string }>} [spec.before]
  *   Actions features may stop or change before you do them, e.g. { "transactions.import": { means: "...",
@@ -155,6 +159,8 @@ class Surface {
       if (reserved) throw new Error(`"${reserved}" names are built in; rename capability "${key}"`);
       if (typeof cap.run !== "function") throw new Error(`Capability "${key}" needs a run(input, who) function`);
       if (!cap.does) throw new Error(`Capability "${key}" needs a one-sentence "does" description`);
+      checkLabel(`Capability "${key}"`, cap);
+      if (cap.explain !== undefined && typeof cap.explain !== "function") throw new Error(`Capability "${key}" explain should be a function from the input to a short text for the person asked to approve a call, like async ({ id }, { user }) => (await titleOf(user, id))`);
       if (cap.effect !== undefined && !EFFECTS.includes(cap.effect)) throw new Error(`Capability "${key}" effect should be "read", "write" or "destructive"`);
       checkDeprecated(`Capability "${key}"`, cap);
       this.#inputs.set(key, openInput(cap.input ?? {}, `Capability "${key}"`));
@@ -164,13 +170,16 @@ class Surface {
     }
     this.approvalEffects = [...new Set(approve)];
     const eventNotes = Object.create(null);
+    const eventLabels = { ...TIME_LABELS };
     for (const [event, means] of Object.entries(events)) {
       if (event.startsWith(RESERVED_EVENT_PREFIX)) throw new Error(`"${RESERVED_EVENT_PREFIX}" events are built in; rename event "${event}"`);
       if (event.startsWith(BEFORE_PREFIX)) throw new Error(`"${BEFORE_PREFIX}" names are for hooks; declare "${event.slice(BEFORE_PREFIX.length)}" in before, not events`);
       if (means !== null && typeof means === "object") {
         if (typeof means.means !== "string" || !means.means) throw new Error(`Event "${event}" needs a "means" sentence: what happened, and its payload`);
         checkDeprecated(`Event "${event}"`, means);
+        checkLabel(`Event "${event}"`, means);
         eventNotes[event] = means.deprecated;
+        eventLabels[event] = means.label;
       }
     }
     this.hooks = Object.create(null);
@@ -179,10 +188,11 @@ class Surface {
       if (!hook || typeof hook.means !== "string" || !hook.means) throw new Error(`Before hook "${key}" needs a "means" sentence: what is about to happen, and its payload`);
       if (hook.scope !== undefined && (typeof hook.scope !== "string" || !hook.scope)) throw new Error(`Before hook "${key}" scope should be a string, like "transactions:write"`);
       checkDeprecated(`Before hook "${key}"`, hook);
+      checkLabel(`Before hook "${key}"`, hook);
       const problem = hook.changes == null ? null : shapeProblem(hook.changes, `Before hook "${key}" changes`);
       if (problem) throw new Error(problem);
       const changes = hook.changes && Object.keys(hook.changes).length ? { ...hook.changes } : null;
-      this.hooks[key] = { means: hook.means, scope: hook.scope ?? `${BEFORE_PREFIX}${key}`, changes, ...(hook.deprecated && { deprecated: hook.deprecated }) };
+      this.hooks[key] = { means: hook.means, scope: hook.scope ?? `${BEFORE_PREFIX}${key}`, changes, ...labelOf(hook), ...(hook.deprecated && { deprecated: hook.deprecated }) };
     }
     for (const pattern of network) {
       if (!isHostPattern(pattern)) throw new Error(`network entry "${pattern}" should be a domain like "api.example.com" or "*.example.com"`);
@@ -195,6 +205,7 @@ class Surface {
     this.capabilities = Object.assign(Object.create(null), capabilities);
     this.events = Object.assign(Object.create(null), Object.fromEntries(Object.entries(events).map(([event, means]) => [event, means?.means ?? means])));
     this._eventNotes = eventNotes;
+    this._eventLabels = eventLabels;
     this.canGrant = canGrant;
     this.onAudit = audit;
     this.limits = { ...DEFAULT_LIMITS, ...limits };
@@ -249,14 +260,15 @@ class Surface {
       capabilities: Object.entries(this.capabilities).map(([name, cap]) => ({
         name,
         does: cap.does,
+        ...labelOf(cap),
         scope: scopeOf(name, cap),
         input: this.#inputs.get(name).json,
         effect: effectOf(cap),
         approval: this.approvalEffects.includes(effectOf(cap)),
         ...(cap.deprecated && { deprecated: cap.deprecated }),
       })),
-      events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means, ...(this._eventNotes[name] && { deprecated: this._eventNotes[name] }) })),
-      before: Object.entries(this.hooks).map(([name, h]) => ({ name, means: h.means, scope: h.scope, changes: h.changes, ...(h.deprecated && { deprecated: h.deprecated }) })),
+      events: Object.entries(this.allEvents).map(([name, means]) => ({ name, means, ...labelOf({ label: this._eventLabels[name] }), ...(this._eventNotes[name] && { deprecated: this._eventNotes[name] }) })),
+      before: Object.entries(this.hooks).map(([name, h]) => ({ name, means: h.means, ...labelOf(h), scope: h.scope, changes: h.changes, ...(h.deprecated && { deprecated: h.deprecated }) })),
       builtins: Object.entries(this.builtins).map(([name, b]) => ({ name, does: b.does, input: b.input })),
       network: this.network,
       secrets: Object.entries(this.secretSpecs).map(([name, s]) => ({ name, does: s.does, domain: s.domain, header: s.header })),
@@ -281,7 +293,8 @@ class Surface {
 
   /**
    * Calls waiting for a person's answer, and answers not yet used, oldest first.
-   * Show the user each one (`does` and `input` say what it will do), then call
+   * Show the user each one: `label` says what it will do, `input` is exactly what with, and `explanation` (from the
+   * capability's `explain`, or null) what that stands for. Then call
    * approve(id) or deny(id). An approval lasts 24 hours.
    *
    * @param {string} [user]  Only this user's. Default: everyone's.
@@ -326,11 +339,12 @@ class Surface {
   }
 
   /** Use an approval for this exact call, or ask for one. Returns once there is a yes, used up; throws while there is none. */
-  async #approval(feature, capability, cap, input, entry, command) {
+  async #approval(feature, capability, cap, input, checked, entry, command) {
     const key = JSON.stringify([feature.id, capability, canonical(input)]);
     let found;
     let made;
-    await this.#updateApprovals((all) => {
+    let explanation;
+    const useOrAsk = (all) => {
       made = false;
       found = all.approvals.find((a) => a.key === key);
       if (found?.status === "approved") return { ...all, approvals: all.approvals.filter((a) => a !== found) };
@@ -338,14 +352,20 @@ class Surface {
       if (all.approvals.filter((a) => a.user === feature.user && a.status === "waiting").length >= APPROVALS_WAITING) {
         throw new Refusal(`"${capability}" needs the user's approval, and ${APPROVALS_WAITING} calls are already waiting for it. Ask them to approve or deny those first`);
       }
+      if (explanation === undefined) return undefined;
       const now = this.now();
       found = {
-        id: `a${all.next}`, user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability, does: cap.does,
-        input, run: command && JSON.stringify(command).length <= RUN_KEEP ? command : null, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
+        id: `a${all.next}`, user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability, does: cap.does, label: cap.label ?? cap.does,
+        input, explanation, run: command && JSON.stringify(command).length <= RUN_KEEP ? command : null, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
       };
       made = true;
       return { next: all.next + 1, approvals: [...all.approvals, found] };
-    });
+    };
+    await this.#updateApprovals(useOrAsk);
+    if (!found) {
+      explanation = await explained(cap, checked, callerOf(feature));
+      await this.#updateApprovals(useOrAsk);
+    }
     if (made && (await this.#tooLate(feature))) throw new Refusal(`${feature.name} was uninstalled, so "${capability}" didn't run`);
     entry.approval = found.id;
     if (found.status === "approved") return;
@@ -412,7 +432,7 @@ class Surface {
   /** For serve: keep a request for the user to answer. An id is never used for anything but what it first showed. */
   async _requestInstall(user, { request, source }) {
     for (const scope of request.grant) {
-      if (!(await this.#allowed(user, scope))) throw new Error(`${user} isn't allowed to grant "${scope}" on ${this.name}, so nothing was requested. Write it without what needs "${scope}"`);
+      if (!(await this.#allowed(user, scope))) throw new Error(`This user isn't allowed to grant "${scope}" on ${this.name}, so nothing was requested. Write it without what needs "${scope}"`);
     }
     let saved;
     await this.#updateRequests(({ next, requests }) => {
@@ -420,7 +440,7 @@ class Surface {
       saved = theirs.find((r) => r.status === "waiting" && r.name === request.name && r.hash === request.hash && r.why === request.why && JSON.stringify([r.grant, r.tried]) === JSON.stringify([request.grant, request.tried]));
       if (saved) return undefined;
       const others = theirs.filter((r) => r.name !== request.name);
-      if (others.filter((r) => r.status === "waiting").length >= REQUESTS_KEEP) throw new Error(`${user} already has ${REQUESTS_KEEP} install requests waiting. Ask them to answer those first`);
+      if (others.filter((r) => r.status === "waiting").length >= REQUESTS_KEEP) throw new Error(`The user already has ${REQUESTS_KEEP} install requests waiting. Ask them to answer those first`);
       const dropped = new Set(theirs.filter((r) => r.name === request.name));
       saved = { id: `r${next}`, user, status: "waiting", at: this.now().toISOString(), ...request, source };
       const size = (r) => JSON.stringify(r).length;
@@ -431,7 +451,7 @@ class Surface {
         dropped.add(oldest);
         total -= size(oldest);
       }
-      if (total > REQUESTS_SIZE) throw new Error(`${user}'s waiting install requests would hold too much code. Send a smaller feature, or ask them to answer those waiting first`);
+      if (total > REQUESTS_SIZE) throw new Error(`The user's waiting install requests would hold too much code. Send a smaller feature, or ask them to answer those waiting first`);
       return { next: next + 1, requests: [...requests.filter((r) => !dropped.has(r)), saved] };
     });
     return (await this.installRequests(user)).find((r) => r.id === saved.id);
@@ -761,8 +781,8 @@ class Surface {
     const does = this.contract;
     const of = (list, names) => list.filter((x) => names.includes(x.name));
     return [
-      ...of(does.capabilities, needs).map((c) => ({ scope: c.scope, means: c.does, effect: c.effect, approval: c.approval })),
-      ...of(does.before, on.filter((e) => e.startsWith(BEFORE_PREFIX)).map((e) => e.slice(BEFORE_PREFIX.length))).map((h) => ({ scope: h.scope, means: h.means })),
+      ...of(does.capabilities, needs).map((c) => ({ scope: c.scope, means: c.label ?? c.does, effect: c.effect, approval: c.approval })),
+      ...of(does.before, on.filter((e) => e.startsWith(BEFORE_PREFIX)).map((e) => e.slice(BEFORE_PREFIX.length))).map((h) => ({ scope: h.scope, means: h.label ?? h.means })),
       ...[...new Set(network)].map((d) => ({ scope: `net:${d}`, means: `Send anything it can read to ${d}` })),
       ...of(does.secrets, secrets).map((s) => ({ scope: `secret:${s.name}`, means: `Use your ${s.name} key with ${s.domain}. It never sees the key` })),
     ];
@@ -840,7 +860,7 @@ class Surface {
 
     const granted = new Set(grant.includes("*") ? [...this.scopes, ...grant.filter((g) => g !== "*")] : grant);
     for (const scope of granted) {
-      if (!(await this.#allowed(user, scope))) throw new Error(`${user} isn't allowed to grant "${scope}" on ${this.name}`);
+      if (!(await this.#allowed(user, scope))) throw new Error(`This user isn't allowed to grant "${scope}" on ${this.name}`);
     }
 
     let feature;
@@ -1001,7 +1021,7 @@ class Surface {
       const delivery = { feature: f.name, id: f.id, ok: false };
       deliveries.push(delivery);
       try {
-        if (!(await this.#allowed(f.user, hook.scope))) throw new Error(`${f.user} is no longer allowed to use "${hook.scope}"`);
+        if (!(await this.#allowed(f.user, hook.scope))) throw new Error(`The user is no longer allowed to use "${hook.scope}"`);
         const beyond = beyondKey(cause, hook.scope);
         if (beyond) throw new Error(`${event} ${beyond}`);
         const answer = hookAnswer(await f._invoke("event", event, current, cause), hook, event);
@@ -1189,28 +1209,12 @@ class Surface {
   /** The user's checked time zone, or null for the host's own. Never throws. */
   async #zoneOf(user) {
     if (typeof this.timeZone !== "function") return this.timeZone ?? null;
-    let timer;
-    const tooSlow = new Promise((resolve) => (timer = setTimeout(resolve, POLICY_MS, null)));
-    try {
-      const zone = await Promise.race([Promise.resolve().then(() => this.timeZone(user)), tooSlow]);
-      return zone != null && !zoneProblem(zone) ? zone : null;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
-    }
+    const zone = await answered(() => this.timeZone(user));
+    return zone != null && !zoneProblem(zone) ? zone : null;
   }
 
   async #allowed(user, scope) {
-    let timer;
-    const tooSlow = new Promise((resolve) => (timer = setTimeout(resolve, POLICY_MS, false)));
-    try {
-      return (await Promise.race([Promise.resolve().then(() => this.canGrant(user, scope)), tooSlow])) === true;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
+    return (await answered(() => this.canGrant(user, scope))) === true;
   }
 
   /** The input as `run` gets it, or a refusal that says what's wrong with it. */
@@ -1238,11 +1242,11 @@ class Surface {
       if (!feature.grant.has(scope)) throw new Refusal(`"${capability}" requires the "${scope}" scope, which wasn't granted`);
       const beyond = beyondKey(causeNow(), scope);
       if (beyond) throw new Refusal(`"${capability}" ${beyond}`);
-      if (!(await this.#allowed(feature.user, scope))) throw new Refusal(`${feature.user} is no longer allowed to use "${scope}"`);
+      if (!(await this.#allowed(feature.user, scope))) throw new Refusal(`The user is no longer allowed to use "${scope}"`);
       const input = parseInput(capability, rawInput);
       const checked = await this.#checked(capability, input);
-      if (this.approvalEffects.includes(effectOf(cap))) await this.#approval(feature, capability, cap, input, entry, command);
-      const text = toJson(await cap.run(checked, { user: feature.user, feature: feature.name, featureId: feature.id }));
+      if (this.approvalEffects.includes(effectOf(cap))) await this.#approval(feature, capability, cap, input, checked, entry, command);
+      const text = toJson(await cap.run(checked, callerOf(feature)));
       entry.ok = true;
       return text;
     } catch (error) {
@@ -1297,7 +1301,7 @@ class Surface {
     }
     const beyond = beyondKey(causeNow(), `net:${pattern}`);
     if (beyond) fail(`net.fetch: ${request.host} ${beyond}`);
-    if (!(await this.#allowed(feature.user, `net:${pattern}`))) fail(`${feature.user} is no longer allowed to use "net:${pattern}"`);
+    if (!(await this.#allowed(feature.user, `net:${pattern}`))) fail(`The user is no longer allowed to use "net:${pattern}"`);
     const value = input.secret === undefined ? null : await this.#attachSecret(feature, input.secret, request, entry, fail);
     const response = await feature.netSlots(() => this.#netSlots(() => runFetch(this.fetchImpl, request, this.limits.ms)));
     return value ? redact(response, value) : response;
@@ -1313,11 +1317,11 @@ class Surface {
     if (request.host !== spec.domain) fail(`net.fetch: the "${name}" secret only goes to ${spec.domain}, not ${request.host}`);
     const beyond = beyondKey(causeNow(), `secret:${name}`);
     if (beyond) fail(`net.fetch: the "${name}" secret ${beyond}`);
-    if (!(await this.#allowed(feature.user, `secret:${name}`))) fail(`${feature.user} is no longer allowed to use "secret:${name}"`);
+    if (!(await this.#allowed(feature.user, `secret:${name}`))) fail(`The user is no longer allowed to use "secret:${name}"`);
     const theirs = Object.keys(request.init.headers).find((h) => h.toLowerCase() === spec.header.toLowerCase());
     if (theirs) fail(`net.fetch: don't set the "${theirs}" header yourself; the "${name}" secret sets it`);
     const value = await this.#secretValue(feature.user, name);
-    if (!value) fail(`net.fetch: ${feature.user} hasn't stored the "${name}" secret. Ask them to add it in ${this.name}`);
+    if (!value) fail(`net.fetch: the user hasn't stored the "${name}" secret. Ask them to add it in ${this.name}`);
     request.init.headers[spec.header] = spec.prefix + value;
     return value;
   }
@@ -1554,13 +1558,42 @@ function checkDeprecated(label, { deprecated }) {
   }
 }
 
+function checkLabel(where, { label }) {
+  if (label !== undefined && (typeof label !== "string" || !label.trim())) {
+    throw new Error(`${where} label should be a short sentence for the people who grant it, like "Add tags to your bookmarks"`);
+  }
+}
+
+const labelOf = ({ label }) => (label === undefined ? {} : { label });
+
+/** What a function of the host's returns, or null if it throws or takes over 2 seconds. */
+async function answered(fn) {
+  let timer;
+  const tooSlow = new Promise((resolve) => (timer = setTimeout(resolve, POLICY_MS, null)));
+  try {
+    return await Promise.race([Promise.resolve().then(fn), tooSlow]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What an approval's input stands for, in the host's words, or null. It may hold names other people chose, so it's one plain line. */
+async function explained(cap, input, who) {
+  const text = cap.explain && (await answered(() => cap.explain(input, who)));
+  return typeof text === "string" ? clip(plain(text.slice(0, 10_000)), EXPLAINED) || null : null;
+}
+
+const callerOf = (feature) => ({ user: feature.user, feature: feature.name, featureId: feature.id });
+
 function scopeOf(name, cap) {
   return cap.scope ?? name;
 }
 
 /** An approval as the host sees it: a copy, without the internal match key. */
 function shown({ key, ...approval }) {
-  return structuredClone(approval);
+  return structuredClone({ ...approval, label: approval.label ?? approval.does, explanation: approval.explanation ?? null });
 }
 
 function effectOf(cap) {

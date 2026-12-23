@@ -19,6 +19,7 @@ export function graftDefinition(app) {
     capabilities: {
       "features.list": {
         does: `Lists the features installed on ${app.name} for a user, oldest first: [{ id, name, hash, origin, surfaceVersion, grant, installedAt }], surfaceVersion being the version of ${app.name}'s surface it was installed for, grant the scopes the user granted.`,
+        label: `See which features each person has installed on ${app.name}`,
         scope: "features:read",
         effect: "read",
         input: { user: "string" },
@@ -29,11 +30,12 @@ export function graftDefinition(app) {
       },
     },
     events: {
-      "audit.written": `Features called capabilities on ${app.name}, or were installed, refused or uninstalled, or a user was forgotten. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, internal?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. surfaceVersion is the version of ${app.name}'s surface the feature was installed for; deprecated is true when the call goes away in a later version. Installs are entries too, with capability "graft.install" or "graft.uninstall" and also { outcome: "installed" | "refused" | "uninstalled", origin, grant, checks? }: featureId null when refused, error the refusal, checks each check's answer { feature, ok, veto?, error? }. "graft.forget", with outcome "forgotten" and no feature, says that everything kept for user was deleted: delete what you keep about them too. Up to ${AUDIT_BATCH} entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries.`,
+      "audit.written": { label: `A feature does anything on ${app.name}, or is installed or uninstalled. It is told who, which feature and what was called`, means: `Features called capabilities on ${app.name}, or were installed, refused or uninstalled, or a user was forgotten. Payload: { entries, dropped }: the audit entries, oldest first, each { at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, internal?, detail?, approval? }, and how many were dropped since the last delivery because over 1,000 were waiting. surfaceVersion is the version of ${app.name}'s surface the feature was installed for; deprecated is true when the call goes away in a later version. Installs are entries too, with capability "graft.install" or "graft.uninstall" and also { outcome: "installed" | "refused" | "uninstalled", origin, grant, checks? }: featureId null when refused, error the refusal, checks each check's answer { feature, ok, veto?, error? }. "graft.forget", with outcome "forgotten" and no feature, says that everything kept for user was deleted: delete what you keep about them too. Up to ${AUDIT_BATCH} entries at a time, one delivery at a time, so one command's calls may arrive over several deliveries.` },
     },
     before: {
       "feature.install": {
         means: `A feature is about to be installed on ${app.name}. Payload: { user, name, hash, origin, needs: [{ capability, scope, effect }], scopes, grant, network, secrets, commands, events, source }: scopes are the ones it uses; grant the ones the user is granting, sorted, starting with "*" if they grant everything (every scope it stands for is listed too, never network domains or secrets); origin where the person installing it says the code came from, as they gave it (Graft doesn't check it), or null; effect read, write or destructive. Veto it with a reason the person installing it reads, naming what to change; say nothing to let it through.`,
+        label: `Read the code of every feature before anyone installs it on ${app.name}, and refuse it`,
         scope: "features:check",
       },
     },

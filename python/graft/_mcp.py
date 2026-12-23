@@ -338,8 +338,8 @@ def _tool_list(host, user=None) -> list[dict]:
         *tools,
         {
             "name": "features",
-            "title": f"{user}'s features in {app}",
-            "description": f"The features {user} has installed in {app}, with the commands you can run and the input "
+            "title": f"The user's features in {app}",
+            "description": f"The features the user has installed in {app}, with the commands you can run and the input "
                            "each takes, any that aren't running and why, and the install requests waiting for them "
                            "or denied.",
             "inputSchema": _object({}),
@@ -348,8 +348,8 @@ def _tool_list(host, user=None) -> list[dict]:
         {
             "name": "run",
             "title": f"Run a command in {app}",
-            "description": f"Run a command of a feature {user} has installed, on their real data in {app}, not the "
-                           f"sample data. Call features for the commands. A call that needs {user}'s approval fails "
+            "description": f"Run a command of a feature the user has installed, on their real data in {app}, not the "
+                           f"sample data. Call features for the commands. A call that needs the user's approval fails "
                            "and says so: stop there, and run the same command with the same input again once they've "
                            f"approved it in {app}. You can't approve it.",
             "inputSchema": _object({
@@ -361,9 +361,9 @@ def _tool_list(host, user=None) -> list[dict]:
         },
         {
             "name": "approvals",
-            "title": f"Calls waiting for {user}'s approval",
-            "description": f"The calls by {user}'s features that wait for their approval in {app}, and answers not "
-                           f"used yet. Only {user} can answer, in {app}.",
+            "title": f"Calls waiting for the user's approval",
+            "description": f"The calls by the user's features that wait for their approval in {app}, and answers not "
+                           f"used yet. Only the user can answer, in {app}.",
             "inputSchema": _object({}),
             "annotations": {"readOnlyHint": True},
         },
@@ -494,11 +494,11 @@ class McpServer:
         app, user, at = self.host.name, self.user, made["request"]["surfaceVersion"]
         if at != self.host.version:
             raise ValueError(f"{app} is at {self.host.version}, but its developer mode is at {at}, so nothing was "
-                             f"requested. Tell {user} that {app}'s graft.dev.py needs the same version")
+                             f"requested. Tell the user that {app}'s graft.dev.py needs the same version")
         asked = await self.host._request_install(user, made)
         await maybe_await(self.save(asked))
         return {
-            "content": [{"type": "text", "text": f'Asked {user} to install "{name}" in {app}: request {asked["id"]}. '
+            "content": [{"type": "text", "text": f'Asked the user to install "{name}" in {app}: request {asked["id"]}. '
                                                  "Nothing is installed: they review the scopes it asks for "
                                                  f"({', '.join(scopes) or 'none'}) and approve or deny it in {app}. "
                                                  "You can't approve it. Call features to see what they answered."}],
@@ -530,10 +530,10 @@ class McpServer:
         wanted, command, mine = args["feature"], args["command"], self.host.features(self.user)
         named = [f for f in mine if f.id == wanted] or [f for f in mine if f.name == wanted]
         if not named:
-            raise ValueError(f'{self.user} has no running feature "{_clip(wanted, 100)}". They have: '
+            raise ValueError(f'The user has no running feature "{_clip(wanted, 100)}". They have: '
                              f'{", ".join(f"{f.name} ({f.id})" for f in mine) or "none"}. Call features for more')
         if len(named) > 1:
-            raise ValueError(f'{self.user} has {len(named)} features named "{_clip(wanted, 100)}". Pass the id: '
+            raise ValueError(f'The user has {len(named)} features named "{_clip(wanted, 100)}". Pass the id: '
                              f'{", ".join(f.id for f in named)}')
         feature = named[0]
         done = {"feature": feature.name, "id": feature.id, "command": _clip(command, 100)}
@@ -565,7 +565,7 @@ class McpServer:
             if self.user is not None and isinstance(error, HostError):
                 print(f"Graft: {name} failed for {self.user}: {error}", file=sys.stderr)
                 text = (f"{self.host.name} had a problem of its own, so {name} didn't go through. Try again later, and "
-                        f"tell {self.user} if it keeps failing")
+                        f"tell the user if it keeps failing")
             return _reply(id, {"content": [{"type": "text", "text": text}], "isError": True})
 
     async def _stateless(self, id, method, params):
@@ -595,9 +595,9 @@ class McpServer:
             return (f"{app}'s Graft surface, in developer mode. Read guide first: it is the whole API. "
                     "Write a feature, run it with try on sample data (never the real app), fix what "
                     "fails, then call request_install so a person can approve the scopes it uses.")
-        return (f"{app}'s Graft surface, for {user}. To build a feature, read guide first: it is the whole API. Run it "
-                f"with try on sample data (never {user}'s), fix what fails, then call request_install: {user} approves "
-                f"it in {app}, not you. Then features lists its commands, and run runs them on {user}'s real data.")
+        return (f"{app}'s Graft surface, for the user who signed you in. To build a feature, read guide first: it is the whole API. Run it "
+                f"with try on sample data (never the user's), fix what fails, then call request_install: the user approves "
+                f"it in {app}, not you. Then features lists its commands, and run runs them on the user's real data.")
 
     async def handle(self, line: str):
         try:

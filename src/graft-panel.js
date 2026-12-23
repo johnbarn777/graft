@@ -40,6 +40,7 @@ export const text = {
   wantsRun: "{name} asks for your yes",
   hasYes: "{name} has your yes",
   itWill: "It will do this once",
+  standsFor: "That is",
   withThis: "With exactly this",
   tooLong: "Its input is {n} characters, too long to show here, so you can only say no.",
   until: "Asked {at}. Without an answer it lapses {until}.",
@@ -544,7 +545,8 @@ export class GraftPanel extends (globalThis.HTMLElement ?? class {}) {
     const yes = a.status === "approved";
     return [
       h("h3", {}, say(yes ? "hasYes" : "wantsRun", { name: theirs(a.feature) })),
-      h("h4", {}, text.itWill), h("p", {}, a.does, " ", h("code", {}, a.capability)),
+      h("h4", {}, text.itWill), h("p", {}, a.label, " ", h("code", {}, a.capability)),
+      a.explanation && [h("h4", {}, text.standsFor), h("p", {}, theirs(a.explanation))],
       h("h4", {}, text.withThis), a.input === null ? h("p", { class: "problem" }, say("tooLong", { n: number(a.size) })) : h("div", { class: "box whole" }, h("pre", { dir: "ltr" }, exact(a.input))),
       h("p", yes ? {} : { class: "dim" }, yes ? text.allowed : say("until", { at: when(a.at), until: when(a.expiresAt) })),
       yes ? h("div", { class: "buttons" }, this.#again(a, tell), this.#button(text.takeBack, answer("deny", say("denied", { name: theirs(a.feature) }))))

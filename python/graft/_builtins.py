@@ -32,6 +32,8 @@ STORAGE_MAX_BYTES = 256 * 1024
 NET_PER_FEATURE = 4
 NET_PER_SURFACE = 32
 FETCH_MAX_BYTES = 1024 * 1024
+# The same for the people who install a feature.
+TIME_LABELS = {"every.hour": "An hour starts", "every.day": "A day starts", "every.month": "A month starts"}
 _KEY = re.compile(r"^[\w.:-]{1,200}$", re.ASCII)
 _NO_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 

@@ -691,7 +691,7 @@
           },
           "includes": [
             "Shop",
-            "ana approves it"
+            "the user approves it"
           ],
           "expect": {
             "resultMatches": {
@@ -1820,7 +1820,7 @@
           "as": "t-bob",
           "expect": {
             "error": [
-              "bob has no running feature \"f1\""
+              "The user has no running feature \"f1\""
             ]
           }
         },
@@ -1833,7 +1833,7 @@
           "as": "t-bob",
           "expect": {
             "error": [
-              "bob has no running feature \"Adder\""
+              "The user has no running feature \"Adder\""
             ]
           }
         },
@@ -1846,7 +1846,7 @@
           "as": "t-bob",
           "expect": {
             "error": [
-              "bob has no running feature \"f9\""
+              "The user has no running feature \"f9\""
             ]
           }
         },
@@ -3061,7 +3061,7 @@
           },
           "expect": {
             "error": [
-              "ana isn't allowed to grant",
+              "isn't allowed to grant",
               "items:write"
             ]
           }
@@ -3614,7 +3614,7 @@
           "expect": {
             "error": [
               "problem of its own",
-              "tell ana"
+              "tell the user"
             ]
           }
         },

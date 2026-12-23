@@ -26,6 +26,14 @@ export const notes = surface({
         return db.search(who.user, text, limit);
       },
     },
+    "notes.drop": {
+      does: "Delete by id.",
+      label: "Delete one of your notes",
+      effect: "destructive",
+      input: { id: "string" },
+      explain: async ({ id }, { user }) => { same<typeof id, string>(); return db.notesFor(user).find((n) => n.id === id)?.title; },
+      run: ({ id }) => { same<typeof id, string>(); },
+    },
     "notes.method": { does: "As a method.", input: { id: "string" }, run({ id }) { return id.length; } },
     "notes.typo": {
       does: "Reads a field it didn't declare.",
@@ -34,7 +42,7 @@ export const notes = surface({
       run: ({ ID }) => ID,
     },
   },
-  events: { "note.saved": "The user saved a note.", "note.old": { means: "Old.", deprecated: "Use note.saved" } },
+  events: { "note.saved": "The user saved a note.", "note.old": { means: "Old.", label: "Old", deprecated: "Use note.saved" } },
   before: { "notes.import": { means: "Notes are about to be imported.", changes: { notes: "array" } } },
   canGrant: async (user, scope) => user === "ana" && scope !== "ai",
   audit: (entry) => entry.ms.toFixed(),

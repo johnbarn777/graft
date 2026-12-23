@@ -61,8 +61,8 @@ def _render(contract: dict, request: dict, intro: str, ending: str, replaces=())
             return [f"- `{scope}`: has {contract['name']} add your {scope[7:]} key to its requests"
                     f"{' to ' + secret['domain'] if secret else ''}; it never sees the key"]
         calls = [f"  - calls {n} ({caps[n]['effect']}{', asks you first each time' if caps[n]['approval'] else ''}): "
-                 f"{caps[n]['does']}" for n in request["needs"] if n in caps and caps[n]["scope"] == scope]
-        asks = [f"  - is asked before {e[7:]}: {hooks[e[7:]]['means']}" for e in request["events"]
+                 f"{caps[n].get('label') or caps[n]['does']}" for n in request["needs"] if n in caps and caps[n]["scope"] == scope]
+        asks = [f"  - is asked before {e[7:]}: {hooks[e[7:]].get('label') or hooks[e[7:]]['means']}" for e in request["events"]
                 if e.startswith("before.") and e[7:] in hooks and hooks[e[7:]]["scope"] == scope]
         return [f"- `{scope}`, so that it:", *calls, *asks]
 
@@ -112,10 +112,9 @@ def render_live_request(contract: dict, request: dict, replaces: list[dict]) -> 
         added = ", ".join(f"`{s}`" for s in request["grant"] if s not in r["grant"])
         old.append(f"- Replaces: your installed {_words(request['name'])} ({r['id']}, {r['hash']}), whose saved data it "
                    f"gets. {'New scopes: ' + added if added else 'No new scopes'}")
-    user = _words(request["user"])
     return _render(
         contract, request,
-        f"An agent signed in as {user} asks to install this feature in {contract['name']}. Nothing is installed until "
-        f"{user} approves it.",
+        f"An agent you signed in asks to install this feature in {contract['name']} for you. Nothing is installed until "
+        "you approve it.",
         f"This is request {request['id']}. Approving it installs exactly this code with exactly these scopes.",
         old or ["- Replaces: nothing that's installed"])

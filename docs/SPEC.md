@@ -84,6 +84,11 @@ command or event handler (section 4); a host may set others per feature.
   instead, and when it goes. Anything but a non-empty string MUST be refused.
   The contract carries it only where it's set, and `GRAFT.md` MUST mark it
   (section 12).
+- **Label:** a capability, event or before hook MAY have a `label`: the same in a
+  short sentence for the people who grant it, like "Add tags to your bookmarks".
+  Whatever asks a person (install requests, approvals, screens) MUST show it
+  where it's set, and `does` or `means` otherwise. The contract carries it only
+  where it's set. `GRAFT.md` doesn't: it's for agents.
 
 ### Inputs from a schema
 
@@ -128,7 +133,9 @@ values are all strings.
 
 `GRAFT.md` MUST contain the full contract, the sandbox rules (section 4) and a
 feature template. It is written for coding agents: it must be enough to write a
-working feature without other documentation.
+working feature without other documentation. That includes which storage keys
+are allowed, and that a feature isn't told of what it caused (section 7). The
+host's words MUST NOT break its tables: a `|` in them is escaped.
 
 ## 3. Features
 
@@ -289,7 +296,7 @@ in lists about everybody, and their entries in an in-memory audit log.
 `inspect(source)` returns what an install screen shows, before anything is
 installed: `{ name, hash, commands: [{ name, does, input }], events, asks }`.
 `asks` has every scope the code needs, as `{ scope, means, effect?, approval? }`:
-one for each capability in `needs` (`means` is what it `does`), each before
+one for each capability in `needs` (`means` is its label, or what it `does`), each before
 hook, each domain and each secret. The host MUST load the code in a sandbox
 that can call nothing, MUST save nothing and write no audit entry, and MUST
 refuse code that doesn't fit the surface with install's errors. Strings that
@@ -445,10 +452,18 @@ is time-limited:
   says to run the same command with the same input again once approved.
   Asking again while one is waiting MUST NOT create another.
 - The host lists approvals (`approvals(user)`: id, user, feature, featureId,
-  featureHash, capability, does, input, run, status, at, expiresAt), and a person
+  featureHash, capability, does, label, input, explanation, run, status, at,
+  expiresAt), and a person
   answers with `approve(id)` or `deny(id)`. Both take an optional `user`, the
   person answering: an approval of somebody else's is then refused as if it
   didn't exist.
+- A capability MAY say what its input stands for, like the title behind an id:
+  `explain(input, who)`, called with the checked input and the calling user when
+  an approval is created, and saved with it as `explanation`. It MUST be shown
+  as text next to the exact input, never instead of it, on one line without
+  characters that hide or reorder, and at most 300 characters. One that throws,
+  takes over 2 seconds or returns anything but text leaves `explanation` null:
+  it MUST NOT fail the call or show its error.
 - `run` is `{ command, input }` of the command that asked, so that the host can
   offer to run it again after a yes. It is null for an event handler's call, and
   MAY be null when it is long (the reference: over 10,000 characters).
@@ -459,7 +474,8 @@ is time-limited:
 - These errors say "the user", not the user's id: they are shown to the
   person and read by the feature, and an id reads as a name. They don't
   repeat the input, which stays out of the audit log; the host shows it with
-  the approval.
+  the approval. The same goes for the other errors, install requests and tools:
+  they say "you" or "the user".
 - Approvals expire 24 hours after they were asked for, by the surface's
   clock. At most 20 MAY wait per user; past that, calls fail and say so.
 - Approvals are kept in the host's store: they survive a restart, and a yes
@@ -1412,6 +1428,9 @@ starts from GRAFT.md alone has built an Actual feature on each.
   host's store, and `restore()` runs them again after a restart with the same
   ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
   on the surface removes one, running or not.
+- **Words for people:** `label` on capabilities, events and before hooks (section
+  2), and `explain` for what an approval's input stands for (section 6).
+  Approvals gained `label` and `explanation`; texts say "the user", not the id.
 - **Uninstalling deletes what a feature saved** (section 5), where it used to
   stay under the feature's name, listed nowhere. `forget(user)` deletes
   everything kept for a user. Storage of named features uninstalled before this

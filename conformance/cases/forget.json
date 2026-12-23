@@ -30,7 +30,7 @@
       "steps": [
         {
           "install": "mine",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
@@ -39,7 +39,7 @@
         },
         {
           "install": "unnamed",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
@@ -92,9 +92,9 @@
         },
         {
           "secret": {
-            "user": "ana",
+            "user": "zoe",
             "name": "api",
-            "value": "anas-api-key"
+            "value": "zoes-api-key"
           }
         },
         {
@@ -105,15 +105,15 @@
           }
         },
         {
-          "forget": "ana"
+          "forget": "zoe"
         },
         {
           "store": {
-            "nowhere": "ana"
+            "nowhere": "zoe"
           }
         },
         {
-          "commands": "ana",
+          "commands": "zoe",
           "expect": {
             "result": []
           }
@@ -167,11 +167,11 @@
       "steps": [
         {
           "install": "mine",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
-          "name": "Ana's diary",
+          "name": "Zoe's diary",
           "source": "export const needs = [\"thing.delete\"];\nexport const on = { \"every.day\": () => null };\nexport const commands = { put: () => graft.storage.set({ key: \"k\", value: \"a secret plan\" }), get: () => graft.storage.get({ key: \"k\" }), del: (input) => graft.thing.delete(input) };"
         },
         {
@@ -179,12 +179,12 @@
           "command": "put"
         },
         {
-          "forget": "ana"
+          "forget": "zoe"
         },
         {
           "audit": {
             "last": {
-              "user": "ana",
+              "user": "zoe",
               "feature": null,
               "featureId": null,
               "featureHash": null,
@@ -203,7 +203,7 @@
         {
           "audit": {
             "where": {
-              "user": "ana"
+              "user": "zoe"
             },
             "count": 1
           }
@@ -216,7 +216,7 @@
       "steps": [
         {
           "install": "mine",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
@@ -228,10 +228,10 @@
           "command": "put"
         },
         {
-          "forget": "ana"
+          "forget": "zoe"
         },
         {
-          "forget": "ana"
+          "forget": "zoe"
         },
         {
           "forget": "nobody"
@@ -243,12 +243,12 @@
         },
         {
           "store": {
-            "nowhere": "ana"
+            "nowhere": "zoe"
           }
         },
         {
           "install": "again",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
@@ -292,7 +292,7 @@
       "steps": [
         {
           "install": "mine",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
@@ -320,17 +320,17 @@
           }
         },
         {
-          "forget": "ana"
+          "forget": "zoe"
         },
         {
-          "kept": "ana",
+          "kept": "zoe",
           "expect": {
             "result": []
           }
         },
         {
           "store": {
-            "nowhere": "ana"
+            "nowhere": "zoe"
           }
         }
       ]
@@ -341,7 +341,7 @@
       "steps": [
         {
           "install": "mine",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
@@ -357,7 +357,7 @@
           "keys": "[\"installs\"]"
         },
         {
-          "forget": "ana",
+          "forget": "zoe",
           "expect": {
             "error": [
               "disk full"
@@ -368,11 +368,11 @@
           "storeFails": null
         },
         {
-          "forget": "ana"
+          "forget": "zoe"
         },
         {
           "store": {
-            "nowhere": "ana"
+            "nowhere": "zoe"
           }
         }
       ]
@@ -384,7 +384,7 @@
       "steps": [
         {
           "install": "busy",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
@@ -404,7 +404,7 @@
             },
             {
               "process": "main",
-              "forget": "ana"
+              "forget": "zoe"
             }
           ],
           "expect": {
@@ -416,7 +416,7 @@
         },
         {
           "store": {
-            "nowhere": "ana"
+            "nowhere": "zoe"
           }
         }
       ]
@@ -428,7 +428,7 @@
       "steps": [
         {
           "install": "busy",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
@@ -437,12 +437,12 @@
         },
         {
           "install": "asks",
-          "user": "ana",
+          "user": "zoe",
           "grant": [
             "*"
           ],
           "name": "asks",
-          "source": "export const needs = [\"thing.delete\"];\nexport const commands = { go: async () => { for (let i = 0; i < 60; i++) await graft.thing.delete({ id: \"ana-\" + i }).catch(() => {}); return \"done\"; } };"
+          "source": "export const needs = [\"thing.delete\"];\nexport const commands = { go: async () => { for (let i = 0; i < 60; i++) await graft.thing.delete({ id: \"zoe-\" + i }).catch(() => {}); return \"done\"; } };"
         },
         {
           "process": "worker",
@@ -463,12 +463,12 @@
             {
               "process": "main",
               "uninstall": "busy",
-              "user": "ana"
+              "user": "zoe"
             },
             {
               "process": "main",
               "uninstall": "asks",
-              "user": "ana"
+              "user": "zoe"
             }
           ],
           "expect": {

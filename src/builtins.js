@@ -47,6 +47,9 @@ export const TIME_EVENTS = {
   "every.month": `Fires once per month, soon after it starts. ${PAYLOAD}`,
 };
 
+/** The same for the people who install a feature. */
+export const TIME_LABELS = { "every.hour": "An hour starts", "every.day": "A day starts", "every.month": "A month starts" };
+
 const pad = (n) => String(n).padStart(2, "0");
 
 const ZONE = /^[A-Za-z][\w+-]*(\/[\w+-]+){0,2}$/;

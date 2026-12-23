@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from inspect import isawaitable
 
 from ._builtins import (
-    BEFORE_PREFIX, BUILTIN_CAPABILITIES, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
+    BEFORE_PREFIX, BUILTIN_CAPABILITIES, TIME_LABELS, NET_PER_FEATURE, NET_PER_SURFACE, RESERVED_CAPABILITY_PREFIXES, RESERVED_EVENT_PREFIX,
     TIME_EVENTS, Refusal, Storage, clock_of, default_fetch, host_matches, is_covered, iso_utc,
     is_host_pattern, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
     zone_problem,
@@ -40,6 +40,7 @@ EFFECTS = ("read", "write", "destructive")
 APPROVAL_HOURS = 24
 APPROVALS_WAITING = 20
 RUN_KEEP = 10_000  # the longest command and input kept with an approval, to offer running it again
+EXPLAINED = 300  # the most characters of a capability's explain that an approval shows
 REQUESTS_KEEP = 20
 REQUESTS_SIZE = 2 * 1024 * 1024
 _NAME = re.compile(r"^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$", re.ASCII)
@@ -70,6 +71,9 @@ def surface(**spec) -> "Surface":
                                            # restore() then runs only the features that still fit, keeps the rest
         capabilities={"notes.list": {"does": "...", "scope": "notes:read", "input": {...}, "run": fn,
                                      "effect": "read"}},   # read, write (the default) or destructive
+                                             # "label": a short sentence for people, shown where they grant or
+                                             # approve it instead of "does"; "explain": fn(input, who) saying
+                                             # what an approval's input stands for, like the title behind an id
                                              # "deprecated": "Use ... instead" on a capability, event or hook:
                                              # it still works, and GRAFT.md and the audit log say so
         events={"note.saved": "A note was saved. Payload: { id }"},
@@ -164,6 +168,10 @@ class Surface:
                 raise GraftError(f'Capability "{key}" needs a run(input, who) function')
             if not cap.get("does"):
                 raise GraftError(f'Capability "{key}" needs a one-sentence "does" description')
+            _check_label(f'Capability "{key}"', cap)
+            if cap.get("explain") is not None and not callable(cap["explain"]):
+                raise GraftError(f'Capability "{key}" explain should be a function from the input to a short text for '
+                                 "the person asked to approve a call, like lambda input, who: title_of(who.user, input[\"id\"])")
             if cap.get("effect") is not None and cap["effect"] not in EFFECTS:
                 raise GraftError(f'Capability "{key}" effect should be "read", "write" or "destructive"')
             _check_deprecated(f'Capability "{key}"', cap)
@@ -178,6 +186,7 @@ class Surface:
         self.approval_effects = list(dict.fromkeys(approve))
         self._kept: dict[str, dict] = {}
         self._event_notes = {}
+        self._event_labels = dict(TIME_LABELS)
         for event, means in list(events.items()):
             if event.startswith(RESERVED_EVENT_PREFIX):
                 raise GraftError(f'"{RESERVED_EVENT_PREFIX}" events are built in; rename event "{event}"')
@@ -187,6 +196,8 @@ class Surface:
                 if not isinstance(means.get("means"), str) or not means["means"]:
                     raise GraftError(f'Event "{event}" needs a "means" sentence: what happened, and its payload')
                 _check_deprecated(f'Event "{event}"', means)
+                _check_label(f'Event "{event}"', means)
+                self._event_labels[event] = means.get("label")
                 events[event] = means["means"]
                 self._event_notes[event] = means.get("deprecated")
         self.hooks = {}
@@ -198,6 +209,7 @@ class Surface:
             if hook.get("scope") is not None and (not isinstance(hook["scope"], str) or not hook["scope"]):
                 raise GraftError(f'Before hook "{key}" scope should be a string, like "transactions:write"')
             _check_deprecated(f'Before hook "{key}"', hook)
+            _check_label(f'Before hook "{key}"', hook)
             if hook.get("changes") is not None:
                 try:
                     validate_shape(hook["changes"], f'Before hook "{key}" changes')
@@ -205,7 +217,7 @@ class Surface:
                     raise GraftError(str(error)) from None
             self.hooks[key] = {"means": hook["means"], "scope": hook.get("scope") or f"{BEFORE_PREFIX}{key}",
                                "changes": dict(hook["changes"]) if hook.get("changes") else None,
-                               **_deprecation(hook)}
+                               **_label(hook), **_deprecation(hook)}
         for pattern in network:
             if not is_host_pattern(pattern):
                 raise GraftError(f'network entry "{pattern}" should be a domain like "api.example.com" or "*.example.com"')
@@ -285,14 +297,14 @@ class Surface:
             "about": self.about,
             "version": self.version,
             "capabilities": [
-                {"name": k, "does": c["does"], "scope": _scope_of(k, c), "input": self._inputs[k][0],
+                {"name": k, "does": c["does"], **_label(c), "scope": _scope_of(k, c), "input": self._inputs[k][0],
                  "effect": _effect_of(c), "approval": _effect_of(c) in self.approval_effects,
                  **_deprecation(c)}
                 for k, c in self.capabilities.items()
             ],
-            "events": [{"name": k, "means": v, **_deprecation({"deprecated": self._event_notes.get(k)})}
+            "events": [{"name": k, "means": v, **_label({"label": self._event_labels.get(k)}), **_deprecation({"deprecated": self._event_notes.get(k)})}
                        for k, v in self.all_events.items()],
-            "before": [{"name": k, "means": h["means"], "scope": h["scope"], "changes": h["changes"], **_deprecation(h)}
+            "before": [{"name": k, "means": h["means"], **_label(h), "scope": h["scope"], "changes": h["changes"], **_deprecation(h)}
                        for k, h in self.hooks.items()],
             "builtins": [{"name": k, "does": b["does"], "input": b["input"]} for k, b in self.builtins.items()],
             "network": list(self.network),
@@ -324,8 +336,8 @@ class Surface:
 
     async def approvals(self, user: str | None = None) -> list[dict]:
         """Calls waiting for a person's answer, and answers not yet used, oldest first. Show the user
-        each one (`does` and `input` say what it will do), then call approve(id) or deny(id). An
-        approval lasts 24 hours. Pass a user for only theirs."""
+        each one: `label` says what it will do, `input` is exactly what with, and `explanation` (from the capability's
+        `explain`, or None) what that stands for. Then call approve(id) or deny(id). An approval lasts 24 hours. Pass a user for only theirs."""
         live = []
 
         def look(all):
@@ -366,13 +378,14 @@ class Surface:
 
         await self._update_list(APPROVALS_KEY, "approvals", "approvals", live)
 
-    async def _approval(self, feature, capability, cap, value, entry, command):
+    async def _approval(self, feature, capability, cap, value, checked, entry, command):
         """Use an approval for this exact call, or ask for one. Returns once there is a yes, used up; raises while
         there is none."""
         key = to_json([feature.id, capability, json.dumps(value, sort_keys=True, ensure_ascii=False,
                                                           separators=(",", ":"))])
         found = None
         made = False
+        explanation = not_asked = object()
 
         def use_or_ask(all):
             nonlocal found, made
@@ -386,10 +399,13 @@ class Surface:
             if waiting >= APPROVALS_WAITING:
                 raise Refusal(f'"{capability}" needs the user\'s approval, and {APPROVALS_WAITING} calls are already '
                               "waiting for it. Ask them to approve or deny those first")
+            if explanation is not_asked:
+                return None
             now = self.now()
             found = {
                 "id": f"a{all['next']}", "user": feature.user, "feature": feature.name, "feature_id": feature.id,
-                "feature_hash": feature.hash, "capability": capability, "does": cap["does"], "input": value,
+                "feature_hash": feature.hash, "capability": capability, "does": cap["does"],
+                "label": cap.get("label") or cap["does"], "input": value, "explanation": explanation,
                 "run": command if command and len(to_json(command)) <= RUN_KEEP else None,
                 "status": "waiting", "at": iso_utc(now), "expires_at": iso_utc(now + timedelta(hours=APPROVAL_HOURS)),
                 "_key": key, "_expires": (now + timedelta(hours=APPROVAL_HOURS)).timestamp(),
@@ -398,6 +414,10 @@ class Surface:
             return {"next": all["next"] + 1, "approvals": [*all["approvals"], found]}
 
         await self._update_approvals(use_or_ask)
+        if found is None:
+            who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
+            explanation = await _explained(cap, checked, who)
+            await self._update_approvals(use_or_ask)
         if made and await self._too_late(feature):
             raise Refusal(f'{feature.name} was uninstalled, so "{capability}" didn\'t run')
         entry["approval"] = found["id"]
@@ -470,7 +490,7 @@ class Surface:
         request = made["request"]
         for scope in request["grant"]:
             if not await self._allowed(user, scope):
-                raise GraftError(f'{user} isn\'t allowed to grant "{scope}" on {self.name}, so nothing was requested. '
+                raise GraftError(f'This user isn\'t allowed to grant "{scope}" on {self.name}, so nothing was requested. '
                                  f'Write it without what needs "{scope}"')
         asked = []
         same_if = ("name", "hash", "why", "grant", "tried")
@@ -484,7 +504,7 @@ class Surface:
                 return None
             others = [r for r in theirs if r["name"] != request["name"]]
             if sum(1 for r in others if r["status"] == "waiting") >= REQUESTS_KEEP:
-                raise GraftError(f"{user} already has {REQUESTS_KEEP} install requests waiting. Ask them to answer "
+                raise GraftError(f"The user already has {REQUESTS_KEEP} install requests waiting. Ask them to answer "
                                  "those first")
             dropped = {r["id"] for r in theirs if r["name"] == request["name"]}
             asked[:] = [f"r{all['next']}"]
@@ -497,7 +517,7 @@ class Surface:
                 dropped.add(oldest["id"])
                 total -= len(to_json(oldest))
             if total > REQUESTS_SIZE:
-                raise GraftError(f"{user}'s waiting install requests would hold too much code. Send a smaller feature, "
+                raise GraftError(f"The user's waiting install requests would hold too much code. Send a smaller feature, "
                                  "or ask them to answer those waiting first")
             return {"next": all["next"] + 1,
                     "requests": [*(r for r in all["requests"] if r["id"] not in dropped), kept]}
@@ -820,9 +840,9 @@ class Surface:
         has = self.contract
         hooks = {e[len(BEFORE_PREFIX):] for e in on if e.startswith(BEFORE_PREFIX)}
         return [
-            *({"scope": c["scope"], "means": c["does"], "effect": c["effect"], "approval": c["approval"]}
+            *({"scope": c["scope"], "means": c.get("label") or c["does"], "effect": c["effect"], "approval": c["approval"]}
               for c in has["capabilities"] if c["name"] in needs),
-            *({"scope": h["scope"], "means": h["means"]} for h in has["before"] if h["name"] in hooks),
+            *({"scope": h["scope"], "means": h.get("label") or h["means"]} for h in has["before"] if h["name"] in hooks),
             *({"scope": f"net:{d}", "means": f"Send anything it can read to {d}"} for d in dict.fromkeys(network)),
             *({"scope": f"secret:{s['name']}", "means": f"Use your {s['name']} key with {s['domain']}. It never sees the key"}
               for s in has["secrets"] if s["name"] in secrets),
@@ -921,7 +941,7 @@ class Surface:
         granted = dict.fromkeys([*self.scopes, *(g for g in grant if g != "*")] if "*" in grant else grant)
         for scope in granted:
             if not await self._allowed(user, scope):
-                raise GraftError(f'{user} isn\'t allowed to grant "{scope}" on {self.name}')
+                raise GraftError(f'This user isn\'t allowed to grant "{scope}" on {self.name}')
         self._start_clock()
 
         holder: list[Feature] = []
@@ -1105,7 +1125,7 @@ class Surface:
             deliveries.append(delivery)
             try:
                 if not await self._allowed(f.user, hook["scope"]):
-                    raise GraftError(f'{f.user} is no longer allowed to use "{hook["scope"]}"')
+                    raise GraftError(f'The user is no longer allowed to use "{hook["scope"]}"')
                 beyond = _beyond_key(cause, hook["scope"])
                 if beyond:
                     raise GraftError(f"{event} {beyond}")
@@ -1355,19 +1375,12 @@ class Surface:
         """The user's checked time zone, or None for the host's own. Never raises."""
         if not callable(self.time_zone):
             return self.time_zone
-        try:
-            zone = await asyncio.wait_for(maybe_await(self.time_zone(user)), POLICY_SECONDS)
-            return zone if zone is not None and not zone_problem(zone) else None
-        except Exception:
-            return None
+        zone = await _answered(self.time_zone, user)
+        return zone if zone is not None and not zone_problem(zone) else None
 
     async def _allowed(self, user: str, scope: str) -> bool:
         """Policy fails closed: only a literal True allows, and it must answer within 2 s."""
-        try:
-            answer = await asyncio.wait_for(maybe_await(self.can_grant(user, scope)), POLICY_SECONDS)
-            return answer is True
-        except Exception:
-            return False
+        return await _answered(self.can_grant, user, scope) is True
 
     def _checked(self, capability: str, value):
         """The input as `run` gets it, or a refusal that says what's wrong with it."""
@@ -1402,11 +1415,11 @@ class Surface:
             if beyond:
                 raise Refusal(f'"{capability}" {beyond}')
             if not await self._allowed(feature.user, scope):
-                raise Refusal(f'{feature.user} is no longer allowed to use "{scope}"')
+                raise Refusal(f'The user is no longer allowed to use "{scope}"')
             value = _parse(capability, raw)
             checked = self._checked(capability, value)
             if _effect_of(cap) in self.approval_effects:
-                await self._approval(feature, capability, cap, value, entry, command)
+                await self._approval(feature, capability, cap, value, checked, entry, command)
             who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
             text = _result_json(await maybe_await(cap["run"](checked, who)))
             entry["ok"] = True
@@ -1486,7 +1499,7 @@ class Surface:
         if beyond:
             raise Refusal(f"net.fetch: {host} {beyond}")
         if not await self._allowed(feature.user, f"net:{pattern}"):
-            raise Refusal(f'{feature.user} is no longer allowed to use "net:{pattern}"')
+            raise Refusal(f'The user is no longer allowed to use "net:{pattern}"')
         secret = None if value.get("secret") is None else await self._attach_secret(feature, value["secret"], prepared, entry)
         async with feature.net_slots, self._net_slots:
             response = await run_fetch(self.fetch_impl, prepared)
@@ -1505,14 +1518,14 @@ class Surface:
         if beyond:
             raise Refusal(f'net.fetch: the "{name}" secret {beyond}')
         if not await self._allowed(feature.user, f"secret:{name}"):
-            raise Refusal(f'{feature.user} is no longer allowed to use "secret:{name}"')
+            raise Refusal(f'The user is no longer allowed to use "secret:{name}"')
         headers = prepared.request.headers
         theirs = next((h for h in headers if h.lower() == spec["header"].lower()), None)
         if theirs:
             raise Refusal(f'net.fetch: don\'t set the "{theirs}" header yourself; the "{name}" secret sets it')
         value = await self._secret_value(feature.user, name)
         if not value:
-            raise Refusal(f'net.fetch: {feature.user} hasn\'t stored the "{name}" secret. Ask them to add it in {self.name}')
+            raise Refusal(f'net.fetch: the user hasn\'t stored the "{name}" secret. Ask them to add it in {self.name}')
         headers[spec["header"]] = spec["prefix"] + value
         return value
 
@@ -1764,6 +1777,32 @@ def _check_deprecated(label: str, item: dict):
                          '"Use transactions.create; this goes in 2.0"')
 
 
+def _check_label(where: str, item: dict):
+    label = item.get("label")
+    if label is not None and (not isinstance(label, str) or not label.strip()):
+        raise GraftError(f'{where} label should be a short sentence for the people who grant it, like "Add tags to '
+                         'your bookmarks"')
+
+
+def _label(item: dict) -> dict:
+    return {"label": item["label"]} if item.get("label") else {}
+
+
+async def _answered(fn, *args):
+    """What a function of the host's returns, or None if it raises or takes over 2 seconds."""
+    try:
+        return await asyncio.wait_for(maybe_await(fn(*args)), POLICY_SECONDS)
+    except Exception:
+        return None
+
+
+async def _explained(cap: dict, value, who: Who) -> str | None:
+    """What an approval's input stands for, in the host's words, or None. It may hold names other people chose, so it's
+    one plain line."""
+    text = await _answered(cap["explain"], value, who) if cap.get("explain") else None
+    return (_clip(plain(text[:10_000]), EXPLAINED) or None) if isinstance(text, str) else None
+
+
 def _deprecation(item: dict) -> dict:
     return {"deprecated": item["deprecated"]} if item.get("deprecated") else {}
 
@@ -1778,7 +1817,9 @@ def _effect_of(cap: dict) -> str:
 
 def _shown(approval: dict) -> dict:
     """An approval as the host sees it: a copy, without the internal fields."""
-    return json.loads(json.dumps({k: v for k, v in approval.items() if not k.startswith("_")}))
+    public = {k: v for k, v in approval.items() if not k.startswith("_")}
+    return json.loads(json.dumps({**public, "label": public.get("label") or public["does"],
+                                  "explanation": public.get("explanation")}))
 
 
 def _name_of(shape: dict, name=None) -> str:

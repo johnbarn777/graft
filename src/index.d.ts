@@ -59,6 +59,11 @@ export interface Caller {
 export interface Capability<S = Shape> {
   /** What it does, in a sentence. */
   does: string;
+  /**
+   * The same for the people who install features: a short sentence, like "Add tags to your bookmarks". Install
+   * requests, approvals and the panel show it instead of `does`, which is written for agents. Default: `does`.
+   */
+  label?: string;
   /** The permission scope it needs. Default: the capability's name. */
   scope?: string;
   /** What a call does to the user's data. Default: "write". */
@@ -71,19 +76,26 @@ export interface Capability<S = Shape> {
   /** What to use instead, and when this goes. Calls still work; GRAFT.md and the audit log say so. */
   deprecated?: string;
   /**
+   * What a call that waits for the user's yes stands for, like the title behind an id: a short text, shown as yours
+   * next to the exact input. If it fails or takes over 2 seconds, the approval is asked for without it.
+   */
+  explain?(input: InputOf<S>, who: Caller): MaybePromise<string | null | undefined>;
+  /**
    * Do it, and return JSON-safe data. Throw a plain `new Error(message)` to send that message to the feature; any
    * other error is reported to the feature as an internal error and kept in the audit log.
    */
   run(input: InputOf<S>, who: Caller): unknown;
 }
 
-/** Something features may react to: what it means and its payload, in a sentence. */
-export type EventDefinition = string | { means: string; deprecated?: string };
+/** Something features may react to: what it means and its payload, in a sentence. `label` is for people, as in Capability. */
+export type EventDefinition = string | { means: string; label?: string; deprecated?: string };
 
 /** An action features may stop or change before you do it. */
 export interface BeforeHook {
   /** What is about to happen, and its payload. */
   means: string;
+  /** What a feature that listens may do, for the people who install it. Default: `means`. */
+  label?: string;
   /** Default: "before.<action>". */
   scope?: string;
   /** The fields features may change. Default: none. */
@@ -243,9 +255,14 @@ export interface Approval {
   featureId: string;
   featureHash: string;
   capability: string;
-  /** What the capability does. Show it with `input`. */
+  /** What the capability does, for agents. */
   does: string;
+  /** The same for the user: the capability's `label`, or its `does`. Show it with `input`. */
+  label: string;
+  /** Exactly what the call would do it with. */
   input: Record<string, unknown>;
+  /** What `input` stands for, from the capability's `explain`: up to 300 characters, which may hold names other people chose. */
+  explanation: string | null;
   /** The command that asked, to run again after a yes. Null for an event's, or over 10,000 characters. */
   run: { command: string; input: unknown } | null;
   status: "waiting" | "approved" | "denied";
@@ -336,9 +353,9 @@ export interface Contract {
   name: string;
   about: string;
   version: string;
-  capabilities: { name: string; does: string; scope: string; input: Shape | { [keyword: string]: unknown }; effect: Effect; approval: boolean; deprecated?: string }[];
-  events: { name: string; means: string; deprecated?: string }[];
-  before: { name: string; means: string; scope: string; changes: Shape | null; deprecated?: string }[];
+  capabilities: { name: string; does: string; label?: string; scope: string; input: Shape | { [keyword: string]: unknown }; effect: Effect; approval: boolean; deprecated?: string }[];
+  events: { name: string; means: string; label?: string; deprecated?: string }[];
+  before: { name: string; means: string; label?: string; scope: string; changes: Shape | null; deprecated?: string }[];
   builtins: { name: string; does: string; input: Shape }[];
   network: string[];
   secrets: { name: string; does: string; domain: string; header: string }[];
