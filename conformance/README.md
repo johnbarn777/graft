@@ -11,7 +11,7 @@ python python/conformance_runner.py
 
 There are two runners over the same `cases/` folder: [runner.js](runner.js) for
 JavaScript and [conformance_runner.py](../python/conformance_runner.py) for Python,
-500 and 700 lines. Both SDKs pass every case. A Go SDK writes its own
+600 and 900 lines. Both SDKs pass every case. A Go SDK writes its own
 runner the same way. Don't copy or fork the cases.
 
 [run.js](run.js) runs the JavaScript one in Node. To run it in a real browser, on
@@ -21,8 +21,8 @@ the page and in a web worker, start this and open the address it prints:
 npm run conformance:browser
 ```
 
-It runs every case except the 60 in `serve.json` that need `endpoint()`, which
-is Node's, and `causes.json`, since browsers can't follow async work yet, plus two of its own ([browser/suite.js](browser/suite.js)).
+It runs every case except the 61 in `serve.json` that need `endpoint()` and all of
+`panel.json`, which are Node's, and `causes.json`, since browsers can't follow async work yet, plus two of its own ([browser/suite.js](browser/suite.js)).
 
 ## Layout
 
@@ -52,6 +52,7 @@ is Node's, and `causes.json`, since browsers can't follow async work yet, plus t
 | `cases/extensions.json` | Section 11, Graft's own surface: extensions that check installs and receive the audit log |
 | `cases/versions.json` | Section 12, Versions: the version each install records, deprecations, `restore()` after a breaking version, the migration brief |
 | `cases/serve.json` | Section 13, Serving a surface: signing in, the endpoint, each user's own tools, install requests a person answers |
+| `cases/panel.json` | Section 14, Screens: who may ask, from where, and what an answer holds |
 
 ## A case file
 
@@ -95,6 +96,8 @@ warning, not a failure.
 | `devMode` | The host's developer mode: `{ user, actions?, show? }`. It returns a new surface built from the same definition with its own empty stores, as `user` (default `"u"`; `null` returns no user). `show` is returned as is. Each action is `{ does, returns }` (returned as is), `{ does, throws: "msg" }`, or `{ does }` (returns `{ "Input": input }`). `{ "throws": "msg" }` makes devMode itself throw. |
 | `authenticate` | How requests are signed in: `{ tokens: { "<token>": user } }` reads `Authorization: Bearer <token>` (`user` may be `{ user, scopes }`), `{ returns: v }` and `{ throws: "msg" }` do that for every request, and anything else is passed as it is. The surface then has no `devMode` itself: with one in the definition, the runner builds a separate developer-mode surface beside it, as a host's `graft.dev` file does. |
 | `devVersion` | The version of that separate developer mode. Default: the surface's. |
+| `panelUser` | What the panel's `user` does instead of reading the session: `{ returns: v }` or `{ throws: "msg" }`. |
+| `panelLog` | The audit entries the panel's `log` returns, whoever asks. Default: the surface's own. |
 | `extensions` | Graft's own surface's options, as the SDK takes them (`user`, `network`, `secrets`…), except `policy`, which the runner turns into its `canGrant` as above. `fetch` and `now` are left out, so the SDK's defaults (the case's fake network and clock) apply. Other keys are passed as they are, to check that they're refused. |
 
 When the case gives `surfaceError: [words]` instead of steps, building the
@@ -174,6 +177,7 @@ the alias given in `install`.
 | `requests: true, includes?` | What `request_install` handed the host's `save` so far, in the case: a list of `{ slug, source, request, markdown }`. `includes` lists words the Markdown must contain. |
 | `serve: true` | Build the surface's endpoint. Use it with `expect.error` to check that a surface can't be served; the steps below build it themselves. |
 | `http: { method?, as?, headers?, body?, repeat?, times? }` | Send the endpoint one request, without a socket. `method` defaults to `POST`, `as` is a token to send, and `body` is JSON, or a string sent as it is. `repeat: { char, count }` makes a big body. `times` sends that many at once, and the result is their sorted statuses. Otherwise the result is `{ status, headers, body }`. |
+| `panel: { path, method?, as?, headers?, body? }`, `includes?`, `excludes?` | Ask the panel's `path` (`state`, `run` and so on) as its own page does: with `Host: app.example`, `Sec-Fetch-Site: same-origin`, `X-Graft: 1` and a JSON content type. `headers` changes those, and `null` leaves one out. `as` is who the app's session says is signed in. `method` defaults to `POST` with a body, else `GET`. A `body.id` may be a feature's alias or an approval's `#n`. The result is `{ status, headers, body }`. |
 | `tool: name, args?, as?, pad?, includes?, excludes?` | Call a served tool with a signed-in request. `as` is the token, default `"t-ana"`. `pad: n` adds a comment of `n` characters to `args.code`. The result is the tool's result, and `includes` and `excludes` check its text. |
 | `installRequests: user \| true` | List the install requests kept for that user (`true`: everyone's). |
 | `approveInstall: id, as?, user?` | A person approves a request. `as` is the alias the installed feature gets, and `user` the person answering. |

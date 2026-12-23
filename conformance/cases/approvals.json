@@ -76,6 +76,12 @@
                 "input": {
                   "id": "n1"
                 },
+                "run": {
+                  "command": "wipe",
+                  "input": {
+                    "id": "n1"
+                  }
+                },
                 "status": "waiting",
                 "at": "2026-12-09T09:00:00.000Z",
                 "expiresAt": "2026-12-10T09:00:00.000Z"

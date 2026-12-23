@@ -50,7 +50,7 @@ export function shelf(path) {
       delete: (id) => (find(id), void db.prepare("DELETE FROM bookmarks WHERE id = ?").run(id)),
     } };
   };
-  return { db, as, close: () => db.close(), isActive: (user) => user !== "gone", timeZoneOf: () => "Europe/Paris", userForApiKey: (header) => ({ "Bearer sams-key": "sam" })[header] };
+  return { db, as, close: () => db.close(), isActive: (user) => user !== "gone", timeZoneOf: () => "Europe/Paris", userForSession: (request) => request.headers.get("cookie")?.replace("session=", ""), userForApiKey: (header) => ({ "Bearer sams-key": "sam" })[header] };
 }`);
 put("app/sample.js", `
 import { shelf } from "./shelf.js";
@@ -103,25 +103,40 @@ test("its real side works: screens, events, agents, secrets, the audit log and a
   after(() => process.chdir(from));
   process.env.SHELF_DB = join(dir, "shelf.db");
   process.env.GRAFT_SECRET_KEY = "ab".repeat(32);
-  const load = (file) => import(pathToFileURL(join(dir, file)).href);
+  const load = (file) => import(new URL(file, pathToFileURL(`${dir}/`)).href);
   const { db } = await load("app/index.js");
   db.exec(tables);
-  const [{ graft, settled }, screens, agents, { createBookmark }] = await Promise.all(["graft/instance.js", "graft/screens.js", "graft/agents.js", "app/create-bookmark.js"].map(load));
+  let [{ graft, settled }, screens, agents, { createBookmark }] = await Promise.all(["graft/instance.js", "graft/screens.js", "graft/agents.js", "app/create-bookmark.js"].map(load));
 
-  const seen = await screens.inspect(TAGGER);
+  /** The panel, as its page asks it, signed in as `user`. */
+  const page = async (user, path, body) => {
+    const response = await screens.screens(new Request(`https://shelf.example/graft/${path}`, {
+      method: body ? "POST" : "GET",
+      headers: { "x-graft": "1", "sec-fetch-site": "same-origin", "content-type": "application/json", ...(user && { cookie: `session=${user}` }) },
+      ...(body && { body: JSON.stringify(body) }),
+    }));
+    const said = await response.json();
+    if (!response.ok) throw new Error(`${response.status}: ${said.error}`);
+    return said;
+  };
+  const overview = (user) => page(user, "state");
+  await assert.rejects(overview(null), /401/);
+
+  const seen = await page("sam", "inspect", { source: TAGGER });
   assert.deepEqual(seen.asks.map((a) => a.scope), ["bookmarks:read", "bookmarks:write", "bookmarks:write"]);
   const scopes = [...new Set(seen.asks.map((a) => a.scope))];
-  await screens.install("sam", { source: TAGGER, name: seen.name, scopes });
-  const id = await screens.install("sam", { source: TAGGER, name: seen.name, scopes });
-  assert.deepEqual((await screens.overview("sam")).features.map((f) => f.id), [id]);
+  for (const time of [1, 2]) await page("sam", "install", { source: TAGGER, name: seen.name, scopes });
+  const { features } = await overview("sam");
+  assert.deepEqual(features.map((f) => f.name), ["Tagger <b>x</b>"]);
+  const [{ id }] = features;
 
   await createBookmark(db, "sam", { url: "https://example.com", title: " Hi ", tags: [] });
   await assert.rejects(createBookmark(db, "sam", { url: "https://example.com", title: "bad", tags: [] }), /stopped this: No/);
   await settled();
   assert.deepEqual(db.prepare("SELECT title, tags FROM bookmarks").all().map((b) => ({ ...b })), [{ title: "Hi", tags: '["new"]' }]);
-  assert.equal(await screens.runCommand("sam", { id, command: "Count" }), 1);
-  await assert.rejects(screens.runCommand("kim", { id, command: "Count" }), /no such command/);
-  await assert.rejects(screens.install("gone", { source: TAGGER, name: "x", scopes }), /isn't allowed/);
+  assert.equal((await page("sam", "run", { id, command: "Count" })).value, 1);
+  await assert.rejects(page("kim", "run", { id, command: "Count" }), /no such command/);
+  await assert.rejects(page("gone", "install", { source: TAGGER, name: "x", scopes }), /isn't allowed/);
 
   const server = createServer((request, response) => agents.agents(request, response));
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -132,26 +147,30 @@ test("its real side works: screens, events, agents, secrets, the audit log and a
   assert.equal((await agents.agents(ask("x".repeat(2 ** 21)))).status, 413);
   assert.equal((await fetch(ask(cleaner))).status, 200);
   server.close();
-  const [request] = (await screens.overview("sam")).requests;
-  assert.match(request.markdown, /calls bookmarks\.delete \(destructive, asks you first each time\)/);
-  await screens.approveInstall("sam", request);
-  const command = (await screens.overview("sam")).commands.find((c) => c.feature === "Cleaner");
-  const run = () => screens.runCommand("sam", { ...command, input: { id: "1" } });
+  const [request] = (await overview("sam")).requests;
+  assert.deepEqual(request.asks.map((a) => [a.effect, a.approval]), [["destructive", true]]);
+  await page("sam", "approveInstall", request);
+  const command = (await overview("sam")).commands.find((c) => c.feature === "Cleaner");
+  const run = () => page("sam", "run", { ...command, input: { id: "1" } });
   await assert.rejects(run(), /waiting for approval/);
-  await screens.approve("sam", (await screens.overview("sam")).approvals[0]);
+  await page("sam", "approve", (await overview("sam")).approvals[0]);
   await run();
   assert.equal(db.prepare("SELECT count(*) AS n FROM bookmarks").get().n, 0);
 
-  await screens.setSecret("sam", { name: "github", value: "made-up-value" });
-  assert.equal((await screens.overview("sam")).secrets[0].stored, true);
+  await page("sam", "setSecret", { name: "github", value: "made-up-value" });
+  assert.equal((await overview("sam")).secrets[0].stored, true);
   assert.doesNotMatch(db.prepare("SELECT value FROM graft_secrets").get().value, /made-up/);
   assert.ok(db.prepare("SELECT count(*) AS n FROM graft_audit WHERE user_id = 'sam'").get().n >= 4);
 
+  assert.equal((await overview("sam")).log[0].capability, "bookmarks.delete");
+  await assert.rejects(page("sam", "nope", {}), /404/);
+
   (await graft()).close();
   globalThis.appGraft = undefined;
-  assert.deepEqual((await screens.overview("sam")).features.map((f) => f.name), ["Tagger <b>x</b>", "Cleaner"]);
-  for (const f of (await screens.overview("sam")).features) await screens.uninstall("sam", f);
-  assert.deepEqual((await screens.overview("sam")).commands, []);
+  screens = await load("graft/screens.js?restarted");
+  assert.deepEqual((await overview("sam")).features.map((f) => f.name), ["Tagger <b>x</b>", "Cleaner"]);
+  for (const f of (await overview("sam")).features) await page("sam", "uninstall", f);
+  assert.deepEqual((await overview("sam")).commands, []);
   (await graft()).close();
   db.close();
 });

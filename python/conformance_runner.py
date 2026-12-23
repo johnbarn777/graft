@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -145,6 +146,11 @@ def _camel(key: str) -> str:
     """feature_hash -> featureHash: audit entries in Python style, compared as the cases spell them."""
     head, *rest = key.split("_")
     return head + "".join(w[:1].upper() + w[1:] for w in rest)
+
+
+def _snake(key: str) -> str:
+    """featureHash -> feature_hash."""
+    return re.sub("[A-Z]", lambda m: "_" + m[0].lower(), key)
 
 
 # ── matching ──────────────────────────────────────────────────────────────
@@ -496,6 +502,29 @@ async def run_case(c, make_surface=graft.surface):
         r = await served()(h.get("method", "POST"), headers, text)
         return {"status": r.status, "headers": dict(r.headers), "body": json.loads(r.body) if r.body else None}
 
+    async def ask_panel(step):
+        """One request to the panel, as its own page sends it unless `headers` says otherwise (None leaves one out), as
+        {status, headers, body}. `as` is who the app's session says it is, and features and approvals go by the case's
+        names."""
+        def user(headers):
+            how = d.get("panelUser", {})
+            if "throws" in how:
+                raise Exception(how["throws"])
+            return how["returns"] if "returns" in how else headers.get("session")
+
+        panel = importlib.import_module(package + "._panel").panel
+        entries = {"log": lambda who: [{_snake(k): v for k, v in e.items()} for e in d["panelLog"]]} if "panelLog" in d else {}
+        body = step.get("body")
+        if isinstance(body, dict):
+            body = json.dumps({**body, **({"id": ids.get(body["id"], approval_id(body["id"]))} if "id" in body else {})})
+        sent = {"host": "app.example", "sec-fetch-site": "same-origin", "x-graft": "1", "content-type": "application/json",
+                **({"session": step["as"]} if "as" in step else {}), **step.get("headers", {})}
+        r = await panel(s, user=user, **entries)(
+            step.get("method", "GET" if body is None else "POST"), f"/graft/{step['path']}",
+            {k: v for k, v in sent.items() if v is not None}, body or "")
+        return {"status": r.status, "headers": dict(r.headers),
+                "body": json.loads(r.body) if r.headers["content-type"] == "application/json" else None}
+
     async def call_tool(step):
         """Call a served tool, for its structured result, or its text."""
         args = step.get("args", {})
@@ -728,6 +757,12 @@ async def run_case(c, make_surface=graft.surface):
                 async def serve():
                     served()
                 problem = check_outcome(expect, await attempt(serve))
+            elif kind == "panel":
+                outcome = await attempt(lambda: ask_panel(step["panel"]))
+                value = outcome.get("value")
+                text = json.dumps([value["headers"], value["body"]], ensure_ascii=False) if value else ""
+                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text) or \
+                    extra_text(step.get("excludes"), text)
             elif kind == "http":
                 async def sent():
                     h = step["http"]

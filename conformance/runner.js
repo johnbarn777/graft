@@ -139,7 +139,7 @@ const attempt = async (fn) => {
  * Run one case against a host SDK's modules: `surface`, and what the case needs of `devmode`, `mcp`, `versions`
  * and `serving` (src/devmode.js and so on). Returns { ok, reason? }.
  */
-export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
+export async function runCase(c, { surface, devmode, mcp, versions, serving, panel }) {
   const shared = { log: [] };
   /** The host's store, which a storeFails step can break. */
   const failing = (key) => {
@@ -319,6 +319,25 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
     const text = repeat ? repeat.char.repeat(repeat.count) : typeof body === "string" ? body : mcpLine(body);
     const r = await served()({ method, headers: { "Content-Type": "application/json", ...(as && { Authorization: `Bearer ${as}` }), ...headers }, body: text });
     return { ...r, body: r.body ? JSON.parse(r.body) : null };
+  };
+  /**
+   * One request to the panel, as its own page sends it unless `headers` says otherwise (null leaves one out), as
+   * `{ status, headers, body }`. `as` is who the app's session says it is, and features and approvals go by the case's names.
+   */
+  const askPanel = async ({ path, method, as, headers = {}, body }) => {
+    const mounted = panel(s, { user: (request) => shared.signIn(request.headers.session), ...(def.panelLog && { log: () => def.panelLog }) });
+    const id = body?.id === undefined ? {} : { id: ids[body.id] ?? approvalId(body.id) };
+    const sent = { host: "app.example", "sec-fetch-site": "same-origin", "x-graft": "1", "content-type": "application/json", ...(as && { session: as }), ...headers };
+    const r = await mounted({
+      method: method ?? (body === undefined ? "GET" : "POST"), url: `/graft/${path}`, headers: Object.fromEntries(Object.entries(sent).filter(([, v]) => v !== null)),
+      body: body === undefined ? "" : typeof body === "string" ? body : JSON.stringify({ ...body, ...id }),
+    });
+    return { ...r, body: r.headers["content-type"] === "application/json" ? JSON.parse(r.body) : null };
+  };
+  shared.signIn = (session) => {
+    const { throws, returns } = def.panelUser ?? {};
+    if (throws) throw new Error(throws);
+    return returns ?? session;
   };
   /** Call a served tool, for its structured result, or its text. */
   const callTool = async (step) => {
@@ -524,6 +543,12 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
         case "serve":
           problem = checkOutcome(step.expect, await attempt(async () => void served()));
           break;
+        case "panel": {
+          const outcome = await attempt(() => askPanel(step.panel));
+          const text = JSON.stringify([outcome.value?.headers, outcome.value?.body]);
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, text) ?? extraText(step.excludes, text);
+          break;
+        }
         case "http": {
           const outcome = await attempt(async () => {
             if (!step.http.times) return http(step.http);

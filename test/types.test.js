@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { surface, endpoint, serve } from "../src/index.js";
+import { surface, endpoint, panel, serve } from "../src/index.js";
 import { requestOf } from "../src/mcp.js";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -99,6 +99,7 @@ test("the types match what the code takes and returns", async () => {
   const served = { authenticate: () => null, name: "x" };
   const respond = optionsOf((o) => endpoint(surface(served), o), { dev: s });
   keys("G.EndpointOptions", [...respond, "onRequest"]);
+  keys("G.PanelOptions", optionsOf((o) => panel(s, o), { user: () => "ana" }));
   await assert.rejects(serve(surface(served), { port: 0 }), /developer mode/);
 
   value("G.Contract", s.contract);
