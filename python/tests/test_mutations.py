@@ -24,10 +24,12 @@ PACKAGE = HERE.parent / "graft"
 sys.path[:0] = [str(HERE.parent), str(HERE)]
 
 import conformance_runner  # noqa: E402
-from test_isolation import runs_after_a_loop_ended  # noqa: E402
+from test_isolation import loads_while_the_engine_starts_slowly, runs_after_a_loop_ended  # noqa: E402
 
 # (what breaks, case file, [(module, old text, new text), ...])
 MUTATIONS = [
+    ("starting the engine uses up the first feature's time", loads_while_the_engine_starts_slowly,
+     [("_cell.py", 'job["until"] + time.monotonic() - began', 'job["until"]')]),
     ("a feature waits for good for a task that its event loop's end cancelled", runs_after_a_loop_ended,
      [("_sandbox.py", "return self._driver is not None and not self._driver.done()", "return self._driver is not None"),
       ("_sandbox.py", "busy = self._lock.locked() or self._driving()", "busy = self._lock.locked()"),

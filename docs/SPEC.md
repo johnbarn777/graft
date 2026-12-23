@@ -230,8 +230,8 @@ A Graft-compatible host MUST guarantee:
    NOT keep another's from running. The limits MUST hold inside the engine's
    own code too, such as a search in a long string, which never asks whether
    it should stop. Stopping one feature MUST NOT cost another its run or what
-   it holds in memory. Time a feature waits for others to run isn't counted
-   as its own. What crosses at once is bounded: a call's input, a run's result
+   it holds in memory. Time a feature waits for others to run, or for
+   the host to start its engine, isn't counted as its own. What crosses at once is bounded: a call's input, a run's result
    or a feature's declarations over 2 MB as JSON MUST fail with an error that
    says so, without stopping the feature. A run's refused calls past the call
    limit MAY go unaudited after the first 1000. A host with one user, like a

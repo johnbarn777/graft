@@ -65,7 +65,8 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset)
 
 
-def _compiled() -> wasmtime.Module:
+def compiled() -> wasmtime.Module:
+    """The engine, compiled the first time a process asks. That takes 0.1 s, or several times more on a slow machine."""
     global _module
     with _compiling:
         if _module is None:
@@ -131,7 +132,7 @@ class QuickJS:
         self.max_bytes = (BASE_PAGES + math.ceil(memory_mb * 16)) * 65536
         self.memory = wasmtime.Memory(self.store, wasmtime.MemoryType(wasmtime.Limits(BASE_PAGES, self.max_bytes // 65536)))
         imports = self._imports()
-        module = _compiled()
+        module = compiled()
         by_name = {imp.name: imports[imp.name] for imp in module.imports}
         self.instance = wasmtime.Instance(self.store, module, [by_name[imp.name] for imp in module.imports])
         ex = self.instance.exports(self.store)

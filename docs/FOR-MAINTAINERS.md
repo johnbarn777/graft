@@ -1,6 +1,6 @@
 # Graft, for maintainers
 
-*Release candidate `v0.3.0-rc.1`, 23 December 2026. Apache-2.0. Not published yet.*
+*Release candidate `v0.3.0-rc.2`, 23 December 2026. Apache-2.0. Not published yet.*
 
 **Graft lets your users add their own features to your app, usually written by
 their coding agent, without a fork or a pull request to you.** You decide what
@@ -51,16 +51,30 @@ We'd like your answer before building the second.
 | What they react to | Anything you announce | Only what your webhooks send |
 | Stop or change something before it's saved | Yes | No |
 | Stopping a feature that sets itself off | Built in | Harder: a webhook doesn't say which feature caused it |
-| Extra to run | Nothing | One more program, which holds a key for each user |
+| Extra to run | Nothing | One more program, on the same server as your app |
+| Acting for a user | Inside your app, no keys | Needs a permission from each user (below) |
 
 Karakeep, from reading its code: its API already covers all 12 actions we opened
 by hand, its keys already have scopes, and its webhooks cover 5 of our 11
 events. That should be enough for the reminders feature. We haven't tried it.
 
+**No keys would ever come to us.** There is no Graft company server: whoever runs
+your app would run B too. But a reminder has to arrive while the user is away, so
+B needs some standing permission to act for them. It could be:
+
+- **a limited key the user makes** in your app, for only what they choose, and can
+  cancel there at any time. Features never see it. It's stored on that server, so
+  someone who broke in could use it, as with any tool that uses your API; or
+- **short-lived passes your app hands out**, so no lasting key is stored. Safer,
+  but it's code you'd write and maintain.
+
+If neither feels right, A needs no keys at all.
+
 **Three questions for you:**
 
 1. Would you take A, B, or neither?
-2. For B, would you mind Graft holding your users' API keys?
+2. For B, which permission would you accept: a limited key, short-lived passes, or
+   neither?
 3. What would your users miss most if features only had your API and webhooks?
 
 ## Known limits
@@ -68,9 +82,8 @@ events. That should be enough for the reminders feature. We haven't tried it.
 - **Nobody uses it in production.** It was largely built and reviewed by AI agents;
   no outside security firm has audited it.
 - **Tested on macOS and in Linux containers** (Debian 12, Node 22, Python 3.12).
-  On ARM everything passes. On Intel we could only test under emulation, where
-  three tests with tight time limits fail because start-up is slow. Not tried: a
-  real Intel server, Alpine, Windows, serverless and edge hosts, Bun, Deno, and
+  The test suites pass on ARM, and on Intel under emulation. Not tried: a real
+  Intel server, Alpine, Windows, serverless and edge hosts, Bun, Deno, and
   Postgres or Redis on real servers.
 - **In Karakeep, not tried:** its Docker image, AI tagging, RSS, imports and rate
   limits.

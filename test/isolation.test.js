@@ -307,7 +307,8 @@ test("isolation: when one more thread can't start, what waits has its turn on th
     process.on("worker", () => tries++);
     const s = surface({ name: "App", limits: { ms: 500 } });
     const code = "let n = 0; export const commands = { n: () => ++n, spin: () => { while (true) {} } };";
-    const [bad, ...good] = await Promise.all(["eve", "ann", "bob"].map((user) => s.install(code, { user })));
+    // One after another, so that they share a thread however slowly the first one starts.
+    const [bad, ...good] = [await s.install(code, { user: "eve" }), await s.install(code, { user: "ann" }), await s.install(code, { user: "bob" })];
     for (const f of good) await f.run("n");
     renameSync("src/worker.js", "src/away.js");
     tries = 0;

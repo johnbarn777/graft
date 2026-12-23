@@ -13,7 +13,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from ._quickjs import EVAL_GLOBAL, EVAL_MODULE, PENDING, REJECTED, QuickJS
+from ._quickjs import EVAL_GLOBAL, EVAL_MODULE, PENDING, REJECTED, QuickJS, compiled
 
 PRELUDE = """
 const __graft_capabilities = JSON.parse(__graft_capability_names);
@@ -125,6 +125,10 @@ class Cell:
     # ── jobs ────────────────────────────────────────────────────────────────
 
     def _boot(self, job, out):
+        # Getting the engine ready isn't the feature's work, so it doesn't use up its time.
+        began = time.monotonic()
+        compiled()
+        job["until"] = out.until = job["until"] + time.monotonic() - began
         vm = self._vm = QuickJS(on_call=self._called, interrupt=self._interrupt, memory_mb=job["memory_mb"],
                                 stop_after=self._time_left())
         vm.set_max_stack_size(1024 * 1024)

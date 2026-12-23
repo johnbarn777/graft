@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -92,6 +93,34 @@ def runs_after_a_loop_ended(surface) -> list[str]:
                 wrong.append(f"after {turns} turns: {got}")
         except Exception as error:
             wrong.append(f"after {turns} turns: {error!r}")
+    return wrong
+
+
+def loads_while_the_engine_starts_slowly(surface) -> list[str]:
+    """What goes wrong when a process's first feature loads on a machine that takes longer to compile the engine than a
+    feature may run."""
+    quickjs = sys.modules[surface.__module__.rpartition(".")[0] + "._quickjs"]
+    module = quickjs.compiled()
+
+    def slowly(*_):
+        time.sleep(0.8)
+        return module
+
+    async def first(code):
+        quickjs._module = None
+        start = time.perf_counter()
+        try:
+            f = await surface(name="App", limits={"ms": 300}).install(code, user="u")
+            return await f.run("ok"), time.perf_counter() - start
+        except Exception as error:
+            return str(error), time.perf_counter() - start
+
+    with mock.patch.object(quickjs.wasmtime.Module, "from_file", slowly):
+        got, _ = asyncio.run(first("export const commands = { ok: () => 1 };"))
+        stopped, took = asyncio.run(first("while (true) {}"))
+    wrong = [] if got == 1 else [f"it didn't load: {got}"]
+    if "too much CPU time" not in str(stopped) or not 1 < took < 2:
+        wrong.append(f"a loop ended after {took:.1f} s: {stopped}")
     return wrong
 
 
@@ -400,6 +429,11 @@ class Gone(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(Exception, "CPU time"):
             await loop
         self.assertEqual(await bob.run("ok"), "ok")
+
+
+class SlowStart(unittest.TestCase):
+    def test_compiling_the_engine_isnt_the_first_features_time(self):
+        self.assertEqual(loads_while_the_engine_starts_slowly(graft.surface), [])
 
 
 class Processes(unittest.TestCase):
