@@ -998,7 +998,11 @@ measured how easy. Everything so far was proven with us as the host.
        code its test runs, and the stores and encryption are the host's.
 3. **10c. Karakeep, opened by a fresh agent** in a local clone, with only the
    package and the guide. Record time, lines, files touched and friction. A
-   second fresh agent then builds one of its real requests.
+   second fresh agent then builds one of its real requests. **Done
+   (2026-12-22):** 18 minutes to open it, and reminders (#705) built through its
+   endpoint in 5, both run in the app.
+   [Results, and what to fix](../examples/karakeep/README.md), the first being
+   that a looping feature blocks the process.
 4. **10d. Ready-made screens (done 2026-12-22, but not tried in another app).**
    `panel(surface, { user, log, mcp })` is one handler to mount at one path, and
    `<graft-panel src="/graft">` one custom element: no framework, no build step,
@@ -1020,8 +1024,8 @@ measured how easy. Everything so far was proven with us as the host.
      server to mount it on; a feature stopped 3 times isn't marked; checked in
      Chromium only, and with no screen reader.
 
-The surface generator waits: build it only if 10c shows that writing the
-surface is slow.
+The surface generator isn't needed: in 10c, writing the surface was quick, and
+the plumbing and screens were what cost.
 
 **Done when:**
 - both agents succeed without reading Graft's source;

@@ -11,21 +11,23 @@ the surface, and building the install, grant and command screens.
 
 ## What adopting Graft takes today
 
-Read on 2026-12-21 from each app's source, at the commits below. **Nothing was
-wired in or run**, so where Graft plugs in is traced, and the effort is a
-judgment. Line counts are of comparable code already in each app.
+Read on 2026-12-21 from each app's source, at the commits below. Karakeep has
+since been opened and run ([results](../examples/karakeep/README.md)), and its
+column corrected. **The others weren't wired in or run**: where Graft plugs in
+is traced, and the effort is a judgment. Line counts are of comparable code
+already in each app.
 
 | | Actual (`5e4727c`) | Karakeep (`9283ea4`) | Ghostfolio (`f954fab`) | Linkwarden (`9c83eff`) |
 | --- | --- | --- | --- | --- |
 | Where the core runs | The browser, in a worker; also Electron and Node | A web process and a workers process | One Node process (NestJS) | A web process and a worker process |
 | Ready-made list of operations | Yes: about 79 `api/*` handlers | **Best:** 19 tRPC routers, about 149 procedures, with zod inputs | Services that take a `userId`; 9 MCP tools, already described | About 48 controller files taking a `userId`, returning `{ response, status }` |
 | Scopes to reuse | None | **Yes:** API keys already have `tags:read`-style scopes | About 70 permissions | None |
-| Acting as a user | One person per budget | **Ready:** the workers already build a caller for any user | `userId` argument | `userId` argument, a number |
-| Events | None ready; one function to add them to | **Ready:** rule-engine events go through one function and one queue | `portfolio.changed`, which says only whose | None |
-| Before hook | **One place** covers bank sync and file import: `reconcileTransactions` | Not traced | Not traced | Not traced |
+| Acting as a user | One person per budget | **Nearly ready:** the workers already build a caller for any user, but it holds every scope, so the surface has to narrow it | `userId` argument | `userId` argument, a number |
+| Events | None ready; one function to add them to | **Partly:** bookmark events go through the webhooks, list events through the rule engine. Highlights, tag changes and rule actions needed a line each | `portfolio.changed`, which says only whose | None |
+| Before hook | **One place** covers bank sync and file import: `reconcileTransactions` | Done for new bookmarks | Not traced | Not traced |
 | Where commands show | Command bar with sections | Search box and settings pages | None | None |
-| Main blocker | Installs that follow the budget between devices (Graft in a browser: done) | None left in Graft's core (two processes: done) | Little demand | No events (two processes: done) |
-| **Effort, relative** | Medium | **Low** on the server | Low to medium | Medium to high |
+| Main blocker | Installs that follow the budget between devices (Graft in a browser: done) | A looping feature blocks the web process for everyone | Little demand | No events (two processes: done) |
+| **Effort, relative** | Medium | **Measured:** 18 minutes for an agent, 1,147 lines of surface and plumbing, 642 of screens | Low to medium | Medium to high |
 
 **The surface isn't the big cost. The screens are.** Every host has to build
 screens for install requests, grants, commands, approvals and the log, and
@@ -44,7 +46,7 @@ Each was checked against commit b43a1f3 unless it says otherwise.
 | ~~No TypeScript types~~ **Fixed 2026-12-22** (phase 10b) | All four are TypeScript | Before: `import` failed under `strict` (TS7016), as Karakeep and Linkwarden are set, and the others got no help from the editor |
 | ~~No screens~~ **Fixed 2026-12-22** (phase 10d): `panel()` and `<graft-panel>` | All four | A host now writes one mount and one tag. Not yet tried in any of the four apps |
 | ~~Input shapes are written twice~~ **Fixed 2026-12-22** (phase 10b): `input` takes a zod schema or JSON Schema | Karakeep, Ghostfolio, Linkwarden | All three have zod 4 schemas, and Graft took only its own flat shapes. Karakeep's schemas for creating and updating a bookmark now open as they are. The one for listing them doesn't: its `cursor.createdAt` is a bare `z.date()`, which JSON can't carry, and the error says to use `z.coerce.date()` |
-| ~~No host guide~~ **Fixed 2026-12-22** (phase 10b): [HOST.md](../HOST.md), in the package | All four | Before: feature authors got GRAFT.md, and hosts a README. Not yet tried by a fresh agent: that is phase 10c |
+| ~~No host guide~~ **Fixed 2026-12-22** (phase 10b): [HOST.md](../HOST.md), in the package | All four | Before: feature authors got GRAFT.md, and hosts a README. A fresh agent opened Karakeep with it (phase 10c) |
 | **Not proven in Actual's own worker** | Actual | Graft's core now runs in a browser worker (phase 10a), but not yet inside Actual. Actual's content policy already allows WebAssembly (`'unsafe-eval'`) |
 | **One person, several devices** | Actual | Each device is a host. Installs would need to travel with the budget, and a scheduled event would fire on each device |
 
@@ -53,8 +55,7 @@ about 60 MB, on one Mac.
 
 ### What this says about order
 
-- **Karakeep is the best second host,** ahead of Ghostfolio. It needs the least
-  code, and its most-wanted requests look like features: reminders
+- **Karakeep was the right second host,** ahead of Ghostfolio, and its most-wanted requests look like features: reminders
   ([#705](https://github.com/karakeep-app/karakeep/issues/705), 18 votes,
   approved but unbuilt) and archive.org as a middle-man
   ([#1652](https://github.com/karakeep-app/karakeep/issues/1652), 17).
