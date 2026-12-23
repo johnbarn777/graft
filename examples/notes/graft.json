@@ -35,6 +35,16 @@
       "approval": false
     },
     {
+      "name": "notes.delete",
+      "does": "Delete a note for good.",
+      "scope": "notes:write",
+      "input": {
+        "id": "string"
+      },
+      "effect": "destructive",
+      "approval": true
+    },
+    {
       "name": "ai.summarize",
       "does": "Summarize text in one line using Notes' own model.",
       "scope": "ai",

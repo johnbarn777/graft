@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; --page: #fff; --ink: #1c2024; }
+@media (prefers-color-scheme: dark) { :root { --page: #15171a; --ink: #e8eaed; } }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 46rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
+h1 { font-size: 1.6rem; margin: 0 0 1rem; }
+#notes { margin: 0 0 2.5rem; padding: 0; list-style: none; }
+#notes li { padding: .5rem 0; }
+#notes strong { display: block; }

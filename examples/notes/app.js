@@ -2,7 +2,7 @@
 // "proprietary" summarizer. Everything above the surface stays private.
 import { surface } from "../../src/index.js";
 
-const sampleNotes = () => new Map([
+export const sampleNotes = () => new Map([
   ["ana", [
     { id: "n1", title: "Launch plan", body: "TODO book venue. Ship the beta on Friday. TODO email press." },
     { id: "n2", title: "Groceries", body: "Eggs, rice, coffee." },
@@ -17,7 +17,7 @@ function proprietarySummarize(text) {
   return first.length > 80 ? first.slice(0, 77) + "..." : first;
 }
 
-const notesSurface = (db) => surface({
+export const notesSurface = (db, options = {}) => surface({
   name: "Notes",
   about: "A simple notes app. Each user has their own notes, each with an id, a title and a body.",
   version: "1.0.0",
@@ -49,6 +49,18 @@ const notesSurface = (db) => surface({
         return Object.assign(note, change);
       },
     },
+    "notes.delete": {
+      does: "Delete a note for good.",
+      scope: "notes:write",
+      effect: "destructive",
+      input: { id: "string" },
+      run: ({ id }, { user }) => {
+        const mine = db.get(user) ?? [];
+        const at = mine.findIndex((n) => n.id === id);
+        if (at < 0) throw new Error(`No note "${id}"`);
+        mine.splice(at, 1);
+      },
+    },
     "ai.summarize": {
       does: "Summarize text in one line using Notes' own model.",
       scope: "ai",
@@ -69,6 +81,7 @@ const notesSurface = (db) => surface({
     const sample = sampleNotes();
     return { surface: notesSurface(sample), user: "ana", show: () => ({ "Ana's notes": sample.get("ana") }) };
   },
+  ...options,
 });
 
 export const notes = notesSurface(sampleNotes());

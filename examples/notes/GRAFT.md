@@ -57,9 +57,12 @@ export const on = {
 | `graft.notes.list` | List the user's notes. | — | `notes:read` |
 | `graft.notes.get` | Get one note by id. | `{ id: string }` | `notes:read` |
 | `graft.notes.update` | Change a note's title and/or body. Returns the updated note. | `{ id: string, title?: string, body?: string }` | `notes:write` |
+| `graft.notes.delete` | Delete a note for good. **Needs the user's approval each time.** | `{ id: string }` | `notes:write` |
 | `graft.ai.summarize` | Summarize text in one line using Notes' own model. | `{ text: string }` | `ai` |
 
 Input types: `string`, `number`, `boolean`, `object`, `array`, `any`. A `?` marks an optional field. Unknown fields are rejected.
+
+**Approval:** `graft.notes.delete` needs the user's yes for each call. A call doesn't wait for it: the first one throws an error containing "waiting for approval", and nothing happens. The user is shown the call and its input. Let that error end your command, so the user sees it; if you catch it to undo an earlier step, throw it again. Once they approve, the same call with exactly the same input goes through, once: run the same command with the same input again. A call from an event handler asks too, but the handler isn't run again, so its yes is used only when a command makes the same call. If they say no, the call throws an error containing "said no": don't make that call again.
 
 ## Built-ins
 
@@ -90,6 +93,7 @@ Notes has a developer mode: `graft try` installs your feature on a fresh copy of
 - `--run "Command" ['{...}']` runs another command. Steps run in the order given, all on the same sample data, so one run can set up, act and check.
 - `--call notes.list ['{...}']` calls one of Notes's capabilities as the sample user would in Notes itself, with no grant or approval. Use it to look at the sample data, or set it up, before and after your feature's steps. Your feature still lists every capability it calls in `needs`.
 - `--emit <event> ['{...}']` sends one of Notes's events.
+- `--approve` says yes, as the user would, to calls waiting for approval, then runs the command again with the same input; `--deny` says no.
 
 The output shows each step's result, the sample data after the run, your feature's log and every call it made, and ends with `OK` or `FAILED`. The exit code is 1 if anything failed, even a step whose error you meant to test: read the error to check it. Every run starts fresh, so ids differ between runs: pass names, not ids, from one run to the next. The sample user grants every scope (`"*"`), which never includes network domains or secrets: add them, as in `--grant "*,net:<domain>,secret:<name>"`. `--json` prints the same report as JSON, and `--give-back "why"` prints your feature as a proposal for Notes's maintainers. Run `graft` as `npx graft` in a Node app and `python -m graft` in a Python one, in the folder with Notes's `graft.dev.js` or `graft.dev.py`.
 
