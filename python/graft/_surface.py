@@ -383,6 +383,7 @@ class Surface:
         there is none."""
         key = to_json([feature.id, capability, json.dumps(value, sort_keys=True, ensure_ascii=False,
                                                           separators=(",", ":"))])
+        run = command if command and len(to_json(command)) <= RUN_KEEP else None
         found = None
         made = False
         explanation = not_asked = object()
@@ -394,7 +395,12 @@ class Surface:
             if found and found["status"] == "approved":
                 return {**all, "approvals": [a for a in all["approvals"] if a is not found]}
             if found:
-                return None
+                if found["status"] != "waiting" or not command or found["run"] == run:
+                    return None
+                # Another run asks the same: after a yes, the one tried last is the one to offer again.
+                asked, was = {**found, "run": run}, found
+                found = asked
+                return {**all, "approvals": [asked if a is was else a for a in all["approvals"]]}
             waiting = sum(1 for a in all["approvals"] if a["user"] == feature.user and a["status"] == "waiting")
             if waiting >= APPROVALS_WAITING:
                 raise Refusal(f'"{capability}" needs the user\'s approval, and {APPROVALS_WAITING} calls are already '
@@ -406,7 +412,7 @@ class Surface:
                 "id": f"a{all['next']}", "user": feature.user, "feature": feature.name, "feature_id": feature.id,
                 "feature_hash": feature.hash, "capability": capability, "does": cap["does"],
                 "label": cap.get("label") or cap["does"], "input": value, "explanation": explanation,
-                "run": command if command and len(to_json(command)) <= RUN_KEEP else None,
+                "run": run,
                 "status": "waiting", "at": iso_utc(now), "expires_at": iso_utc(now + timedelta(hours=APPROVAL_HOURS)),
                 "_key": key, "_expires": (now + timedelta(hours=APPROVAL_HOURS)).timestamp(),
             }

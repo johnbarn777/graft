@@ -459,7 +459,8 @@ frontend's own bundle instead of the script:
 - An app that signs in with a header, not a cookie, sets the element's `fetch`:
   `el.fetch = (url, init) => fetch(url, { ...init, headers: { ...init.headers, authorization } })`.
 - A strict Content-Security-Policy needs only `script-src 'self'` and
-  `connect-src 'self'`.
+  `connect-src 'self'`. Send `frame-ancestors 'self'` with the page that holds
+  the panel: only that page can stop another site from framing it.
 - `show="commands"` picks sections, to put some on another page: `waiting`,
   `features`, `commands`, `install`, `keys`, `activity`.
 - It takes the page's font and colors. For more, set `--graft-accent`,

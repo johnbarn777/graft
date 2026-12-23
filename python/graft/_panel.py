@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 
 from ._builtins import maybe_await
 from ._request import plain
-from ._serve import BODY_MAX, SIGN_IN_SECONDS, Response, _asgi
+from ._serve import BODY_MAX, SIGN_IN_SECONDS, HungUp, Response, _asgi, _body_of
 from ._surface import GraftError, HostError, Surface
 from ._versions import tried_line
 
@@ -137,11 +137,12 @@ def panel(surface: Surface, *, user, log=None, mcp: str | None = None):
 
         def approval(a):
             text, run = _pretty(a["input"]), a.get("run")
-            again = run and any(c["id"] == a["feature_id"] and c["command"] == run["command"] for c in commands)
+            whole = _pretty(run["input"]) if run else ""
+            again = run and len(whole) <= INPUT and any(c["id"] == a["feature_id"] and c["command"] == run["command"] for c in commands)
             return {"id": a["id"], "featureId": a["feature_id"], "feature": _line(a["feature"]), "capability": a["capability"],
                     "label": a["label"], "explanation": _line(a["explanation"], 301), "status": a["status"], "at": a["at"], "expiresAt": a["expires_at"],
                     "input": text if len(text) <= INPUT else None, "size": len(text),
-                    "run": {**run, "name": _line(run["command"])} if again else None}
+                    "run": {**run, "name": _line(run["command"]), "text": whole} if again else None}
 
         return {
             "app": s.name,
@@ -173,6 +174,7 @@ def panel(surface: Surface, *, user, log=None, mcp: str | None = None):
         await s.uninstall(str(given.get("id")), user=who)
 
     async def inspect(who, given):
+        await s.sync(who)
         found = await s.inspect(given.get("source"))
         used = uses(found["events"], found["asks"])
         if used.pop("tooMany"):
@@ -280,7 +282,7 @@ def panel(surface: Surface, *, user, log=None, mcp: str | None = None):
                 return answer(200, await state(who))
             if not re.match(r"application/json\s*(;|$)", headers.get("content-type", ""), re.I):
                 return refuse(415, "Send Content-Type: application/json")
-            raw = await maybe_await(body(BODY_MAX)) if callable(body) else body
+            raw = await _body_of(body)
             raw = raw.encode("utf-8", "surrogatepass") if isinstance(raw, str) else raw
             if raw is None or len(raw) > BODY_MAX:
                 return refuse(413, f"Send up to {BODY_MAX:,} bytes")
@@ -291,7 +293,7 @@ def panel(surface: Surface, *, user, log=None, mcp: str | None = None):
             if not isinstance(value, dict):
                 return refuse(400, "Send a JSON object")
             return answer(200, await finished(act(who, value)) or {})
-        except ConnectionError:
+        except HungUp:
             raise
         except Exception as error:
             if act and isinstance(error, GraftError) and not isinstance(error, HostError):

@@ -28,6 +28,8 @@ await agents({
 
 const files = { "/": ["page.html", "text/html"], "/page.css": ["page.css", "text/css"], "/page.js": ["page.js", "text/javascript"] };
 const server = createServer(async (request, response) => {
+  // Everyone here is Ana, so another site must not get in by pointing its own name at this address (DNS rebinding).
+  if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(request.headers.host ?? "")) return response.writeHead(403).end("Open this on localhost");
   const path = request.url.split("?")[0];
   if (path.startsWith("/graft/")) return screens(request, response);
   if (path === "/mcp") return agents(request, response);

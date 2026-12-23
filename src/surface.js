@@ -341,6 +341,7 @@ class Surface {
   /** Use an approval for this exact call, or ask for one. Returns once there is a yes, used up; throws while there is none. */
   async #approval(feature, capability, cap, input, checked, entry, command) {
     const key = JSON.stringify([feature.id, capability, canonical(input)]);
+    const run = command && JSON.stringify(command).length <= RUN_KEEP ? command : null;
     let found;
     let made;
     let explanation;
@@ -348,7 +349,14 @@ class Surface {
       made = false;
       found = all.approvals.find((a) => a.key === key);
       if (found?.status === "approved") return { ...all, approvals: all.approvals.filter((a) => a !== found) };
-      if (found) return undefined;
+      if (found) {
+        if (found.status !== "waiting" || !command || JSON.stringify(run) === JSON.stringify(found.run)) return undefined;
+        // Another run asks the same: after a yes, the one tried last is the one to offer again.
+        const asked = { ...found, run };
+        const approvals = all.approvals.map((a) => (a === found ? asked : a));
+        found = asked;
+        return { ...all, approvals };
+      }
       if (all.approvals.filter((a) => a.user === feature.user && a.status === "waiting").length >= APPROVALS_WAITING) {
         throw new Refusal(`"${capability}" needs the user's approval, and ${APPROVALS_WAITING} calls are already waiting for it. Ask them to approve or deny those first`);
       }
@@ -356,7 +364,7 @@ class Surface {
       const now = this.now();
       found = {
         id: `a${all.next}`, user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability, does: cap.does, label: cap.label ?? cap.does,
-        input, explanation, run: command && JSON.stringify(command).length <= RUN_KEEP ? command : null, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
+        input, explanation, run, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
       };
       made = true;
       return { next: all.next + 1, approvals: [...all.approvals, found] };

@@ -26,6 +26,14 @@ import conformance_runner  # noqa: E402
 
 # (what breaks, case file, [(module, old text, new text), ...])
 MUTATIONS = [
+    ("a yes offers the first command that asked, not the last", "panel",
+     [("_surface.py", 'if found["status"] != "waiting" or not command or found["run"] == run:', "if True:")]),
+    ("an event takes away the command to run again", "panel",
+     [("_surface.py", 'found["status"] != "waiting" or not command or found', 'found["status"] != "waiting" or found')]),
+    ("the panel offers a command with input it can't show", "panel",
+     [("_panel.py", "again = run and len(whole) <= INPUT and any(", "again = run and any(")]),
+    ("the panel misses what another process installed", "panel",
+     [("_panel.py", '        await s.sync(who)\n        found = await s.inspect', "        found = await s.inspect")]),
     ("an explanation is asked for another user", "approvals",
      [("_surface.py", "explanation = await _explained(cap, checked, who)",
        'explanation = await _explained(cap, checked, Who(user="v", feature=who.feature, feature_id=who.feature_id))')]),
@@ -424,7 +432,7 @@ MUTATIONS = [
     ("audit entries don't say the version", "versions",
      [("_surface.py", "\"feature_hash\": feature.hash, \"surface_version\": feature.surface_version,", "\"feature_hash\": feature.hash,")]),
     ("GRAFT.md doesn't mark what's deprecated", "versions",
-     [("_describe.py", "return f\" **Deprecated:** {x['deprecated']}\" if x.get(\"deprecated\") else \"\"", "return \"\"")]),
+     [("_describe.py", "return f\" **Deprecated:** {_cell(x['deprecated'])}\" if x.get(\"deprecated\") else \"\"", "return \"\"")]),
     ("GRAFT.md's template uses a deprecated capability", "versions",
      [("_describe.py", "    example = current(capabilities)\n", "    example = capabilities[0] if capabilities else None\n")]),
     ("the contract leaves out deprecations", "versions",

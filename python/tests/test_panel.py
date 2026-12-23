@@ -103,6 +103,34 @@ class PanelTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(b"postgres", got.body)
             self.assertIn("postgres", said.getvalue())
 
+    async def test_only_a_caller_that_hangs_up_gets_no_answer(self):
+        def down(*_):
+            raise ConnectionRefusedError("postgres://admin@db refused")
+
+        s, _ = await app()
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = await graft.panel(s, user=lambda _: "ana", log=down)("GET", "/graft/state", HEADERS)
+        self.assertEqual(got.status, 500)
+        self.assertNotIn(b"postgres", got.body)
+
+        async def ask(respond, method, path, first):
+            sent = []
+
+            async def receive():
+                return first if not sent else await asyncio.Future()
+
+            async def send(message):
+                sent.append(message)
+
+            await respond({"type": "http", "method": method, "path": path,
+                           "headers": [(k.encode(), v.encode()) for k, v in HEADERS.items()]}, receive, send)
+            return sent[0]["status"] if sent else None
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            log_down = graft.panel(s, user=lambda _: "ana", log=down)
+            self.assertEqual(await ask(log_down, "GET", "/graft/state", {"type": "http.request", "body": b""}), 500)
+        self.assertIsNone(await ask(log_down, "POST", "/graft/run", {"type": "http.disconnect"}))
+
     async def test_it_needs_a_surface_and_a_sign_in(self):
         with self.assertRaisesRegex(graft.GraftError, "needs the app's surface"):
             graft.panel(None, user=lambda _: "ana")

@@ -307,7 +307,7 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
             return refuse(429, f"You have {PER_USER} requests running. Wait for one to finish", **{"retry-after": "5"})
         person["active"] += 1
         try:
-            raw = await maybe_await(body(BODY_MAX)) if callable(body) else body
+            raw = await _body_of(body)
             raw = raw.encode("utf-8", "surrogatepass") if isinstance(raw, str) else raw
             if raw is not None and not isinstance(raw, (bytes, bytearray, memoryview)):
                 raise GraftError("endpoint() needs the request's body as it was sent, its text or bytes. Pass it before any "
@@ -339,6 +339,17 @@ def endpoint(surface: Surface, *, dev: str | os.PathLike | Surface, contracts=la
         return await respond(*args)
 
     return either
+
+
+class HungUp(ConnectionError):
+    """The caller hung up while its request was read. Any other ConnectionError is the app's own, and gets an answer."""
+
+
+async def _body_of(body):
+    try:
+        return await maybe_await(body(BODY_MAX)) if callable(body) else body
+    except ConnectionError as error:
+        raise HungUp(str(error)) from error
 
 
 def _caller_of(found):
@@ -391,7 +402,7 @@ async def _asgi(respond, scope, receive, send):
             return
         try:
             response = answering.result()
-        except ConnectionError:
+        except HungUp:
             return
     finally:
         answering.cancel()
@@ -472,7 +483,7 @@ class _Handler(BaseHTTPRequestHandler):
                     if self._hung_up():
                         asked.cancel()  # what it started on the sample data is stopped
                         return
-        except (ConnectionError, CancelledError):
+        except (HungUp, CancelledError):
             return
         except Exception:
             response = Response(500, {})

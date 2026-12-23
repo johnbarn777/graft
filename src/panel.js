@@ -117,10 +117,11 @@ export function panel(s, { user: userOf, log = (user) => s.auditLog.filter((e) =
       }),
       approvals: (await s.approvals(user)).filter((a) => a.status !== "denied").map((a) => {
         const input = inputOf(a);
-        const again = a.run && commands.some((c) => c.id === a.featureId && c.command === a.run.command);
+        const whole = a.run && inputOf(a.run);
+        const again = a.run && whole.length <= INPUT && commands.some((c) => c.id === a.featureId && c.command === a.run.command);
         return {
           id: a.id, featureId: a.featureId, feature: line(a.feature), capability: a.capability, label: a.label, explanation: line(a.explanation, 301), status: a.status, at: a.at, expiresAt: a.expiresAt,
-          input: input.length <= INPUT ? input : null, size: input.length, run: again ? { ...a.run, name: line(a.run.command) } : null,
+          input: input.length <= INPUT ? input : null, size: input.length, run: again ? { ...a.run, name: line(a.run.command), text: whole } : null,
         };
       }),
       secrets: await s.secrets(user),
@@ -140,6 +141,7 @@ export function panel(s, { user: userOf, log = (user) => s.auditLog.filter((e) =
     },
     uninstall: (user, { id }) => s.uninstall(String(id), { user }),
     async inspect(user, { source }) {
+      await s.sync(user);
       const found = await s.inspect(source);
       const { asks, tooMany, events } = uses(found);
       if (tooMany) throw new Error(TOO_MANY);

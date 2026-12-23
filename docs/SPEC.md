@@ -466,7 +466,9 @@ is time-limited:
   it MUST NOT fail the call or show its error.
 - `run` is `{ command, input }` of the command that asked, so that the host can
   offer to run it again after a yes. It is null for an event handler's call, and
-  MAY be null when it is long (the reference: over 10,000 characters).
+  MAY be null when it is long (the reference: over 10,000 characters). When
+  another command, or another input, asks the same question while it waits, `run`
+  becomes that one: the last tried is the one to offer. An event's call leaves it.
 - An `approved` call goes through once: the approval is used up before the
   capability runs.
 - A `denied` call fails with an error that contains `said no`, and the
@@ -1385,7 +1387,11 @@ SDK's own. What such a host must do:
   host is the request's `Host`), and also when it says nothing. Answers MUST NOT
   be readable, framed or cached by others.
 - **What is shown.** The app's own errors MUST NOT be, in answers or in the log.
-  An approval MUST show its whole input, or offer no yes. Long results are cut,
+  An approval MUST show its whole input, or offer no yes. Offering to run the
+  command again after a yes MUST show that command's whole input too, since it
+  does more than the call: an agent may have written it. A failed run MUST show
+  its own error, not another run's question. Before saying what code would
+  replace, the host MUST look at what other processes installed. Long results are cut,
   and say so. Names, reasons and results are a feature's or an agent's own
   words: they MUST be shown as text, marked as theirs, without characters that
   hide or reorder.

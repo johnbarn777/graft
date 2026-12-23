@@ -47,6 +47,7 @@ export const text = {
   allow: "Allow once",
   deny: "Don't allow",
   allowed: "You allowed this once. It hasn't run yet.",
+  againWith: "This runs all of the command {name} once more, with exactly this:",
   again: "Run {name} again now",
   againElsewhere: "It goes ahead the next time {name} does the same thing.",
   takeBack: "Take it back",
@@ -502,9 +503,15 @@ export class GraftPanel extends (globalThis.HTMLElement ?? class {}) {
 
   #waiting({ requests, approvals, secrets }) {
     return requests.length + approvals.length > 0 && h("ul", { class: "list" }, requests.map((r) => h("li", {}, this.#request(r, secrets))), approvals.map((a) => h("li", { "data-id": a.id, tabindex: -1 }, this.#approval(a, (...what) => this.#tell("waiting", ...what), () => {
-      const card = this.#sections.get("waiting").body.querySelector(`[data-id="${a.id}"]`);
-      (card?.querySelector("button.main") ?? card)?.focus();
+      const card = this.#card(a.id);
+      (card.querySelector("button.main") ?? card).focus();
     }))));
+  }
+
+  /** A waiting call's place on the page, or if it's gone, its section's title. */
+  #card(id) {
+    const { body, title } = this.#sections.get("waiting");
+    return body.querySelector(`[data-id="${id}"]`) ?? title;
   }
 
   #request(r, secrets) {
@@ -549,14 +556,14 @@ export class GraftPanel extends (globalThis.HTMLElement ?? class {}) {
       a.explanation && [h("h4", {}, text.standsFor), h("p", {}, theirs(a.explanation))],
       h("h4", {}, text.withThis), a.input === null ? h("p", { class: "problem" }, say("tooLong", { n: number(a.size) })) : h("div", { class: "box whole" }, h("pre", { dir: "ltr" }, exact(a.input))),
       h("p", yes ? {} : { class: "dim" }, yes ? text.allowed : say("until", { at: when(a.at), until: when(a.expiresAt) })),
-      yes ? h("div", { class: "buttons" }, this.#again(a, tell), this.#button(text.takeBack, answer("deny", say("denied", { name: theirs(a.feature) }))))
+      yes ? [a.run && [h("p", {}, say("againWith", { name: theirs(a.run.name) })), h("div", { class: "box whole" }, h("pre", { dir: "ltr" }, exact(a.run.text)))], h("div", { class: "buttons" }, this.#again(a, tell), this.#button(text.takeBack, answer("deny", say("denied", { name: theirs(a.feature) }))))]
         : h("div", { class: "buttons" },
           a.input !== null && this.#button(text.allow, answer("approve"), "main"),
           this.#button(text.deny, answer("deny", say("denied", { name: theirs(a.feature) })))),
     ];
   }
 
-  /** After a yes: run the same command again, if it's known, or say when it goes ahead. */
+  /** After a yes: run the same command again, with its whole input in view, or if it isn't known, say when the call goes ahead. */
   #again(a, tell) {
     if (!a.run) return h("p", { class: "dim" }, say("againElsewhere", { name: theirs(a.feature) }));
     return this.#button(say("again", { name: theirs(a.run.name) }), async () => tell(await this.#run({ id: a.featureId, command: a.run.command, name: a.run.name }, a.run.input)), "main");
@@ -569,9 +576,11 @@ export class GraftPanel extends (globalThis.HTMLElement ?? class {}) {
       const result = await this.#act("run", { id, command, input });
       shown = [h("h4", {}, say("result", { name: theirs(name) })), show(result, say("result", { name }).join(""))];
     } catch (error) {
-      const asked = this.#state?.approvals.find((a) => a.status === "waiting" && a.featureId === id && a.run?.command === command);
-      shown = [h("h4", { class: asked ? null : "problem" }, say(asked ? "needsYes" : "runFailed", { name: theirs(name) })), !asked && this.#problem(error)];
-      if (asked && this.#sections.has("waiting")) shown.push(h("div", { class: "buttons" }, this.#button(text.answer, () => this.#sections.get("waiting").title.focus(), "main")));
+      // The question this very run asked, and whether that is what stopped it: another error must not hide behind it.
+      const asked = this.#state?.approvals.find((a) => a.status === "waiting" && a.featureId === id && a.run?.command === command && JSON.stringify(a.run.input) === JSON.stringify(input));
+      const stopped = asked && error.message.includes(`(${asked.id})`);
+      shown = [h("h4", { class: stopped ? null : "problem" }, say(stopped ? "needsYes" : "runFailed", { name: theirs(name) })), !stopped && this.#problem(error)];
+      if (asked && this.#sections.has("waiting")) shown.push(h("div", { class: "buttons" }, this.#button(text.answer, () => this.#card(asked.id).focus(), "main")));
       else if (asked) {
         const place = h("div", { tabindex: -1 });
         const tell = (...what) => fill(place, what).focus();

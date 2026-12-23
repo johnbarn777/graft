@@ -267,7 +267,7 @@ def _tool_list(host, user=None) -> list[dict]:
     extending = getattr(host, "_extending", None)
     for_extensions = (f" This server is Graft's own surface on {extending.name}, for extensions: it already does what "
                       "--extensions does, so leave that out of args." if extending else "")
-    who = "a person" if user is None else user
+    who = "a person" if user is None else "the user"
     live = "" if user is None else (f", in {app}. Call features to see whether they did. To update a feature of theirs, "
                                     "keep its name: the new one replaces it and gets its saved data")
     tools = [
