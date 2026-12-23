@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import re
-import sysconfig
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -73,7 +72,7 @@ its guide, its template, and --install and --app-run steps that show what reache
 
 def where_of(error: BaseException) -> str:
     """Where in the app's own code an error comes from, as " (file:line)", or "" when that isn't known or said already."""
-    library = (str(Path(__file__).parent), sysconfig.get_paths()["stdlib"], "<")
+    library = (str(Path(__file__).parent), str(Path(json.__file__).parent.parent), "<")
     for _ in range(5):
         if error is None:
             break

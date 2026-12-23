@@ -1169,7 +1169,7 @@
               "arguments": {
                 "code": [
                   "export const commands = {",
-                  "  Long: () => ({ text: \"x\".repeat(20000) }),",
+                  "  Long: () => ({ text: \"x\".repeat(300000) }),",
                   "  Size: { input: { text: \"string\" }, run: ({ text }) => text.length },",
                   "};"
                 ],
@@ -1193,7 +1193,7 @@
                     },
                     {
                       "ok": true,
-                      "result": 20000
+                      "result": 300000
                     }
                   ]
                 }
