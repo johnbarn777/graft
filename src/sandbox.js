@@ -1,92 +1,52 @@
-import { newQuickJSWASMModule, newVariant, RELEASE_SYNC } from "quickjs-emscripten";
+import { context } from "#async-context";
+import * as lanes from "#lanes";
 import { both } from "./cause.js";
-
-// The engine's own memory: the wasm module's declared minimum, 16 MB.
-const BASE_PAGES = 256;
 
 /** How many times in a row a feature may be stopped for running over its limits before it stays stopped. */
 const STOPS = 3;
-
-const PRELUDE = `
-const __graft_capabilities = JSON.parse(__graft_capability_names);
-globalThis.graft = (() => {
-  const call = (name, input) =>
-    __graft_call(name, JSON.stringify(input === undefined ? {} : input)).then(JSON.parse);
-  const api = { call };
-  for (const name of __graft_capabilities) {
-    const parts = name.split(".");
-    let node = api;
-    for (const part of parts.slice(0, -1)) node = node[part] = node[part] || {};
-    node[parts[parts.length - 1]] = (input) => call(name, input);
-  }
-  return Object.freeze(api);
-})();
-const __graft_say = (level) => (...args) =>
-  __graft_log(level, args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
-globalThis.console = { log: __graft_say("log"), info: __graft_say("info"), warn: __graft_say("warn"), error: __graft_say("error") };
-globalThis.__graft_invoke = async (kind, name, json) => {
-  const feature = globalThis.__graft_feature;
-  const table = kind === "command" ? feature.commands : feature.on;
-  const entry = table && Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
-  const declared = kind === "command" && entry !== null && typeof entry === "object";
-  if (typeof (declared ? entry.run : entry) !== "function") throw new Error("This feature has no " + kind + " named " + JSON.stringify(name));
-  const input = JSON.parse(json);
-  const out = await (declared ? entry.run(input) : entry(input));
-  return JSON.stringify(out === undefined ? null : out);
-};
-`;
-
-const DESCRIBE = `JSON.stringify({
-  name: typeof __graft_feature.name === "string" ? __graft_feature.name : null,
-  needs: Array.isArray(__graft_feature.needs) ? __graft_feature.needs.map(String) : [],
-  commands: Object.entries(__graft_feature.commands || {}).map(([name, c]) => {
-    const plain = typeof c !== "function" && c !== null && typeof c === "object";
-    const input = plain ? c.input : undefined;
-    return {
-      name,
-      run: typeof c === "function" || (plain && typeof c.run === "function"),
-      does: !plain || c.does === undefined ? null : typeof c.does === "string" ? c.does : false,
-      input: input === undefined ? null
-        : input !== null && typeof input === "object" && !Array.isArray(input)
-          ? Object.fromEntries(Object.entries(input).map(([k, t]) => [k, typeof t === "string" ? t : false]))
-          : false,
-    };
-  }),
-  on: Object.keys(__graft_feature.on || {}),
-  network: Array.isArray(__graft_feature.network) ? __graft_feature.network.map(String) : [],
-  secrets: Array.isArray(__graft_feature.secrets) ? __graft_feature.secrets.map(String) : [],
-})`;
+/** How many calls past the limit the host still hears of. A feature that makes more is refused where it runs. */
+const REFUSED = 1000;
+/** How much of what a feature sends is started on before the app gets a turn: calls, and characters of input. */
+const AT_ONCE = 50;
+const AT_ONCE_SIZE = 256 * 1024;
+/** The most answers handed to a feature in one go. */
+const ANSWERS = 100;
 
 /**
  * One feature's sealed world. Each sandbox gets its own WebAssembly instance:
  * separate memory, and it can be thrown away whole if the feature leaves work
  * half-finished. Only JSON strings cross the boundary. A run that goes over its
  * limits is stopped, instance and all, and the next run gets a fresh one.
+ *
+ * The instance (cell.js) runs wherever lanes.js puts it: in Node, off the app's thread. Here is everything the feature
+ * must not decide: whether a call is allowed now, what caused it, and when a run is over.
  */
 export class Sandbox {
   #options;
   #limits;
-  #rt = null;
-  #vm = null;
+  /** Where the instance is, or null when there's none. What comes from another one is nobody's. */
+  #box = null;
+  #busy = false;
+  #jobs = [];
   #queue = Promise.resolve();
   #closed = false;
-  #running = false;
-  #deadline = 0;
-  /** Whether the feature was interrupted for using up its CPU time. */
-  #overran = false;
+  /** The run under way: { cause, within, promise, resolve, reject }. `within` calls a function in its caller's async context, so what the feature calls in the app finds what the app keeps there. */
+  #run = null;
   #calls = 0;
-  #deferreds = new Set();
-  #stop = null;
-  /** What caused the run under way, and what caused the call whose answer the feature is reading: work an earlier run left behind isn't this run's. */
-  #cause = null;
-  #answering = null;
+  #deadline = 0;
+  #timer;
+  /** Fails what #ask waits for. */
+  #asked;
+  #shape;
   /** Times in a row it was stopped, with no run that worked in between. */
   stops = 0;
 
-  /** `onCall(name, input, refusal, cause)` answers a capability call, `cause` being what led to it (cause.js). */
+  /** `onCall(name, input, refusal, cause)` answers a capability call, `cause` being what led to it (cause.js). `owner`'s sandboxes share what one person's may use at once. */
   static async create(options) {
     const box = new Sandbox(options);
     await box.#open();
+    box.#arm();
+    box.#shape = await box.#ask({ op: "describe" });
     return box;
   }
 
@@ -97,99 +57,138 @@ export class Sandbox {
 
   /** Start a fresh instance and load the feature in it. */
   async #open() {
-    // This QuickJS build can't measure its own allocations (no malloc_usable_size),
-    // so setMemoryLimit never trips. Capping the instance's WebAssembly memory is
-    // what actually holds: past it, allocation fails and the feature gets "out of memory".
+    const { source, filename, capabilityNames, owner } = this.#options;
     const { memoryMB } = this.#limits;
-    const wasmMemory = new WebAssembly.Memory({ initial: BASE_PAGES, maximum: BASE_PAGES + Math.ceil(memoryMB * 16) });
-    const module = await newQuickJSWASMModule(newVariant(RELEASE_SYNC, { wasmMemory })).catch(engineFailed);
-    if (this.#closed) return;
-    this.#rt = module.newRuntime();
-    this.#rt.setMemoryLimit(memoryMB * 1024 * 1024);
-    this.#rt.setMaxStackSize(1024 * 1024);
-    this.#rt.setInterruptHandler(() => Date.now() > this.#deadline && (this.#overran = true));
-    this.#vm = this.#rt.newContext();
-    this.#boot(this.#options);
-  }
-
-  #boot({ source, filename, capabilityNames, onCall, onLog }) {
-    const vm = this.#vm;
+    // This QuickJS build can't measure its own allocations (no malloc_usable_size), so its own limit never trips.
+    // Capping the instance's WebAssembly memory is what holds: past it, allocation fails and the feature gets "out of memory".
+    this.#box = lanes.open(memoryMB, owner);
     this.#arm();
+    const { error } = await this.#ask({ op: "boot", source, filename, names: JSON.stringify(capabilityNames), memoryMB });
+    if (error === undefined) return;
+    this.#shut();
+    throw new Error(`${filename} failed to load: ${error}`);
+  }
 
-    const callFn = vm.newFunction("__graft_call", (nameHandle, inputHandle) => {
-      const name = vm.getString(nameHandle);
-      const input = vm.getString(inputHandle);
-      const deferred = vm.newPromise();
-      this.#deferreds.add(deferred);
-
-      let refusal = null;
-      if (!this.#running) refusal = "Call capabilities only while a command or event handler is running";
-      else if (++this.#calls > this.#limits.calls) refusal = `Too many capability calls (limit ${this.#limits.calls} per run)`;
-
-      const cause = this.#cause && both(this.#cause, this.#answering);
-      Promise.resolve()
-        .then(() => onCall(name, input, refusal, cause))
-        .then(
-          (text) => this.#settle(deferred, cause, true, text),
-          (error) => this.#settle(deferred, cause, false, error?.message ?? String(error)),
-        );
-      return deferred.handle;
+  /** Have the instance do something that isn't a run. Resolves to what it gave, with an `error` if it had to be stopped. */
+  #ask(job) {
+    return new Promise((resolve, reject) => {
+      this.#asked = reject;
+      this.#enter({ job, resolve });
     });
-    vm.setProp(vm.global, "__graft_call", callFn);
-    callFn.dispose();
+  }
 
-    const logFn = vm.newFunction("__graft_log", (levelHandle, textHandle) => {
-      onLog(vm.getString(levelHandle), vm.getString(textHandle));
-    });
-    vm.setProp(vm.global, "__graft_log", logFn);
-    logFn.dispose();
+  /** Give the instance a job, after the ones it has: { job, begin? | resolve? }, `begin` being the run it starts, or { answer, cause, within } for one of its calls. */
+  #enter(job) {
+    clearTimeout(this.#timer);
+    this.#jobs.push(job);
+    if (!this.#busy) this.#next();
+  }
 
-    const names = vm.newString(JSON.stringify(capabilityNames));
-    vm.setProp(vm.global, "__graft_capability_names", names);
-    names.dispose();
-
-    vm.unwrapResult(vm.evalCode(PRELUDE, "graft-prelude.js")).dispose();
-
-    const loaded = vm.evalCode(source, filename, { type: "module" });
-    if (loaded.error) {
-      const error = vm.dump(loaded.error);
-      loaded.error.dispose();
-      this.#shut();
-      throw new Error(`${filename} failed to load: ${describeError(error)}`);
+  async #next() {
+    const box = this.#box;
+    const [first] = this.#jobs;
+    if (!box || !first) return;
+    // Answers that are here together go in together.
+    let n = 1;
+    if (first.answer) while (n < ANSWERS && this.#jobs[n]?.answer) n++;
+    const jobs = this.#jobs.splice(0, n);
+    if (first.begin) {
+      this.#run = first.begin;
+      this.#calls = 0;
+      this.#arm();
     }
-    vm.setProp(vm.global, "__graft_feature", loaded.value);
-    loaded.value.dispose();
-    this.#pump();
+    const job = first.job ?? { op: "settle", answers: jobs.map((j) => j.answer), promise: this.#run?.promise };
+    // What the feature does in there is this run's, whatever has started by the time it's looked at here.
+    const run = this.#run;
+    this.#busy = true;
+    const asked = Date.now();
+    let out;
+    try {
+      out = await lanes.enter(box, () => {
+        // Waiting for others isn't its own time.
+        this.#deadline += Date.now() - asked;
+        const { calls } = this.#limits;
+        return {
+          ...job, until: this.#deadline, left: run ? calls - this.#calls : 0, told: run ? calls + REFUSED - this.#calls : REFUSED,
+          refusal: run ? tooMany(calls) : NOT_RUNNING,
+        };
+      });
+      if (box === this.#box) await this.#serve(out.calls, out.logs, run, box, jobs);
+    } catch (error) {
+      if (box === this.#box) this.#shut(error);
+      return;
+    }
+    if (box !== this.#box) return;
+    this.#busy = false;
+    if (first.answer && out.applied < n) this.#jobs.unshift(...jobs.slice(out.applied));
+    this.#finish(first, out, run);
+    this.#next();
   }
 
-  #settle(deferred, cause, ok, text) {
-    // Gone if its instance was stopped meanwhile: the answer is nobody's.
-    if (!this.#deferreds.delete(deferred)) return;
-    const vm = this.#vm;
-    const handle = ok ? vm.newString(text) : vm.newError({ name: "GraftError", message: text });
-    ok ? deferred.resolve(handle) : deferred.reject(handle);
-    handle.dispose();
-    this.#answering = cause;
-    this.#pump();
-    this.#answering = null;
-    if (this.#overran) this.#kill(OVERRAN);
+  /** What a job came to: an answer, the end of the run, or of the instance. */
+  #finish(first, out, run) {
+    if (first.resolve) {
+      if (out.broken) out.error = FULL;
+      // The thread it looped on had to be ended, so nothing is left to go on with.
+      if (!out.state && out.overran) out.error = OVERRAN;
+      return first.resolve(out);
+    }
+    if (out.overran) return this.#kill(OVERRAN);
+    if (out.broken || (out.done && !out.done.ok && out.done.text === "out of memory")) return this.#kill(FULL);
+    if (!run) return;
+    if (out.promise !== undefined) run.promise = out.promise;
+    if (out.done) {
+      this.#run = null;
+      if (!out.done.ok) return run.reject(new Error(out.done.text));
+      this.stops = 0;
+      return run.resolve(out.done.text);
+    }
+    // It waits for the host now.
+    if (!this.#jobs.length) {
+      this.#timer = setTimeout(() => this.#kill(`Timed out after ${this.#limits.ms}ms, so it was stopped`), Math.max(this.#deadline - Date.now(), 0));
+    }
   }
 
-  #pump() {
-    const result = this.#rt.executePendingJobs();
-    if (result.error) result.error.dispose();
+  /** Do what the feature asked for while it ran, in order. */
+  async #serve(calls, logs, run, box, jobs) {
+    const { onLog, onCall } = this.#options;
+    for (const [level, text, at] of logs) onLog(level, text, at);
+    let size = 0;
+    for (const [i, [name, input, resolve, reject, reading, problem]] of calls.entries()) {
+      size += input.length;
+      if (i && (i % AT_ONCE === 0 || size > AT_ONCE_SIZE)) {
+        size = input.length;
+        await lanes.breathe();
+        if (box !== this.#box) return;
+      }
+      let refusal = problem ?? null;
+      if (!run) refusal = NOT_RUNNING;
+      else if (++this.#calls > this.#limits.calls) refusal = tooMany(this.#limits.calls);
+      // Work an earlier run left behind isn't this run's: what caused the call whose answer led here counts too.
+      const read = reading === null ? null : jobs[reading];
+      const cause = run && both(run.cause, read?.cause);
+      const within = (read ?? run)?.within ?? context();
+      const answer = (ok, text) => {
+        // Gone if its instance was stopped meanwhile: the answer is nobody's.
+        if (box === this.#box) this.#enter({ answer: [resolve, reject, ok, text], cause, within });
+      };
+      within(async () => {
+        try {
+          answer(true, await onCall(name, input, refusal, cause));
+        } catch (error) {
+          answer(false, error?.message ?? String(error));
+        }
+      });
+    }
   }
 
   #arm() {
     this.#deadline = Date.now() + this.#limits.ms;
-    this.#overran = false;
   }
 
   describe() {
-    this.#arm();
-    const handle = this.#vm.unwrapResult(this.#vm.evalCode(DESCRIBE, "graft-describe.js"));
-    const text = this.#vm.getString(handle);
-    handle.dispose();
+    const { text, error } = this.#shape;
+    if (error !== undefined) throw new Error(error);
     return JSON.parse(text);
   }
 
@@ -201,129 +200,60 @@ export class Sandbox {
   }
 
   async #invokeNow(kind, name, payload, cause) {
-    if (!this.#vm && !this.#closed) {
-      if (this.stops >= STOPS) throw new Error(STAYS_STOPPED);
-      try {
-        await this.#open();
-      } catch (error) {
-        this.stops++;
-        throw error;
+    const json = JSON.stringify(payload === undefined ? null : payload);
+    // Once more if the instance is stopped for what an earlier run left behind, before this one starts.
+    for (;;) {
+      if (!this.#box && !this.#closed) {
+        if (this.stops >= STOPS) throw new Error(STAYS_STOPPED);
+        try {
+          await this.#open();
+        } catch (error) {
+          this.stops++;
+          throw error;
+        }
       }
-    }
-    if (this.#closed) throw new Error(UNINSTALLED);
-    const vm = this.#vm;
-    this.#cause = cause;
-    this.#running = true;
-    this.#calls = 0;
-    this.#arm();
-    let own = false;
-    const failed = (error) => {
-      if (this.#overran) return this.#kill(OVERRAN);
-      own = true;
-      return error?.message === "out of memory" ? this.#kill(FULL) : new Error(describeError(error));
-    };
-
-    try {
-      const fn = vm.getProp(vm.global, "__graft_invoke");
-      const args = [kind, name, JSON.stringify(payload === undefined ? null : payload)].map((s) => vm.newString(s));
-      const called = vm.callFunction(fn, vm.undefined, ...args);
-      fn.dispose();
-      args.forEach((a) => a.dispose());
-      if (called.error) {
-        const error = vm.dump(called.error);
-        called.error.dispose();
-        throw failed(error);
-      }
-
-      const settled = vm.resolvePromise(called.value);
-      called.value.dispose();
-      this.#pump();
-      if (this.#overran) throw failed();
-
-      let timer;
-      const stopped = new Promise((_, reject) => {
-        this.#stop = reject;
-        timer = setTimeout(() => this.#kill(`Timed out after ${this.#limits.ms}ms, so it was stopped`), this.#limits.ms);
+      if (this.#closed) throw new Error(UNINSTALLED);
+      const text = await new Promise((resolve, reject) => {
+        this.#enter({ job: { op: "invoke", kind, name, json }, begin: { cause, within: context(), promise: 0, resolve, reject } });
       });
-      const result = await Promise.race([settled, stopped]).finally(() => {
-        clearTimeout(timer);
-        this.#stop = null;
-      });
-
-      if (result.error) {
-        const error = vm.dump(result.error);
-        result.error.dispose();
-        throw failed(error);
-      }
-      const text = vm.getString(result.value);
-      result.value.dispose();
-      this.stops = 0;
-      own = true;
-      return JSON.parse(text);
-    } catch (error) {
-      // The engine itself failed, so what's left in the instance can't be trusted.
-      if (!own && this.#vm === vm) throw this.#kill(FULL);
-      throw error;
-    } finally {
-      this.#running = false;
-      this.#cause = null;
+      if (text !== NOT_STARTED) return JSON.parse(text);
     }
   }
 
-  /** Stop a run that went over its limits, and throw its instance away: the next run gets a fresh one. Returns the error. */
+  /** Stop a run that went over its limits, and throw its instance away: the next run gets a fresh one. */
   #kill(reason) {
     this.stops++;
-    const error = new Error(`${reason}. ${this.stops < STOPS ? AGAIN : STAYS_STOPPED}`);
-    this.#shut(error, true);
-    return error;
+    this.#shut(new Error(`${reason}. ${this.stops < STOPS ? AGAIN : STAYS_STOPPED}`));
   }
 
-  /** Let the instance go. With work under way (`stuck`), it is abandoned, since the engine can't be freed then. */
-  #shut(error, stuck = this.#running) {
-    this.#stop?.(error);
-    stuck ||= this.#deferreds.size > 0;
-    for (const deferred of this.#deferreds) deferred.dispose();
-    this.#deferreds.clear();
-    if (!stuck) {
-      try {
-        this.#vm.dispose();
-        this.#rt.dispose();
-      } catch {}
-    }
-    this.#vm = this.#rt = null;
+  /** Let the instance go. Capability calls under way run to completion; their answers are dropped. */
+  #shut(error) {
+    clearTimeout(this.#timer);
+    const run = this.#run;
+    const jobs = this.#jobs;
+    if (this.#box) lanes.drop(this.#box);
+    this.#box = this.#run = null;
+    this.#jobs = [];
+    this.#busy = false;
+    this.#asked?.(error);
+    run?.reject(error);
+    for (const { begin } of jobs) begin?.resolve(NOT_STARTED);
   }
 
   /** Stop the feature for good. */
   dispose() {
     if (this.#closed) return;
     this.#closed = true;
-    if (this.#vm) this.#shut(new Error(UNINSTALLED));
+    this.#shut(new Error(UNINSTALLED));
   }
 }
 
+const NOT_STARTED = Symbol("not started");
+const NOT_RUNNING = "Call capabilities only while a command or event handler is running";
+const tooMany = (calls) => `Too many capability calls (limit ${calls} per run)`;
 const UNINSTALLED = "This feature was uninstalled";
 const AGAIN = "Its next run starts it afresh: what it saved is kept, what it held in memory is gone";
 const OVERRAN = "Stopped: the feature used too much CPU time";
 const FULL = "Stopped: the feature ran out of memory";
 /** What a feature that keeps running over its limits is told, and the host. */
 const STAYS_STOPPED = `Stopped ${STOPS} times in a row for running over its limits, so it stays stopped until the app restarts. Install a version that does less in each run, or uninstall it`;
-
-/** The engine didn't start. In a browser that's nearly always one of two things about the page, so name the fix. */
-function engineFailed(error) {
-  const why = String(error?.message ?? error);
-  if (/content security policy|unsafe-eval/i.test(why)) {
-    throw new Error(`Graft's sandbox runs on WebAssembly, and this page's Content-Security-Policy blocks it. Add 'wasm-unsafe-eval' to its script-src`, { cause: error });
-  }
-  if (/fetching of the wasm|BufferSource|magic (word|number)/i.test(why)) {
-    throw new Error(`Graft's sandbox couldn't load its engine, emscripten-module.wasm. Serve that file where your bundle looks for it: copy it from node_modules/@jitl/quickjs-wasmfile-release-sync/dist to the folder your bundled JavaScript is in`, { cause: error });
-  }
-  throw error;
-}
-
-function describeError(error) {
-  if (error && typeof error === "object") {
-    if (error.message === "interrupted") return "Stopped: the feature used too much CPU time";
-    if (error.message) return error.message;
-  }
-  return typeof error === "string" ? error : JSON.stringify(error);
-}

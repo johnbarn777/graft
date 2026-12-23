@@ -21,7 +21,7 @@
   "license": "Apache-2.0",
   "description": "Let people grow their own features on your app. Keep your roots. (Graft Protocol graft/0.3)",
   "dependencies": {
-    "quickjs-emscripten": "^0.32.0"
+    "quickjs-emscripten": "0.32.0"
   },
   "type": "module",
   "exports": {
@@ -33,6 +33,10 @@
     "#async-context": {
       "browser": "./src/async-context.browser.js",
       "default": "./src/async-context.js"
+    },
+    "#lanes": {
+      "browser": "./src/lanes.browser.js",
+      "default": "./src/lanes.js"
     },
     "#read-source": {
       "browser": "./src/read-source.browser.js",

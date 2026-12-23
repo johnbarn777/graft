@@ -654,7 +654,7 @@ class Surface {
    * `install(source, { user, name, grant: asks.map((a) => a.scope) })`.
    */
   async inspect(source) {
-    const sandbox = await this.#load(source, "feature", this.limits, () => null);
+    const sandbox = await this.#load(source, "feature", this.limits, () => null, null);
     try {
       const shape = this.#fitting(sandbox, null);
       const does = this.contract;
@@ -679,23 +679,24 @@ class Surface {
   }
 
   /** Load a feature's code in a sandbox of its own. It can call nothing until `installed()` returns its Feature. */
-  #load(source, name, limits, installed) {
+  #load(source, name, limits, installed, owner) {
     if (typeof source !== "string") throw new Error("Pass the feature's source code as a string");
     return Sandbox.create({
       source,
       filename: `${name}.js`,
       capabilityNames: [...Object.keys(this.capabilities), ...Object.keys(this.builtins)],
       limits,
+      owner,
       onCall: (capability, input, refusal, cause) => {
         const feature = installed();
         if (!feature) return Promise.reject(new Error("Call capabilities from commands or event handlers, not while the feature loads"));
         // Everything the call does in the host, its audit entry included, is this feature's doing.
         return causedBy(both({ chain: [feature], scopes: null }, cause), () => this.#call(feature, capability, input, refusal));
       },
-      onLog: (level, text) => {
+      onLog: (level, text, at) => {
         const logs = installed()?.logs;
         if (!logs) return;
-        logs.push({ at: new Date().toISOString(), level: String(level).slice(0, 20), text: clip(text, 1000) });
+        logs.push({ at: new Date(at).toISOString(), level: String(level).slice(0, 20), text: clip(text, 1000) });
         if (logs.length > LOGS_KEEP) logs.shift();
       },
     });
@@ -754,7 +755,7 @@ class Surface {
     }
 
     let feature;
-    const sandbox = await this.#load(source, name ?? "feature", { ...this.limits, ...limits }, () => feature);
+    const sandbox = await this.#load(source, name ?? "feature", { ...this.limits, ...limits }, () => feature, user);
     let shape;
     const moved = Boolean(record) && (!record.surfaceVersion || breakingPart(record.surfaceVersion) !== breakingPart(this.version));
     try {

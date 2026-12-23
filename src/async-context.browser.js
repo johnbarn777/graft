@@ -5,3 +5,5 @@ export class AsyncLocalStorage {
   }
   getStore() {}
 }
+
+export const context = () => (fn) => fn();
