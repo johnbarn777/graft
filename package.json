@@ -2,6 +2,7 @@
   "name": "graft-sdk",
   "version": "0.3.0",
   "main": "src/index.js",
+  "types": "src/index.d.ts",
   "bin": {
     "graft": "bin/graft.js"
   },
@@ -24,6 +25,7 @@
   },
   "type": "module",
   "exports": {
+    "types": "./src/index.d.ts",
     "browser": "./src/browser.js",
     "default": "./src/index.js"
   },
@@ -40,5 +42,8 @@
   "private": true,
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2"
   }
 }

@@ -79,19 +79,12 @@ const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
  * @param {(headers: Record<string, string>) => string | null | undefined | Promise<string | null | undefined>} [spec.authenticate]
  *   Who is calling, for `serve`: given a request's headers (names in lowercase), return the signed-in user's id, or
  *   nothing to refuse. Asked on every request. Default: none, and the surface can't be served.
- * @typedef {object} Capability
- * @property {string} does                   What it does, in a sentence.
- * @property {string} [scope]                Permission scope; defaults to the capability's name.
- * @property {"read" | "write" | "destructive"} [effect]  What a call does to the user's data. Default: "write".
- * @property {Record<string, string>} [input] Field -> "string" | "number" | "boolean" | "object" | "array" | "any", "?" suffix for optional.
- * @property {string} [deprecated]           What to use instead, and when this goes. Calls still work; GRAFT.md and the audit log say so.
- * @property {(input: object, who: { user: string, feature: string, featureId: string }) => any} run
- *   Return JSON-safe data. Throw a plain `new Error(message)` to send that message to the feature;
- *   any other error is reported to the feature as an internal error and kept in the audit log.
+ * The types of the public API are in index.d.ts, which test/types.test.js checks against this code.
  *
- * @typedef {{ at: string, user: string, feature: string, featureId: string, featureHash: string, surfaceVersion: string, capability: string, ok: boolean, ms: number, deprecated?: true, error?: string, detail?: string, approval?: string }} AuditEntry
- * @typedef {{ id: string, user: string, feature: string, featureId: string, featureHash: string, capability: string, does: string, input: any, status: "waiting" | "approved" | "denied", at: string, expiresAt: string }} Approval
- * @typedef {{ id: string, user: string, status: "waiting" | "denied", at: string, name: string, hash: string, grant: string[], why: string | null, source: string, replaces: { id: string, hash: string, grant: string[] }[], markdown: string }} InstallRequest
+ * @typedef {import("./index.d.ts").Capability} Capability
+ * @typedef {import("./index.d.ts").AuditEntry} AuditEntry
+ * @typedef {import("./index.d.ts").Approval} Approval
+ * @typedef {import("./index.d.ts").InstallRequest} InstallRequest
  */
 export function surface(spec) {
   return new Surface(spec);

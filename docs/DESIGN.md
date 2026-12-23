@@ -17,7 +17,7 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 424 tests, 350 of them conformance cases; 298 of those cases also pass in a browser page and a web worker |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 426 tests, 350 of them conformance cases; 298 of those cases also pass in a browser page and a web worker |
 | Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 350 of 350; `python -m unittest discover -s python/tests`: 46 tests |
 | Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
 | Conformance suite | 350 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 350, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 282 of 282 for Python (a standing test, `python/tests/test_mutations.py`) |
@@ -72,6 +72,7 @@ Commits so far, oldest first:
 src/
   index.js       public entry: surface(), SPEC, serve(), endpoint()
   browser.js     the same entry in a browser, where serve() and endpoint() say they need Node
+  index.d.ts     the public API's types, by hand: change them with the code (test/types.test.js)
   saved.js       every read-then-write on the host's store: one at a time, and with swap across processes
   sha256.js      hashes in plain JavaScript, the same in Node and browsers
   read-source.js, read-source.browser.js   reading a feature from a file, and why a browser can't
@@ -903,7 +904,14 @@ measured how easy. Everything so far was proven with us as the host.
      checked:* Postgres or Redis, processes on several machines, and Node and
      Python processes sharing one store, which isn't supported (approvals are
      saved in each SDK's own style).
-   - **TypeScript types** for the public API.
+   - **TypeScript types. Done (2026-12-22):** `src/index.d.ts`, one file
+     written by hand, since there is no build step. `run`'s input gets its
+     type from `input`; what features send back is `unknown` until the host
+     checks it. `test/types.test.js` compiles a strict app and checks the
+     types against what the code takes and really returns. The app also
+     compiles with TypeScript 5.0, 5.4, 5.9 and 6. A CommonJS app needs
+     `module: nodenext` and TypeScript 5.8, or `import()`. TypeScript is now
+     a dev dependency; the package itself still has one dependency.
    - **Schemas a host already has.** `input` also takes a zod schema or JSON
      Schema, so nothing is written twice.
    - **A host guide** that is enough for an agent to open a surface alone, as

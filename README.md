@@ -35,6 +35,8 @@ export const notes = surface({
 
 You expose *capabilities*, not code. Nothing has to be open-sourced.
 
+In TypeScript, `run`'s input gets its type from `input`, so write `input` first.
+
 The same import works in Node, a browser page and a web worker. In a browser, a
 Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`, and
 `serve` stays on your server.
