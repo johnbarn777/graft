@@ -86,9 +86,14 @@ def where_of(error: BaseException) -> str:
     return ""
 
 
-_REF = re.compile(r"\$step([0-9]+)((?:\.[^.\[\]]+|\[[0-9]+\])*)")
-# What people write for the same thing elsewhere.
-_NEARLY = re.compile(r"(?:\$|\{\{)\W*steps?\W*\d|\$\{?\d+\.[a-z_]\w*\}?\Z", re.I | re.ASCII)
+_REF = re.compile(r"\$step([0-9]+)((?:\.[^.\[\]\s][^.\[\]]*|\[[0-9]+\])*)")
+# What people write for the same thing elsewhere, and hardly as plain text.
+_NEARLY = re.compile(r"(?:\{\{|\$\{)\s*\$?steps?\W?\d+\S*\s*\}\}?|\$steps?[.\[]?\d+[.\[\]]\S*[a-z_]\S*", re.I | re.ASCII)
+
+
+def _plain(text: str) -> str:
+    """The text a string stands for: "$$step1" is "$step1", and other text keeps every $."""
+    return text[1:] if text.startswith("$$") and _REF.fullmatch("$" + text.lstrip("$")) else text
 
 
 def _each_text(value, change):
@@ -106,12 +111,13 @@ def _check_refs(n: int):
     """Refuse a reference that can't work, before anything runs."""
     def check(text):
         ref, said = _REF.fullmatch(text), json.dumps(text[:80], ensure_ascii=False)
-        if not ref and _NEARLY.match(text):
+        if not ref and _NEARLY.fullmatch(text):
             raise GraftError(f"Step {n} has {said}, which isn't how to use an earlier step's result. Write \"$step1.id\" for "
                              "the id in what step 1 returned, or \"$step1.0.id\" if that's a list")
         if ref and not 1 <= int(ref[1]) < n:
             raise GraftError(f"Step {n} has {said}, but only a step before it has a result to use"
-                             + (", and it's the first" if n == 1 else ": $step1" + (f" to $step{n - 1}" if n > 2 else "")))
+                             + (", and it's the first" if n == 1 else ": $step1" + (f" to $step{n - 1}" if n > 2 else ""))
+                             + ". If you mean that text itself, start it with $$")
         return text
     return check
 
@@ -121,7 +127,7 @@ def _value_of(done: list):
     def find(text):
         ref = _REF.fullmatch(text)
         if not ref:
-            return text
+            return _plain(text)
         step = done[int(ref[1]) - 1]
         if "error" in step:
             raise GraftError(f"Step {ref[1]} failed, so {text} stands for nothing")

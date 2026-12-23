@@ -71,9 +71,11 @@ export function whereOf(error) {
   return error instanceof SyntaxError && !/module/.test(error.message) ? ". That file or one it imports isn't valid JavaScript: node --check <file> shows the line" : "";
 }
 
-const REF = /^\$step(\d+)((?:\.[^.[\]]+|\[\d+\])*)$/;
-/** What people write for the same thing elsewhere. */
-const NEARLY = /^(?:\$|\{\{)\W*steps?\W*\d|^\$\{?\d+\.[a-z_]\w*\}?$/i;
+const REF = /^\$step(\d+)((?:\.[^.[\]\s][^.[\]]*|\[\d+\])*)$/;
+/** What people write for the same thing elsewhere, and hardly as plain text. */
+const NEARLY = /^(?:\{\{|\$\{)\s*\$?steps?\W?\d+\S*\s*\}\}?$|^\$steps?[.[]?\d+[.[\]]\S*[a-z_]\S*$/i;
+/** "$$step1" is the plain text "$step1". Other text keeps every $. */
+const plain = (text) => (text.startsWith("$$") && REF.test(text.replace(/^\$+/, "$")) ? text.slice(1) : text);
 
 /** Replace each string in a step's JSON with what `change` makes of it. */
 const eachText = (value, change) =>
@@ -85,14 +87,14 @@ const checkRefs = (n) => (text) => {
   const ref = REF.exec(text);
   const said = JSON.stringify(text.slice(0, 80));
   if (!ref && NEARLY.test(text)) throw new Error(`Step ${n} has ${said}, which isn't how to use an earlier step's result. Write "$step1.id" for the id in what step 1 returned, or "$step1.0.id" if that's a list`);
-  if (ref && !(+ref[1] >= 1 && +ref[1] < n)) throw new Error(`Step ${n} has ${said}, but only a step before it has a result to use${n === 1 ? ", and it's the first" : `: $step1${n > 2 ? ` to $step${n - 1}` : ""}`}`);
+  if (ref && !(+ref[1] >= 1 && +ref[1] < n)) throw new Error(`Step ${n} has ${said}, but only a step before it has a result to use${n === 1 ? ", and it's the first" : `: $step1${n > 2 ? ` to $step${n - 1}` : ""}`}. If you mean that text itself, start it with $$`);
   return text;
 };
 
 /** What a reference stands for, given each earlier step as the report shows it. */
 const valueOf = (done) => (text) => {
   const ref = REF.exec(text);
-  if (!ref) return text;
+  if (!ref) return plain(text);
   const step = done[ref[1] - 1];
   if (step.error !== undefined) throw new Error(`Step ${ref[1]} failed, so ${text} stands for nothing`);
   let value = step.result !== undefined ? step.result : step.deliveries ?? step.sections;
