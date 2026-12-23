@@ -425,10 +425,13 @@ is time-limited:
   says to run the same command with the same input again once approved.
   Asking again while one is waiting MUST NOT create another.
 - The host lists approvals (`approvals(user)`: id, user, feature, featureId,
-  featureHash, capability, does, input, status, at, expiresAt), and a person
+  featureHash, capability, does, input, run, status, at, expiresAt), and a person
   answers with `approve(id)` or `deny(id)`. Both take an optional `user`, the
   person answering: an approval of somebody else's is then refused as if it
   didn't exist.
+- `run` is `{ command, input }` of the command that asked, so that the host can
+  offer to run it again after a yes. It is null for an event handler's call, and
+  MAY be null when it is long (the reference: over 10,000 characters).
 - An `approved` call goes through once: the approval is used up before the
   capability runs.
 - A `denied` call fails with an error that contains `said no`, and the
@@ -730,9 +733,13 @@ these mistakes, introduced on purpose, fails at least one case:
   for changed code, keeps requests without bound, or lets the agent's words
   pass for Graft's; that installs more than the request showed, or loses what
   it replaces when the install fails; that tries a feature on the real app, or
-  tells an agent the host's own errors.
+  tells an agent the host's own errors;
+- screens (section 14) that act for a user the browser names, answer or show
+  another user's things, take a request from another site or from nobody knows
+  where, can be framed or cached, show the app's own errors, or offer a yes to
+  a call they don't show whole.
 
-The Python SDK keeps 360 such broken copies as a standing test
+The Python SDK keeps 389 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -1317,6 +1324,26 @@ lines, and up to 500 characters of a waiting call's input.
   for up to the CPU limit each time, so lower `limits` where many people share
   a process.
 
+## 14. Screens
+
+A host may serve ready-made screens to its users over HTTP: in the reference
+SDKs, `panel()` and the `<graft-panel>` element. The paths and fields are the
+SDK's own. What such a host must do:
+
+- **Who.** The user MUST come only from the app's own session. An id in a
+  request that belongs to somebody else MUST be refused as if it didn't exist,
+  for every action. A sign-in check that throws, takes too long or returns
+  anything but a user's id MUST sign nobody in.
+- **From where.** An action MUST be refused unless the browser says it comes
+  from the app's own site (`Sec-Fetch-Site: same-origin`, or an `Origin` whose
+  host is the request's `Host`), and also when it says nothing. Answers MUST NOT
+  be readable, framed or cached by others.
+- **What is shown.** The app's own errors MUST NOT be, in answers or in the log.
+  An approval MUST show its whole input, or offer no yes. Long results are cut,
+  and say so. Names, reasons and results are a feature's or an agent's own
+  words: they MUST be shown as text, marked as theirs, without characters that
+  hide or reorder.
+
 ## Changes in 0.3
 
 0.3 adds the four items the Actual Budget proof of concept found friction on,
@@ -1409,6 +1436,8 @@ starts from GRAFT.md alone has built an Actual feature on each.
   `uninstall`, and an install that replaces its name (section 5); installs are
   audit entries on every surface, and `internal` marks errors that aren't for
   users (section 6); `authenticate` may limit a caller's scopes (section 13).
+- **Screens:** what a host that serves them must do (section 14), and an
+  approval's `run`, the command to run again after a yes (section 6).
 
 ## Changes in 0.2
 

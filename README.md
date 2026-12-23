@@ -57,7 +57,7 @@ Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`, and
 
 **Adding Graft to your app?** Give your coding agent [HOST.md](HOST.md). It
 covers the whole job, in order: choosing capabilities, events, the store,
-developer mode, agents, screens, Next.js and other bundlers, and a security
+developer mode, agents, the settings page, Next.js and other bundlers, and a security
 checklist. It ships in the package, at `node_modules/graft-sdk/HOST.md`.
 
 ## For users: describe it, and let your agent write it
@@ -138,11 +138,31 @@ npx graft serve
 Over MCP, an agent signed in as Ana can read the guide, try a feature on
 sample data, ask Ana to install it, and run what Ana has installed. It can't
 install anything or say yes for Ana, and it sees nothing of anyone else's.
-Ana answers in your app, with `installRequests`, `approveInstall` and
-`approve`. To put it inside your own server, mount
+Ana answers in your app, on the screens below. To put it inside your own server, mount
 `endpoint(surface, { dev: "graft.dev.js" })`: it takes a web `Request` (Next.js,
 Hono) or Node's `(req, res)` (Express). If a key is limited, return
 `{ user, scopes }`, and what its agent runs is limited too.
+
+## The screens
+
+You don't write any. Mount `panel` in your server and put its tag in your
+settings page:
+
+```js
+import { panel } from "graft-sdk";
+
+server.use("/graft", panel(notes, { user: (request) => request.session.userId }));
+```
+
+```html
+<script type="module" src="/graft/panel.js"></script>
+<graft-panel src="/graft"></graft-panel>
+```
+
+People get install requests and approvals to answer, their features, a form for
+each command, installing pasted code, keys and a log. It is one plain custom
+element for any framework, with no build step, in your page's font and colors.
+Try it with `npm run demo:panel`.
 
 ## Several processes
 

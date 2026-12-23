@@ -406,67 +406,63 @@ export const agents = async (...request) => (mcp ??= endpoint(await graft(), { d
 
 ## 6. The screens
 
-One page in the user's settings, and commands wherever the app has a menu. Keep
-it thin: these functions, behind the app's own routes, session and CSRF checks.
-`user` is always the signed-in user, never a value from the request.
+`panel` is every screen a user needs: install requests and approvals to answer,
+their features, a form for each command, installing pasted code, keys and the
+log. Mount it at one path, after what reads the app's session:
 
 ```js
 // graft/screens.js
+import { panel } from "graft-sdk";
+import { app, db } from "../app/index.js";
 import { graft } from "./instance.js";
 
-/** Everything the page shows. */
-export async function overview(user) {
-  const s = await graft();
-  await s.sync(user);
-  const waiting = (all) => all.filter((x) => x.status === "waiting");
-  return {
-    features: s.features(user).map((f) => ({ id: f.id, name: f.name, scopes: [...f.grant], installedAt: f.stats.installedAt })),
-    notRunning: await s.kept(user),
-    commands: s.commands(user).map(({ id, feature, command, does, input }) => ({ id, feature, command, does, input })),
-    requests: waiting(await s.installRequests(user)).map(({ id, name, markdown, source }) => ({ id, name, markdown, source })),
-    approvals: waiting(await s.approvals(user)).map(({ id, feature, does, input, expiresAt }) => ({ id, feature, does, input, expiresAt })),
-    secrets: await s.secrets(user),
-  };
-}
-
-export async function runCommand(user, { id, command, input }) {
-  const s = await graft();
-  await s.sync(user);
-  const found = s.commands(user).find((c) => c.id === id && c.command === command);
-  if (!found) throw new Error("You have no such command");
-  return found.run(input);
-}
-export const uninstall = async (user, { id }) => (await graft()).uninstall(id, { user });
-export const approve = async (user, { id }) => void (await (await graft()).approve(id, { user }));
-export const deny = async (user, { id }) => void (await (await graft()).deny(id, { user }));
-export const approveInstall = async (user, { id }) => void (await (await graft()).approveInstall(id, { user }));
-export const denyInstall = async (user, { id }) => (await graft()).denyInstall(id, { user });
-export const setSecret = async (user, { name, value }) => (await graft()).setSecret(user, name, value || null);
-
-/** What pasted code is and asks for, to show before installing it: { name, commands, asks: [{ scope, means, effect, approval }] }. */
-export const inspect = async (source) => (await graft()).inspect(source);
-
-/** Install the code the user saw, with the scopes they saw. It replaces their older feature of that name, and keeps its data. */
-export const install = async (user, { source, name, scopes }) => (await (await graft()).install(source, { user, name, grant: scopes })).id;
+let mounted;
+export const screens = async (...request) => (mounted ??= panel(await graft(), {
+  user: (request) => app.userForSession(request),
+  log: (user) => db.prepare("SELECT entry FROM graft_audit WHERE user_id = ? ORDER BY at DESC LIMIT 50").all(user).map((row) => JSON.parse(row.entry)),
+  mcp: "/mcp",
+}))(...request);
 ```
 
-- **It is all untrusted text.** Names, commands, `does`, results, errors and
-  veto reasons come from features. Insert them as text, never as HTML, and
-  don't turn them into links.
-- **Install requests** come from agents, through step 5. Show `markdown`, which
-  lists every scope and what it allows, with HTML off, and `source` next to it.
-- **Pasted code:** `inspect`, show `asks`, then `install` with its `name` and
-  each `scope`.
-- **Commands:** make a form from `input`, one field for each (`"string"`,
-  `"number?"` and so on), or a single button when it is null.
-- **Approvals:** show `does` and all of `input`. A yes counts only when the same
-  command runs again with the same input, so offer to run it.
-- **Secrets:** a password field. Show only whether one is stored.
-- **The log:** the user's rows of `graft_audit`: when, feature, capability,
-  whether it worked, and `error`, except in an entry with `internal: true`: that
-  one can hold a stack trace, and is for admins.
+| Server | Mount it |
+| --- | --- |
+| Express | `server.use("/graft", (req, res, next) => screens(req, res).catch(next))` |
+| Hono | `server.all("/graft/*", (c) => screens(c.req.raw))` |
+| Next.js | `app/graft/[...path]/route.ts`: `export const GET = (request: Request) => screens(request); export const POST = GET` |
+| Node `http` | `if (request.url.startsWith("/graft/")) return screens(request, response).catch(() => response.destroy())` |
+
+Then put this in the settings page, or `import "graft-sdk/panel"` in the
+frontend's own bundle instead of the script:
+
+```html
+<script type="module" src="/graft/panel.js"></script>
+<graft-panel src="/graft"></graft-panel>
+```
+
+- **`user`** gets the request as the server has it, and returns the signed-in
+  user's id **from the app's own session**, or nothing to refuse. Never read it
+  from a query, a body or a header the browser can set.
+- Other sites' requests are refused, so it needs no CSRF token. A proxy must
+  pass on `Host`, and `Origin` or `Sec-Fetch-Site`.
+- An app that signs in with a header, not a cookie, sets the element's `fetch`:
+  `el.fetch = (url, init) => fetch(url, { ...init, headers: { ...init.headers, authorization } })`.
+- A strict Content-Security-Policy needs only `script-src 'self'` and
+  `connect-src 'self'`.
+- `show="commands"` picks sections, to put some on another page: `waiting`,
+  `features`, `commands`, `install`, `keys`, `activity`.
+- It takes the page's font and colors. For more, set `--graft-accent`,
+  `--graft-on-accent`, `--graft-danger` and `--graft-radius`, or style its
+  `::part(button)`, `::part(section)` and `::part(result)`.
+- To translate it: `import { text } from "graft-sdk/panel"`, then
+  `Object.assign(text, { run: "Los" })` before it is shown.
+- It fires `graft-change`, which bubbles, after an action: reload what a command
+  may have changed. Call its `refresh()` when the app changed something.
 - When a user is deleted, uninstall their features and set their secrets to
   `null`.
+
+To write your own screens instead, `src/panel.js` shows what they must do: pass
+`{ user }` with every id, call `sync(user)` first, show all of an approval's
+`input`, and insert everything a feature wrote as text, never as HTML.
 
 ## 7. Bundlers and platforms
 
@@ -479,7 +475,7 @@ export const install = async (user, { source, name, scopes }) => (await (await g
 | esbuild and others, for a server | Keep `graft-sdk` external |
 | TypeScript, for `graft/instance.ts` | `declare global { var appGraft: Promise<Surface> \| undefined }` |
 | CommonJS | `require("graft-sdk")` works in Node 22.12 or later. TypeScript needs `"module": "nodenext"` and version 5.8 or later; otherwise use `await import("graft-sdk")` |
-| A browser page or worker | The core works, `endpoint` and `serve` don't. The Content-Security-Policy needs `'wasm-unsafe-eval'` in `script-src`. Checked in Chromium only. Use a worker: a busy feature freezes its thread |
+| A browser page or worker | The core works, `endpoint`, `panel` and `serve` don't. The Content-Security-Policy needs `'wasm-unsafe-eval'` in `script-src`. Checked in Chromium only. Use a worker: a busy feature freezes its thread |
 
 Import `graft/` from server code only. Not tried: Bun, Deno, Cloudflare Workers.
 
@@ -526,9 +522,10 @@ Check each line, don't assume it. Security first.
 - [ ] `canGrant` is set, and refuses disabled users.
 - [ ] What can't be undone, or reaches other people, is `destructive`.
 - [ ] Unexpected errors reach features as "internal error" only.
-- [ ] Every screen's route takes the user from the session, and passes `{ user }`
-      when it answers a request or an approval, or uninstalls.
-- [ ] Text from features is shown as text. Try a feature named `<b>x</b>`.
+- [ ] `panel`'s `user` comes from the session, and signed out it answers 401.
+- [ ] The panel works on the deployed site: behind its proxy and its CSP.
+- [ ] Screens of your own pass `{ user }` with every id, and show features' text
+      as text. Try a feature named `<b>x</b>`.
 - [ ] `authenticate` refuses a missing, wrong or revoked key, and returns
       `scopes` for a narrow one.
 - [ ] Secrets are encrypted, in a table of their own.
@@ -545,6 +542,7 @@ Check each line, don't assume it. Security first.
 The same surface, from the module `graft`, in Python's style:
 `graft.surface(can_grant=...)`, `python -m graft`, `graft.dev.py`,
 `graft.serve.py`. `run(input, who)` has `who.user`; raise
-`graft.CapabilityError(message)` for errors features may read. An `endpoint` is
-an ASGI app. `python/README.md` in Graft's repository sets both APIs side by
+`graft.CapabilityError(message)` for errors features may read. An `endpoint`
+and a `panel` are ASGI apps: `app.mount("/graft", graft.panel(surface,
+user=lambda scope: scope["session"].get("user")))`. `python/README.md` in Graft's repository sets both APIs side by
 side. Node and Python processes can't share one store.

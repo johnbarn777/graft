@@ -82,6 +82,8 @@ graft.json match the Node host's.
 | `await feature.run(command, input)` | the same |
 | `authenticate: (headers) => user` or `{ user, scopes }` | `authenticate=lambda headers: user` or `{"user": ..., "scopes": [...]}` (may be async) |
 | `endpoint(s, { dev })`, for a web `Request` or Node's `(req, res)` | `graft.endpoint(s, dev=...)`, an ASGI app (`app.mount("/mcp", ...)`), or `await respond(method, headers, body)` for `.status`, `.headers`, `.body` |
+| `panel(s, { user, log, mcp })`, for a web `Request`, Node's `(req, res)`, or `{ method, url, headers, body }` | `graft.panel(s, user=..., log=..., mcp=...)`, an ASGI app (`app.mount("/graft", ...)`) whose `user` gets the ASGI scope, or `await respond(method, path, headers, body, request)` |
+| approval `run` | the same |
 | `await s.installRequests(user)`, `await s.approveInstall(id, { user })`, `await s.denyInstall(id, { user })` | `await s.install_requests(user)`, `await s.approve_install(id, user=...)`, `await s.deny_install(id, user=...)` |
 | `npx graft serve` with `graft.serve.js` | `python -m graft serve` with `graft.serve.py` |
 | `feature.giveBack({ why, request })` | `feature.give_back(why=..., request=...)` |

@@ -29,7 +29,7 @@ judgment. Line counts are of comparable code already in each app.
 
 **The surface isn't the big cost. The screens are.** Every host has to build
 screens for install requests, grants, commands, approvals and the log, and
-Graft gives it none. Comparable settings screens already in these apps are
+Graft gave it none until phase 10d's `<graft-panel>`. Comparable settings screens already in these apps are
 667 lines (Karakeep's webhooks), 455 (Actual's theme installer) and 319 at
 least (Ghostfolio's access page). Actual's whole surface in our example is
 323 lines.
@@ -42,7 +42,7 @@ Each was checked against commit b43a1f3 unless it says otherwise.
 | --- | --- | --- |
 | ~~Two processes on one store aren't safe~~ **Fixed 2026-12-22** (phase 10b): the store needs one more method, `swap` | Karakeep, Linkwarden, anyone running replicas | Before: a feature installed in one process is missing in the other. One uninstalled in one **keeps running in the other**. Of two simultaneous installs, one was lost without an error. A daily handler wrote twice |
 | ~~No TypeScript types~~ **Fixed 2026-12-22** (phase 10b) | All four are TypeScript | Before: `import` failed under `strict` (TS7016), as Karakeep and Linkwarden are set, and the others got no help from the editor |
-| **No screens** | All four | See above |
+| ~~No screens~~ **Fixed 2026-12-22** (phase 10d): `panel()` and `<graft-panel>` | All four | A host now writes one mount and one tag. Not yet tried in any of the four apps |
 | ~~Input shapes are written twice~~ **Fixed 2026-12-22** (phase 10b): `input` takes a zod schema or JSON Schema | Karakeep, Ghostfolio, Linkwarden | All three have zod 4 schemas, and Graft took only its own flat shapes. Karakeep's schemas for creating and updating a bookmark now open as they are. The one for listing them doesn't: its `cursor.createdAt` is a bare `z.date()`, which JSON can't carry, and the error says to use `z.coerce.date()` |
 | ~~No host guide~~ **Fixed 2026-12-22** (phase 10b): [HOST.md](../HOST.md), in the package | All four | Before: feature authors got GRAFT.md, and hosts a README. Not yet tried by a fresh agent: that is phase 10c |
 | **Not proven in Actual's own worker** | Actual | Graft's core now runs in a browser worker (phase 10a), but not yet inside Actual. Actual's content policy already allows WebAssembly (`'unsafe-eval'`) |
