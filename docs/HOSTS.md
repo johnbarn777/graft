@@ -54,6 +54,9 @@ Details to get right, mostly where Rust's JSON differs from JavaScript's:
 - Reject prototype keys at any depth, naming the last one found.
 - Normalize fetch URLs the WHATWG way (the `url` crate does).
 - Cap the instance's WebAssembly memory. The engine's own limit never trips.
+- Enter instances off the async runtime's threads, one job at a time, and stop
+  them by epoch as well as by the interrupt handler, which the engine's own
+  loops never call.
 
 **Done when:** a `rust/` crate passes every conformance case, its broken copies
 are caught as Python's are, and the notes demo produces byte-identical GRAFT.md

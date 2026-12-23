@@ -52,7 +52,8 @@ A feature can never do more than the person who installed it.
    only, so no host object, function or prototype ever enters the sandbox.
    Commands that declare an input shape get the same check on their input
    before they run, against the shape read at install.
-6. **Bounded.** Each feature has its own WebAssembly instance. CPU time,
+6. **Bounded.** Each feature has its own WebAssembly instance, entered off the
+   app's own thread, so a loop holds up nobody else. CPU time,
    wall-clock time, memory, and capability calls are limited per run, and
    capability calls are only accepted while a command or event handler is
    running. A run that goes over is stopped, and the next one starts afresh; after

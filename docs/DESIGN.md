@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 516 tests, 419 of them conformance cases; 349 of those cases also pass in a browser page and a web worker |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 419 of 419; `python -m unittest discover -s python/tests`: 56 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 544 tests, 423 of them conformance cases; 350 of those cases also pass in a browser page and a web worker |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 423 of 423; `python -m unittest discover -s python/tests`: 70 tests |
 | Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
-| Conformance suite | 419 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 419, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 362 of 362 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 423 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 423, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 362 of 362 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check; two features moved across a breaking surface version by fresh agents, from `graft migrate`'s brief; one feature built, approved and run on a served budget by an agent with only a URL and a token (#8598) | `node examples/actual-budget/verify.js`: 25 of 25 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Four independent reviews, the last of `graft serve` after its builder's own (5 findings fixed, phase 9b): `graft serve`'s found 5 real ones and no sign-in bypass (see 9b), v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -87,7 +87,9 @@ src/
   read-source.js, read-source.browser.js   reading a feature from a file, and why a browser can't
   stdio.js       graft mcp's transport over stdin and stdout
   surface.js     Surface (install, emit, tick, call checks, audit) and Feature (run, giveBack, uninstall)
-  sandbox.js     one QuickJS WebAssembly instance per feature; the JSON bridge; limits, stops and starting afresh
+  sandbox.js     one feature's runs, on the app's thread: which calls are allowed, their causes, limits, stops, starting afresh
+  cell.js        one QuickJS WebAssembly instance: does a job, and gives back the calls, logs and result as strings
+  lanes.js, worker.js   the threads instances are entered from, and moving instances between them; lanes.browser.js has none
   builtins.js    time.now, storage.*, net.fetch, secret checks and redaction, scheduled-event clock, limiter
   shape.js       flat input shape checks; forbidden prototype keys; command declarations
   schema.js      a capability's input as its host wrote it: the JSON Schema validator, and zod's schemas through Standard Schema
@@ -108,7 +110,7 @@ conformance/     language-neutral cases (JSON), JavaScript runner (run.js for No
 python/
   graft/_saved.py, _errors.py, _cause.py   the store as in saved.js, the errors a host sees, and causes with contextvars
   graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
-  graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
+  graft/_sandbox.py, _cell.py, _lanes.py   as sandbox.js, cell.js and lanes.js, with wasmtime on a thread pool
   graft/_surface.py      Surface and Feature, line for line with surface.js
   graft/_builtins.py, _shape.py, _schema.py, _schema_text.py, _describe.py, _devmode.py, _mcp.py, _extensions.py, _versions.py,
          _serve.py, _request.py, _devworker.py, _hostfile.py   as in src/
@@ -172,6 +174,7 @@ None of these may break. Each has a test or conformance case.
 | Invariant | Why | Enforced in |
 | --- | --- | --- |
 | Only JSON text crosses the sandbox boundary | A host object inside the sandbox is a way out of it | `sandbox.js` bridge; `cases/sandbox.json` |
+| No feature runs on the app's own thread, and no instance is entered by two threads at once | A loop would freeze every user's requests; two threads in one instance would corrupt it | `lanes.js`, `_lanes.py`; `cases/sandbox.json`; `test/isolation.test.js`, `python/tests/test_isolation.py` |
 | A feature can never do more than its installing user | Graft must not become a privilege escalator | `who` passed to every capability; policy re-checked per call; `cases/calls.json` |
 | Policy fails closed: only a literal `true` allows, with a 2 s timeout | Admins' policy services fail, and failure must not grant | `Surface.#allowed`; `cases/install.json` |
 | Network access is never granted by `"*"` | "Grant everything" must not quietly include sending data out | `install()`; `cases/install.json` and `cases/network.json` |
@@ -271,6 +274,21 @@ Change a decision only by updating this list.
 18. **A name is one feature.** Installing it again replaces the older in the
     same save as the new, so no process ever sees both or neither. Of two
     installs at the same moment, the newest id stays.
+19. **Instances move between threads, so a loop costs only itself.** One worker
+    per feature costs about 9 MB each, and in a plain pool, ending a looping
+    worker takes its neighbours' memory and runs with it. So in Node each
+    instance's WebAssembly memory is shared between threads: one bit of the
+    module's memory import, changed as it's loaded; the published file is the
+    same. Everything about an idle instance is in that memory and two
+    pointers. A lane (a worker) enters one instance at a time. When a job
+    takes over 10 ms, whoever waits for that lane moves to another, in about
+    1 ms. A job 1 s past its deadline has its thread ended, and only its own
+    instance is lost. There are at most 8 to 16 lanes, by cores, started when needed, and one
+    owner's features take two at most. In Python, wasmtime lets go of the GIL
+    and any thread can enter any instance, so a thread pool is enough; the
+    epoch stops what the interrupt handler can't.
+    If the thread can't start, install fails naming the fix. A quiet fallback
+    to the app's thread would bring the freeze back unseen.
 
 ## 4. Build phases
 
@@ -900,7 +918,7 @@ and waits on a decision in section 7.
 Guides now come in parts, over `graft mcp` too.
 
 Left to the host, and said so in SPEC section 13: TLS, good tokens, limits on
-guessing, and lower CPU limits where many people share one process.
+guessing, and lower CPU limits where many people share one machine.
 
 #### Phase 10: Someone else's app
 
@@ -929,6 +947,11 @@ measured how easy. Everything so far was proven with us as the host.
      used. Without `graft-sdk` installed, `npx graft` looks up a package that
      isn't ours. The README links to files the package doesn't ship.
 2. **10b. What every host hits.** In this order:
+   - **A loop froze every user's requests. Done (2026-12-22),** decision 19.
+     *Left:* there are 8 to 16 lanes by the machine's cores, so 4 to 8 users looping
+     two features each can still take them all, and others then wait up to
+     `limits.ms`; nothing limits how often a user installs a looping feature
+     again; Next.js, Linux and forked Python servers haven't been tried since.
    - **Several processes on one store. Done (2026-12-22).** An install, an
      uninstall and an answer in one process hold in the others, simultaneous
      installs all survive, and a scheduled event fires once. 12 new cases, and
@@ -1151,8 +1174,21 @@ order above, this is newer.
   unavailable" in its memory dump). Only the WebAssembly memory cap holds. A
   case that allocates forever passes even without a cap (2 GB fills in about
   3 s), so the memory case uses a bounded allocation.
-- **A fresh `newVariant` per sandbox in Node.** A variant's `wasmMemory` is one
-  `WebAssembly.Memory`; two modules built from the same variant would share it.
+- **Starting the engine on a live memory writes over its static data** and the
+  first things on its heap. `Cell.open` puts both back. The addresses belong to
+  this build, so `quickjs-emscripten` is pinned exactly, and
+  `test/isolation.test.js` checks them. Look at them again when upgrading.
+- **V8's garbage collector doesn't count shared memory.** Dropped instances
+  piled up to 1.9 GB in a test. `lanes.js` uses their memories again, wiped,
+  once no thread can be inside.
+- **Some of the engine's own loops never call the interrupt handler.** A search
+  in a long string ran on past any limit, in both SDKs. Only ending the thread
+  (Node) or wasmtime's epoch (Python) stops it.
+- **A job's answer is handled in whatever async context it arrives in.** Calls
+  must be made in their run's own, or a host finds another request's session.
+  Each run keeps its caller's context, and each call the one it was made in.
+- **wasmtime-py keeps the last exception from a callback in one global.** Two
+  threads can swap them, so any exception from an entry means only "broken".
 - **emscripten passes sizes as signed i32.** In `emscripten_resize_heap`,
   mask with `0xFFFFFFFF` before comparing, or a request past 2 GB looks like
   success and the engine writes out of bounds.
@@ -1165,8 +1201,8 @@ order above, this is newer.
   writing there overwrites the engine's static data with feature-chosen bytes.
   `_malloc` raises instead, and any engine failure stops the feature.
 - **wasmtime traps on deep recursion where V8 throws.** Its native stack (512 KB)
-  runs out before QuickJS's own check, so Python stops the feature, while Node
-  reports "Maximum call stack size exceeded" and keeps it. Raising wasmtime's
+  runs out before QuickJS's own check, so Python stops the feature, while Node's
+  worker threads have room, so it reports "stack overflow" and keeps it. Raising wasmtime's
   stack limit to 4 MB crashed the process, so don't.
 - **Python's `re` `$` matches before a trailing newline.** Use `fullmatch` for
   every allowlist pattern (header names, storage keys, hosts).

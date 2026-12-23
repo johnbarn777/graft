@@ -229,7 +229,12 @@ anyone visits. When it stops: `(await graft()).close()`, then `await settled()`.
   keeps only this process's last 1,000. It ignores an error here, so log yours.
 - **`schedule: true`** gives features `every.hour`, `every.day` and
   `every.month`. Set it the same in every process: with `swap`, one fires each.
-- A feature that uses CPU blocks its process for up to `limits.ms`.
+- A feature that loops doesn't hold up your app: features run on threads of
+  their own, which start with the first one. It uses a core for up to
+  `limits.ms`, 3 times in a row at most. One user can keep two threads busy, so limit
+  how many features and requests a user may have, and lower `limits` on a small
+  machine. In Python, start your server's worker processes before installing
+  or restoring features, not after.
 
 ### The store
 

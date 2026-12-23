@@ -217,6 +217,18 @@ A Graft-compatible host MUST guarantee:
    dropped. After 3 stops in a row with no run that worked in between, the
    feature MUST stay stopped in that process, with an error that says so and
    what to do, so that one that always loops can't keep the host busy.
+7. **A feature doesn't hold up the host.** On a host that serves several
+   people, whatever a feature does, at load, in `inspect` or in a run, MUST NOT
+   stop the host from serving others meanwhile, and one user's features MUST
+   NOT keep another's from running. The limits MUST hold inside the engine's
+   own code too, such as a search in a long string, which never asks whether
+   it should stop. Stopping one feature MUST NOT cost another its run or what
+   it holds in memory. Time a feature waits for others to run isn't counted
+   as its own. What crosses at once is bounded: a call's input, a run's result
+   or a feature's declarations over 2 MB as JSON MUST fail with an error that
+   says so, without stopping the feature. A run's refused calls past the call
+   limit MAY go unaudited after the first 1000. A host with one user, like a
+   browser page, MAY run features on its own thread.
 
 ## 5. Install
 
@@ -1313,9 +1325,9 @@ lines, and up to 500 characters of a waiting call's input.
   constant time. Graft doesn't slow down guessing.
 - Keep real keys and data out of the developer mode: anyone who can sign in
   can run code there.
-- Features run in the app's own process (section 4). One that spins holds it
-  for up to the CPU limit each time, so lower `limits` where many people share
-  a process.
+- Features run in the app's own process, off its main thread (section 4). One
+  that spins uses a core for up to the CPU limit each time, so lower `limits`
+  where many people share a machine.
 
 ## Changes in 0.3
 
@@ -1409,6 +1421,8 @@ starts from GRAFT.md alone has built an Actual feature on each.
   `uninstall`, and an install that replaces its name (section 5); installs are
   audit entries on every surface, and `internal` marks errors that aren't for
   users (section 6); `authenticate` may limit a caller's scopes (section 13).
+- **A feature doesn't hold up the host (changed):** not with a loop, and not
+  with what it hands over, which is bounded (section 4.7).
 
 ## Changes in 0.2
 
