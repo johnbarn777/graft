@@ -68,7 +68,8 @@ graft.json match the Node host's.
 | `await s.install(source, { user, grant, name, origin, limits })` | `await s.install(source, user=..., grant=..., name=..., origin=..., limits=...)` |
 | `feature.hash`, `feature.origin`; audit `featureHash` | `feature.hash`, `feature.origin`; audit `feature_hash` |
 | capability `input`: a flat shape, a JSON Schema, or a zod schema | `"input"`: a flat shape, a JSON Schema, or a Pydantic model class |
-| `await s.restore()`, `await s.sync(user)`, `await s.uninstall(id)` | the same |
+| `await s.restore()`, `await s.sync(user)`, `await s.kept(user)`, `await s.inspect(source)` | the same |
+| `await s.uninstall(id, { user })` | `await s.uninstall(id, user=...)` |
 | capability `effect: "destructive"`, `approve: ["destructive"]` | `"effect": "destructive"`, `approve=["destructive"]` |
 | `await s.approvals(user)`, `await s.approve(id)`, `await s.deny(id)` | the same; fields in Python style (`feature_id`, `expires_at`) |
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
@@ -79,7 +80,8 @@ graft.json match the Node host's.
 | `secrets: {...}`, `secretStore` | `secrets={...}`, `secret_store=...` |
 | `await s.setSecret(user, name, value)`, `await s.secrets(user)` | `await s.set_secret(user, name, value)`, `await s.secrets(user)` |
 | `await feature.run(command, input)` | the same |
-| `authenticate: (headers) => user` | `authenticate=lambda headers: user` (may be async) |
+| `authenticate: (headers) => user` or `{ user, scopes }` | `authenticate=lambda headers: user` or `{"user": ..., "scopes": [...]}` (may be async) |
+| `endpoint(s, { dev })`, for a web `Request` or Node's `(req, res)` | `graft.endpoint(s, dev=...)`, an ASGI app (`app.mount("/mcp", ...)`), or `await respond(method, headers, body)` for `.status`, `.headers`, `.body` |
 | `await s.installRequests(user)`, `await s.approveInstall(id, { user })`, `await s.denyInstall(id, { user })` | `await s.install_requests(user)`, `await s.approve_install(id, user=...)`, `await s.deny_install(id, user=...)` |
 | `npx graft serve` with `graft.serve.js` | `python -m graft serve` with `graft.serve.py` |
 | `feature.giveBack({ why, request })` | `feature.give_back(why=..., request=...)` |
@@ -94,12 +96,16 @@ Python-specific choices:
   functions or coroutines.
 - **Errors.** Everything the host should show or log raises
   `graft.GraftError`, with a message that names the fix. Any capability
-  exception other than `CapabilityError` or a bare `Exception` reaches the
-  feature only as "internal error"; its traceback goes to the audit log.
+  exception other than `CapabilityError` or a bare `Exception`, or a bare one
+  raised `from` another, reaches the feature only as "internal error"; its
+  traceback goes to the audit log.
 - **Models.** Pass a Pydantic model class as `"input"`, and `run` gets an
   instance of it. Graft doesn't depend on Pydantic: any class with
   `model_json_schema()` and `model_validate(value)` works, and an exception with
   an `errors()` method says what's wrong with the input.
+- **What a feature caused.** `contextvars` tell `emit` and `before` which
+  features not to tell. `asyncio.to_thread` keeps them; a thread pool of your
+  own does with `contextvars.copy_context().run`.
 - **Results** must be JSON-safe: dicts, lists, strings, numbers, booleans,
   None. A set, an arbitrary object, or NaN is an internal error.
 - **Time.** `now` returns a `datetime`. A naive one is the host's local time;
@@ -114,6 +120,7 @@ Python-specific choices:
 - **Fetch.** Pass `fetch=async (graft.FetchRequest) -> graft.FetchResponse`
   to route `net.fetch` through your own client. The default uses the
   standard library in a thread, with no redirects and no cookies.
+- **One store, one SDK.** Node and Python processes can't share a store.
 - **Scheduling.** With `schedule=True`, the once-a-minute clock starts with
   the first `restore` or `install` (which run inside your event loop). `close()` stops it.
 

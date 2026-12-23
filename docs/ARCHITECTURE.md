@@ -55,10 +55,12 @@ A feature can never do more than the person who installed it.
 6. **Bounded.** Each feature has its own WebAssembly instance. CPU time,
    wall-clock time, memory, and capability calls are limited per run, and
    capability calls are only accepted while a command or event handler is
-   running. A feature that times out is stopped for good until reinstalled.
+   running. A run that goes over is stopped, and the next one starts afresh; after
+   3 stops in a row the feature stays stopped in that process.
 7. **Quiet about internals.** A capability that throws a plain `Error` sends its
    message to the feature. Any other error (a driver error, a `TypeError`)
-   reaches the feature as "internal error"; the detail stays in the audit log.
+   or a plain one with a `code` or a `cause`, reaches the feature as "internal
+   error"; the detail stays in the audit log.
 8. **Keys stay with the host.** A user stores an API key with the host once.
    A feature granted `secret:<name>` can have it added to a request to that
    secret's one domain, never read it: echoes in responses read `[secret]`,
@@ -66,13 +68,15 @@ A feature can never do more than the person who installed it.
 9. **Asked first, never jammed.** A host can ask a user's features before it
    acts (`before`). They can stop the action with a reason, or change only
    the fields the host allows; a handler that fails is skipped, so a broken
-   feature never blocks the user.
-10. **Recorded.** Every capability call, refused ones included, is written to the
+   feature never blocks the user. Neither hooks nor events reach the feature
+   that caused them, so features don't loop or wait for themselves.
+10. **Recorded.** Every capability call, refused ones included, and every install
+   and uninstall is written to the
    audit log: who, which feature (by host-assigned id), which capability,
    outcome, and duration. Logs and entries are size-bounded.
 11. **An agent asks, a person answers.** Served to agents (`graft serve`),
    every request is signed in by the host's own `authenticate`, and reaches
-   only that user's features. An agent can ask for an install and run what's
+   only that user's features, within the key's scopes if it has fewer. An agent can ask for an install and run what's
    installed. Only a person, in the host's own UI, installs a feature or
    approves a destructive call. Agents' trial runs happen in a separate
    process on sample data.

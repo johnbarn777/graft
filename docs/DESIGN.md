@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 477 tests, 389 of them conformance cases; 337 of those cases also pass in a browser page and a web worker |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 389 of 389; `python -m unittest discover -s python/tests`: 49 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 513 tests, 417 of them conformance cases; 349 of those cases also pass in a browser page and a web worker |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 417 of 417; `python -m unittest discover -s python/tests`: 56 tests |
 | Spec | `graft/0.3` draft, sections 1–13; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13 | [SPEC.md](SPEC.md) |
-| Conformance suite | 389 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 389, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 328 of 328 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 417 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 417, under any machine time zone (checked under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 360 of 360 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check; two features moved across a breaking surface version by fresh agents, from `graft migrate`'s brief; one feature built, approved and run on a served budget by an agent with only a URL and a token (#8598) | `node examples/actual-budget/verify.js`: 25 of 25 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Four independent reviews, the last of `graft serve` after its builder's own (5 findings fixed, phase 9b): `graft serve`'s found 5 real ones and no sign-in bypass (see 9b), v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -67,7 +67,10 @@ Commits so far, oldest first:
   approvals (phase 10b, first part);
 - TypeScript types for the public API (phase 10b);
 - `input` takes a JSON Schema, a zod schema or a Pydantic model (phase 10b);
-- HOST.md, the guide to opening a surface on an app (phase 10b).
+- HOST.md, the guide to opening a surface on an app (phase 10b);
+- better defaults for what HOST.md had to warn hosts about: loops, stopped
+  features, `inspect`, replacing by name, narrow keys, and an endpoint that
+  mounts anywhere (phase 10b).
 
 ## 2. Code map
 
@@ -79,10 +82,12 @@ src/
   index.d.ts     the public API's types, by hand: change them with the code (test/types.test.js)
   saved.js       every read-then-write on the host's store: one at a time, and with swap across processes
   sha256.js      hashes in plain JavaScript, the same in Node and browsers
+  cause.js       which features caused what is happening now, and its caller's scopes; async-context.js (and .browser.js)
+                 is the AsyncLocalStorage under it, or its absence
   read-source.js, read-source.browser.js   reading a feature from a file, and why a browser can't
   stdio.js       graft mcp's transport over stdin and stdout
   surface.js     Surface (install, emit, tick, call checks, audit) and Feature (run, giveBack, uninstall)
-  sandbox.js     one QuickJS WebAssembly instance per feature; the JSON bridge; limits and kill
+  sandbox.js     one QuickJS WebAssembly instance per feature; the JSON bridge; limits, stops and starting afresh
   builtins.js    time.now, storage.*, net.fetch, secret checks and redaction, scheduled-event clock, limiter
   shape.js       flat input shape checks; forbidden prototype keys; command declarations
   schema.js      a capability's input as its host wrote it: the JSON Schema validator, and zod's schemas through Standard Schema
@@ -91,7 +96,7 @@ src/
   devmode.js     graft try: opens the host's devMode, parses steps, runs them, builds and prints the report
   versions.js    what a feature uses of a contract, whether it still fits a newer one, and the graft migrate brief
   mcp.js         the MCP server: graft mcp's guide, try, migrate and request_install, and graft serve's features, run and approvals
-  serve.js       graft serve: endpoint() (sign-in, limits, the HTTP rules) and serve() (a server around it)
+  serve.js       graft serve: endpoint() (sign-in, limits, the HTTP rules, for a web Request or Node's request) and serve() (a server around it)
   request.js     an install request as Markdown for a person, with the agent's words kept plain
   devworker.js   runs one try, migrate or install check for graft serve, in a process of its own
   hostfile.js    finds and loads graft.dev.js, graft.serve.js and contracts/
@@ -101,7 +106,7 @@ test/            node:test suites; conformance.test.js runs conformance/cases
 conformance/     language-neutral cases (JSON), JavaScript runner (run.js for Node, browser/ for a browser), format docs;
                  sqlite-process.js is one host process for test/processes.test.js
 python/
-  graft/_saved.py, _errors.py   the store as in saved.js, and the errors a host sees
+  graft/_saved.py, _errors.py, _cause.py   the store as in saved.js, the errors a host sees, and causes with contextvars
   graft/_quickjs.py      the same quickjs.wasm, driven by wasmtime: the emscripten imports, the QTS_* calls
   graft/_sandbox.py      one instance per feature; the same prelude and JSON bridge as sandbox.js
   graft/_surface.py      Surface and Feature, line for line with surface.js
@@ -245,6 +250,27 @@ Change a decision only by updating this list.
     so there is no allowlist to get wrong.
 14. **An install request's id only ever means one thing.** Changed code takes a
     new id, so a person can't approve something other than what they read.
+15. **A feature isn't told of what it caused, and nor is any feature before it
+    in the chain.** Every host had to write this skip, and forgetting it meant a
+    feature waiting for itself or an endless loop. Skipping the whole chain,
+    not just the last feature, is what stops two features from feeding each
+    other. The price: a feature with a `before` hook isn't asked about what it
+    caused itself, or what others did because of it. That opens no hole, since
+    hooks already fail open and belong to the same user; rules that must hold go
+    in `canGrant` or an install check, which causes don't touch.
+16. **A cause outlives its call by 10 seconds, then ends.** A call's un-awaited
+    work must still carry it, but async context has no end of its own: a timer
+    or a connection pool made inside a call would carry it for good, and a
+    feature would go deaf to unrelated events. 10 s is a guess that errs towards
+    telling features. A caller's narrower scopes travel and end with it; the
+    feature's own runs hold them for as long as they last.
+17. **Stopped 3 times in a row is stopped for the process.** One stop is often
+    a slow app, not a bad feature, so the next run starts afresh. Three without
+    one good run between is a loop, and each costs the host up to `limits.ms`
+    of CPU. The count isn't saved: a restart is a fair second chance.
+18. **A name is one feature.** Installing it again replaces the older in the
+    same save as the new, so no process ever sees both or neither. Of two
+    installs at the same moment, the newest id stays.
 
 ## 4. Build phases
 
@@ -944,19 +970,27 @@ measured how easy. Everything so far was proven with us as the host.
      Redis stores on real servers (they ran on PGlite and ioredis-mock);
      Next.js on serverless hosts or the Edge runtime; Bun and Deno; the Python
      section's code. *Left open:* whether it is enough for a fresh agent
-     (10c), and what writing it showed a host still has to know:
-     - nothing reads what a feature asks for without installing it, so the
-       guide installs it on a surface with no app behind it;
-     - a capability that awaits `emit` or `before` can make a feature wait for
-       itself until it is stopped, and Graft detects no loops;
-     - a feature stopped for time stays stopped until a restart or a reinstall;
-     - `audit` returning a promise that rejects is not handled, and can stop
-       the host;
-     - `install` with the name of an installed feature adds a second one on the
-       same storage, where `approveInstall` replaces it;
-     - features that `restore()` couldn't run aren't listed anywhere later;
-     - installs are in the audit log only with `extensions`;
-     - `authenticate` can't pass on a key's narrower scopes.
+     (10c).
+   - **Better defaults for what the guide had to warn about. Done
+     (2026-12-22):** a feature isn't told of what it caused; a stopped feature
+     starts afresh; a rejecting `audit` callback is ignored; `inspect` and
+     `kept`; `install` replaces by name; installs are always audit entries, and
+     `internal` marks errors that aren't for users; `authenticate` can narrow a
+     request to a key's scopes; plain errors from the system are internal;
+     `endpoint()` takes a web `Request`, Node's `(req, res)`, or ASGI in Python.
+     Express, Hono and strict TypeScript were checked one-off. *Left open:*
+     - causes don't cross a queue, a process or a client, and don't exist in
+       browsers: Node's `AsyncLocalStorage` has no equal there yet;
+     - two features that wait for each other from two separate actions at the
+       same moment can still both run out of time, since neither caused the
+       other's;
+     - a feature stopped 3 times still shows in `features(user)`: only its next
+       run says it's stopped;
+     - a key without a before hook's scope skips that hook, and the action goes
+       ahead unasked;
+     - HOST.md is still 550 lines, not the 450 aimed for: over half is
+       code its test runs, and the stores, encryption and screens stay the
+       host's to write until 10d.
 3. **10c. Karakeep, opened by a fresh agent** in a local clone, with only the
    package and the guide. Record time, lines, files touched and friction. A
    second fresh agent then builds one of its real requests.
@@ -1138,6 +1172,14 @@ order above, this is newer.
   every allowlist pattern (header names, storage keys, hosts).
 - **`change` functions given to `update` may run several times,** once per lost
   swap. Assign what they find; never append to it.
+- **Async context has no end.** Whatever a call starts carries its cause for
+  good, so `cause.js` asks when the call ended. What Graft itself starts (the
+  schedule's timer, audit delivery) must start with no cause.
+- **Answering before a body is read breaks keep-alive.** The rest of it is taken
+  for the next request, or the socket is reset before the client reads the
+  answer. `serve.js` reads and drops it.
+- **Python can reuse an instance's deferred handles** in the next one. An answer
+  that arrives late must check that its instance is still the one running.
 - **Never cancel a capability call because its feature stopped.** The host's
   own work must finish; only the result is dropped (as Node does).
 - **`asyncio.to_thread` threads can't be cancelled.** Fetches run in Graft's own

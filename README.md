@@ -139,8 +139,10 @@ Over MCP, an agent signed in as Ana can read the guide, try a feature on
 sample data, ask Ana to install it, and run what Ana has installed. It can't
 install anything or say yes for Ana, and it sees nothing of anyone else's.
 Ana answers in your app, with `installRequests`, `approveInstall` and
-`approve`. To put it inside your own HTTP server, use
-`endpoint(surface, { dev: "graft.dev.js" })`.
+`approve`. To put it inside your own server, mount
+`endpoint(surface, { dev: "graft.dev.js" })`: it takes a web `Request` (Next.js,
+Hono) or Node's `(req, res)` (Express). If a key is limited, return
+`{ user, scopes }`, and what its agent runs is limited too.
 
 ## Several processes
 
@@ -181,8 +183,13 @@ what this process knows. Without `swap`, let only one process use the store.
   say yes.
 - **Keys stay with you.** A user stores an API key with your app once; features
   can have it added to requests for one domain, but never read it.
-- **Bounded and recorded.** CPU, time and memory limits. Every call audited,
-  with the hash of the code that made it.
+- **Bounded and recorded.** CPU, time and memory limits: a run over them is
+  stopped, and a feature stopped 3 times in a row stays stopped until a restart.
+  Every call, install and uninstall audited, with the hash of the code.
+- **No loops.** A feature isn't told of what it caused itself, so two that react
+  to each other's changes come to rest.
+- **Read before you install.** `await s.inspect(source)` says what code asks
+  for, without running a command or saving anything.
 - **Still there after a restart.** Installs are saved in your store; call
   `await s.restore()` at startup (and `await s.extensions.restore()` if you have
   extensions) and each runs again, its grants checked again.

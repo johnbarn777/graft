@@ -29,7 +29,6 @@ put("app/errors.js", "export class AppError extends Error {}");
 put("app/schemas.js", 'import { z } from "zod";\nexport const bookmarkInput = z.object({ url: z.url(), title: z.string().max(200), tags: z.array(z.string()).max(20) });');
 put("app/shelf.js", `
 import { DatabaseSync } from "node:sqlite";
-import { madeByFeature } from "../graft/instance.js";
 import { AppError } from "./errors.js";
 export function shelf(path) {
   const db = new DatabaseSync(path);
@@ -45,7 +44,6 @@ export function shelf(path) {
     return { bookmarks: {
       list: ({ limit }) => db.prepare("SELECT * FROM bookmarks WHERE user = ? ORDER BY id DESC LIMIT ?").all(user, limit).map(read),
       addTags(id, tags) {
-        if (!madeByFeature()) throw new Error("notify() would loop: only features call this");
         db.prepare("UPDATE bookmarks SET tags = ? WHERE id = ?").run(JSON.stringify([...new Set([...find(id).tags, ...tags])]), id);
         return find(id);
       },
@@ -114,7 +112,7 @@ test("its real side works: screens, events, agents, secrets, the audit log and a
   assert.deepEqual(seen.asks.map((a) => a.scope), ["bookmarks:read", "bookmarks:write", "bookmarks:write"]);
   const scopes = [...new Set(seen.asks.map((a) => a.scope))];
   await screens.install("sam", { source: TAGGER, name: seen.name, scopes });
-  const { id } = await screens.install("sam", { source: TAGGER, name: seen.name, scopes });
+  const id = await screens.install("sam", { source: TAGGER, name: seen.name, scopes });
   assert.deepEqual((await screens.overview("sam")).features.map((f) => f.id), [id]);
 
   await createBookmark(db, "sam", { url: "https://example.com", title: " Hi ", tags: [] });
@@ -122,16 +120,16 @@ test("its real side works: screens, events, agents, secrets, the audit log and a
   await settled();
   assert.deepEqual(db.prepare("SELECT title, tags FROM bookmarks").all().map((b) => ({ ...b })), [{ title: "Hi", tags: '["new"]' }]);
   assert.equal(await screens.runCommand("sam", { id, command: "Count" }), 1);
-  await assert.rejects(screens.runCommand("kim", { id, command: "Count" }), /no such feature/);
+  await assert.rejects(screens.runCommand("kim", { id, command: "Count" }), /no such command/);
   await assert.rejects(screens.install("gone", { source: TAGGER, name: "x", scopes }), /isn't allowed/);
 
-  const server = createServer((request, response) => agents.handleNode(request, response).catch(() => response.destroy()));
+  const server = createServer((request, response) => agents.agents(request, response));
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   const url = `http://127.0.0.1:${server.address().port}/mcp`;
   const ask = (code, key = "sams-key") => new Request(url, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "request_install", arguments: { code } } }) });
   const cleaner = 'export const name = "Cleaner"; export const needs = ["bookmarks.delete"]; export const commands = { go: (input) => graft.bookmarks.delete(input) };';
-  assert.equal((await agents.handleWeb(ask(cleaner, "wrong"))).status, 401);
-  assert.equal((await agents.handleWeb(ask("x".repeat(2 ** 21)))).status, 413);
+  assert.equal((await agents.agents(ask(cleaner, "wrong"))).status, 401);
+  assert.equal((await agents.agents(ask("x".repeat(2 ** 21)))).status, 413);
   assert.equal((await fetch(ask(cleaner))).status, 200);
   server.close();
   const [request] = (await screens.overview("sam")).requests;

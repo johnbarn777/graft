@@ -55,7 +55,7 @@ command or event handler (section 4); a host may set others per feature.
 
 - **Names:** capability names MUST match `^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$`. The
   name `call`, and names starting with `call.`, `net.`, `storage.`, `time.` or
-  `graft.` (which name installs in the audit log, section 11), are reserved. Event names starting with `every.` or `before.` are reserved.
+  `graft.` (which name installs in the audit log, section 6), are reserved. Event names starting with `every.` or `before.` are reserved.
 - **Network:** domains features may be granted. Each entry is a lowercase host
   (`api.example.com`) or a wildcard for its subdomains (`*.example.com`, which
   does not match `example.com` itself). No schemes, ports, paths or IP
@@ -209,8 +209,14 @@ A Graft-compatible host MUST guarantee:
    instance's WebAssembly memory instead, at the engine's 16 MB plus the limit.
 5. **Calls only during a run.** Capability calls made when no command or event
    handler is running MUST be refused.
-6. **Timeout is final.** A feature that exceeds its wall-clock limit MUST be
-   stopped and refuse further runs until it is reinstalled.
+6. **A run over its limits is stopped.** A run that exceeds its wall-clock,
+   CPU or memory limit MUST fail with an error that says so, and nothing it
+   left behind runs on. The feature's next run MUST start it afresh, from the
+   same code and grants: it keeps its id, storage and schedule, and loses what
+   it held in memory. A host call already under way finishes, and its answer is
+   dropped. After 3 stops in a row with no run that worked in between, the
+   feature MUST stay stopped in that process, with an error that says so and
+   what to do, so that one that always loops can't keep the host busy.
 
 ## 5. Install
 
@@ -243,6 +249,34 @@ The host MUST record which code is installed: the feature's `hash`, the string
 exactly as given. The host MAY pass an `origin`, a non-empty string saying
 where the code came from (a URL, a Git commit); anything else MUST be refused.
 Both are kept with the feature.
+
+**Installing a name again replaces it.** When the user already has a feature
+installed with the same `name` option, the host MUST save the new one and
+remove the old one in one step, then stop the old one. The new one has a new
+id, and the name's storage and schedule history. If the install fails, the old
+one stays. Other users' features, and installs without a `name`, are left
+alone. When several processes install one name at the same moment, exactly one
+MUST remain: the one with the newest id.
+
+**Uninstalling.** `uninstall(id, { user? })` removes one, running or not. With
+`user`, the person asking, an id that isn't theirs MUST be refused as if it
+didn't exist.
+
+**What the user has.** `features(user)` lists the ones running, and
+`kept(user)` the ones `restore()` kept without running, as
+`{ id, name, error }`.
+
+### Inspect
+
+`inspect(source)` returns what an install screen shows, before anything is
+installed: `{ name, hash, commands: [{ name, does, input }], events, asks }`.
+`asks` has every scope the code needs, as `{ scope, means, effect?, approval? }`:
+one for each capability in `needs` (`means` is what it `does`), each before
+hook, each domain and each secret. The host MUST load the code in a sandbox
+that can call nothing, MUST save nothing and write no audit entry, and MUST
+refuse code that doesn't fit the surface with install's errors. Strings that
+come from the code are clipped, as an installed feature's are. It asks no
+policy, since it has no user, and no extension.
 
 ### Restarts
 
@@ -291,7 +325,8 @@ what a process has loaded is a copy.
   install's checks as in `restore()`. `sync(user)` does the same for one user,
   for a host about to list commands or features. A process starts nothing it
   finds in the store until `restore()` was called there.
-- Installs made at the same moment MUST all be kept, each with its own id. An
+- Installs made at the same moment MUST all be kept, each with its own id,
+  except that one name keeps one (section 5, Install). An
   install request MUST be answered once, and an approval used once, whichever
   processes try.
 - Each process may tick. One of them claims a period in the store before
@@ -308,8 +343,9 @@ For every call the host MUST check, in order, and audit the outcome:
 2. The capability exists as an own property.
 3. It is listed in the feature's `needs`.
 4. Its scope was granted.
-5. `canGrant(user, scope)` still returns `true`, so revocation takes effect
-   immediately.
+5. The caller's own scopes include it, if they are limited to some (section
+   13, Signing in), and `canGrant(user, scope)` still returns `true`, so
+   revocation takes effect immediately.
 6. The input parses as JSON. The keys `__proto__`, `constructor` and
    `prototype` are rejected at any depth.
    Numbers are JavaScript numbers (doubles), in every host language.
@@ -337,7 +373,10 @@ feature sent.
 capability reach the feature with their message. Any other error MUST reach the
 feature only as a generic "internal error". The detail goes to the audit log.
 Each SDK names its "plain error": `new Error(message)` in Node,
-`CapabilityError(message)` or a bare `Exception(message)` in Python.
+`CapabilityError(message)` or a bare `Exception(message)` in Python. A plain
+error the system or a library made isn't deliberate: one with a `code`, an
+`errno` or a `cause` in Node, or a bare `Exception` raised from another error in
+Python, MUST be treated as internal.
 
 **Results.** A capability's result MUST be serialized to JSON inside the audited
 call. A result that isn't JSON (a BigInt or a cycle in Node; a set or an
@@ -346,12 +385,33 @@ JSON: Node writes them as `null`, as `JSON.stringify` does, and Python refuses
 them as an internal error. Capabilities SHOULD NOT return them.
 
 **Audit.** Every call, including refused ones, produces an entry:
-`{ at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, detail?, approval? }`,
+`{ at, user, feature, featureId, featureHash, surfaceVersion, capability, ok, ms, deprecated?, error?, internal?, detail?, approval? }`,
 where `featureHash` is the feature's `hash`, so every entry says which code
 ran, `surfaceVersion` is the surface version it was installed for, `deprecated`
-is `true` when the capability is deprecated (section 12), and `approval` names the approval a call asked for or used. `at` is the
+is `true` when the capability is deprecated (section 12), `internal` is `true`
+when `error` is an internal one, which may hold a stack trace and isn't for
+users, and `approval` names the approval a call asked for or used. `at` is the
 surface's clock (`now`), the same one features read. Field sizes MUST be
-bounded.
+bounded. The host's `audit` callback gets each entry; one that fails, at once
+or later, MUST NOT affect the call or the host.
+
+**Installs are audit entries too**, kept and passed to `audit` like any other,
+when:
+- a feature is installed (`capability` `graft.install`, `outcome`
+  `installed`, `ok` true);
+- an extension's check refuses an install (`graft.install`, `outcome`
+  `refused`, `ok` false, `featureId` null, `error` the install's error);
+- a feature is uninstalled, by the host's `uninstall(id)` (running or kept
+  by `restore()`), by its own `uninstall()`, or by an install that replaces it,
+  once (`graft.uninstall`, `outcome` `uninstalled`, `ok` true).
+
+Besides the usual `at` (the surface's clock), `user`, `feature` (its name;
+`null` for a kept install that had no name), `featureId`, `featureHash`,
+`surfaceVersion` and `ms`, each carries `origin` as the person installing it gave it (unchecked)
+or `null`, and `grant`, sorted, as in the payload of section 11's install checks (`"*"` first when
+granted). An install that fails section 5's own checks before any
+extension is asked is an error to the caller, not an entry, and `restore()`
+writes none.
 
 ### Approval
 
@@ -399,6 +459,32 @@ features that react to the same event never race each other.
 
 `emit` MUST NOT deliver a `before.` event.
 
+### What a feature caused
+
+A feature isn't told of what it did itself. While the host serves a capability
+call from a feature, an `emit` or `before` made in that same async work MUST
+skip that feature, and every feature whose call led to it: if F's call causes
+an event, and G's handler for it makes a call that causes another, neither F
+nor G hears the second. All the user's other features do. Without this, a
+feature that waits for its own event waits for itself until it times out, and
+two that react to each other never stop.
+
+- This holds whether or not the capability waits for the event, and for what it
+  starts and doesn't wait for, for a moment after it has answered (10 seconds in
+  the reference SDKs). Later work isn't the call's any more.
+- A feature is the installed one, not its user: a chain through two users'
+  features skips both.
+- Scheduled events, `audit.written` and install checks (section 11) start with
+  nothing before them, and an event the app causes reaches everyone it concerns.
+- The SDK follows async work with what its platform has: `AsyncLocalStorage`
+  in Node, `contextvars` in Python. It doesn't cross a queue, another process or
+  a client: there, the event counts as the app's. In a browser, which has no
+  such thing yet, nothing is skipped.
+- **Before hooks aren't a guard against the feature that has them.** A
+  feature's own hook isn't asked about what it caused, so a rule a user wants
+  kept for every feature belongs in the host, in `canGrant` or in an install
+  check.
+
 ### Before hooks
 
 A before hook lets a user's features stop or change an action before the host
@@ -418,8 +504,8 @@ the action. The host MUST:
 1. Deliver only to `user`'s features that listen for `before.<name>`, one at a
    time, in install order. Each handler receives the payload as changed by the
    handlers before it.
-2. Before each handler, check `canGrant(user, scope)` again. A denied handler
-   is skipped.
+2. Before each handler, check the caller's scopes and `canGrant(user, scope)`
+   again, as for a call (section 6, step 5). A denied handler is skipped.
 3. Read each answer as one of:
    - nothing (`undefined` or `null`): go ahead;
    - `{ veto: reason }`, with a non-empty string reason (clipped to 500
@@ -616,7 +702,7 @@ these mistakes, introduced on purpose, fails at least one case:
   request that says the extension goes in the app, a check that never sees
   `"*"`, or a guide without the app's network domains; audit entries stamped
   with the machine's clock instead of the surface's; installs, refusals or
-  uninstalls that aren't audit entries, or are when there's no Graft's own
+  uninstalls that aren't audit entries, or are only with Graft's own
   surface, on `restore()`, or for an install that failed section 5's own
   checks; install entries without each check's answer, with a refusal
   counted as ok, or whose grant drops `"*"`; a capability named `graft.…`;
@@ -629,6 +715,12 @@ these mistakes, introduced on purpose, fails at least one case:
   deprecated capability; a brief against another app's contract, the wrong
   version, or without its deprecation notes or what's new; a request without
   its version, with steps from a run that failed, or without its fullest run;
+- a feature told of what it caused, by itself or through others (section 7);
+  a stopped feature that never runs again, or runs again without end; a name
+  installed twice that leaves both; an `inspect` that needs grants or leaves
+  out an ask; an uninstall for one user that takes another's; a key's scopes
+  that don't limit a call, a hook, a domain, a secret or what the run causes,
+  or that stay with the feature;
 - a served surface (section 13) without `authenticate`, that reads a body
   before signing in, lets in a wrong token, or fails open when the host's
   check throws or hangs; that shows one user another's features, requests,
@@ -638,7 +730,7 @@ these mistakes, introduced on purpose, fails at least one case:
   it replaces when the install fails; that tries a feature on the real app, or
   tells an agent the host's own errors.
 
-The Python SDK keeps 273 such broken copies as a standing test
+The Python SDK keeps 360 such broken copies as a standing test
 (`python/tests/test_mutations.py`).
 
 ## 10. Developer mode
@@ -894,26 +986,9 @@ audited on Graft's surface (its `audit` option), never on the app's, so an
 exporter never sees its own requests. `flush()` on the app MUST resolve only
 once every queued entry has been delivered; a host calls it before it stops.
 
-**Installs are audit entries.** While the app has Graft's own surface, the
-host MUST also write an audit entry, kept, passed to its `audit` option and
-queued for `audit.written` like any other, when:
-- a feature is installed (`capability` `graft.install`, `outcome`
-  `installed`, `ok` true);
-- an extension's check refuses an install (`graft.install`, `outcome`
-  `refused`, `ok` false, `featureId` null, `error` the install's error);
-- a feature is uninstalled, by the host's `uninstall(id)` (running or kept
-  by `restore()`) or by its own `uninstall()`, once (`graft.uninstall`,
-  `outcome` `uninstalled`, `ok` true).
-
-Besides the usual `at` (the surface's clock), `user`, `feature` (its name;
-`null` for a kept install that had no name), `featureId`, `featureHash`,
-`surfaceVersion` and `ms`, each carries `origin` as the person installing it gave it (unchecked)
-or `null`, and `grant`, sorted, as in the check's payload (`"*"` first when
-granted). An install or refusal also carries `checks`: each check's answer,
-in order, as `{ feature, ok, veto?, error? }`, so a refusal shows every
-check's reasons. An install that fails section 5's own checks before any
-extension is asked is an error to the caller, not an entry. `restore()`
-writes none, and without Graft's own surface installs aren't audit entries.
+Install, refusal and uninstall entries (section 6, Audit) go to them too. An
+install or refusal also carries `checks`: each check's answer, in order, as
+`{ feature, ok, veto?, error? }`, so a refusal shows every check's reasons.
 For example:
 
 ```json
@@ -1102,14 +1177,28 @@ nothing. The host:
 - MUST ask `authenticate` on every request, and before reading the body: there
   are no sessions;
 - MUST refuse a request when it returns nothing, throws, or takes over 5
-  seconds. An answer that isn't a string signs nobody in either: the request
-  gets `500`, saying what `authenticate` should return.
+  seconds. An answer of any other shape than the two here signs nobody in
+  either: the request gets `500`, saying what `authenticate` should return.
+
+It may also return `{ user, scopes }`, for a key limited to some scopes. What
+that request runs, and everything the run causes, may then use only those
+scopes, whatever a feature was granted: a capability, a before hook, a
+`net:<domain>` or a `secret:<name>` that needs another MUST be refused, naming
+the scope. The limit is the request's, not the feature's: another caller's run
+of the same feature at the same moment has its own. Asking for an install stays
+allowed, since a person answers it. No `scopes` means no limit, and an empty
+list allows none. A hook that is skipped this way lets the action go ahead, as
+any skipped hook does (section 7).
 
 Graft doesn't issue, store or check tokens itself.
 
 ### The endpoint
 
-One path takes MCP's Streamable HTTP. It answers each POST with one JSON
+One path takes MCP's Streamable HTTP. In Node, the function `endpoint()`
+returns takes a web `Request` and returns a `Response`, or takes Node's
+`(request, response)` and answers it, or takes a plain object. In Python it is
+a function of `(method, headers, body)`, and an ASGI app. A body that something
+else read first MUST be an error that says to mount the endpoint before it. It answers each POST with one JSON
 object and never opens a stream. In this order, the host MUST:
 1. answer `405` to anything but `POST`;
 2. answer `403` to a request with an `Origin` header: browsers send one, and
@@ -1186,7 +1275,7 @@ A request holds what section 10's holds, with `id`, `user`, `at`, `source` and
 - `approveInstall(id, { user? })` installs exactly that code, with exactly
   those scopes and that name, through every check of section 5, with
   `install request <id>` as its origin. It records the steps it was tried
-  with, then uninstalls what it replaces. An install that
+  with. As any install of that name, it replaces what the user had (section 5). An install that
   fails leaves the request waiting, and what's installed as it was;
 - `denyInstall(id, { user? })` marks it denied, which `features` shows.
 
@@ -1312,6 +1401,13 @@ starts from GRAFT.md alone has built an Actual feature on each.
   the whole grant list, so `["*", "net:api.example.com"]` silently dropped the
   domain. Now the other entries are kept, each still checked by the policy.
 
+- **What opening a surface on an app asked of its host (changed):** a feature
+  isn't told of what it caused (section 7); a run stopped for its limits no
+  longer stops the feature for good (section 4); `inspect`, `kept`, `user` on
+  `uninstall`, and an install that replaces its name (section 5); installs are
+  audit entries on every surface, and `internal` marks errors that aren't for
+  users (section 6); `authenticate` may limit a caller's scopes (section 13).
+
 ## Changes in 0.2
 
 Network access, storage, time and scheduled events (section 8) came from the
@@ -1329,7 +1425,7 @@ run one at a time in install order.
   around it by asking from the handler and using the yes from a command.
 - **More of Graft for extensions:** give-back formatters and developer-mode
   sample data aren't seams yet. Installs on Graft's own surface (the
-  extensions themselves) aren't audit entries; only the app's are.
+  extensions themselves) are entries in its own audit log, not the app's.
 - **Provenance:** `origin` is whatever the installer says. A check can tie
   code to a reviewed repository only through hashes the owner imports;
   signatures from the repository are the later step.
@@ -1339,13 +1435,5 @@ run one at a time in install order.
 
 - UI slots: declarative descriptions of buttons, panels and views that the host
   renders.
-- **Updating an installed feature:** approving an install request replaces the
-  older version of the same name (section 13). Installing by hand still leaves
-  both running, on the same storage, until the old one is uninstalled. A way
-  back is SHARING.md's update.
-- **Running a migration unattended:** `graft migrate` writes the brief; a host
-  or person hands it to an agent.
-- Features that run outside the host's process: every capability call would
-  cross a network. Section 13 serves the app, not its features.
-- Standard surfaces: shared contracts for a category (a "CRM" surface), so
-  features port between hosts. See VISION.md.
+- **Updating an installed feature:** installing a name again replaces it
+  (section 5). There is no way back yet; SHARING.md's update has one.
