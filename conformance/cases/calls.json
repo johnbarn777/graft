@@ -49,10 +49,11 @@
       "spec": "6.2",
       "steps": [
         { "install": "f", "grant": ["*"], "source": "export const commands = { a: () => graft.call(\"toString\", {}), b: () => graft.call(\"__proto__\", {}), c: () => graft.call(\"constructor\", {}) };" },
+        { "mark": "installed" },
         { "run": "f", "command": "a", "expect": { "error": [] } },
         { "run": "f", "command": "b", "expect": { "error": [] } },
         { "run": "f", "command": "c", "expect": { "error": [] } },
-        { "audit": { "where": { "ok": true }, "count": 0 } }
+        { "audit": { "since": "installed", "where": { "ok": true }, "count": 0 } }
       ]
     },
     {
@@ -88,7 +89,7 @@
         { "run": "f", "command": "deep", "expect": { "error": ["__proto__"] } },
         { "run": "f", "command": "ctor", "expect": { "error": ["constructor"] } },
         { "run": "f", "command": "top", "expect": { "error": ["__proto__"] } },
-        { "audit": { "where": { "ok": true }, "count": 0 } }
+        { "audit": { "where": { "capability": "notes.tag", "ok": true }, "count": 0 } }
       ]
     },
     {
@@ -156,6 +157,20 @@
         { "install": "f", "grant": ["notes:read"], "source": "export const needs = [\"notes.list\"];\nexport const commands = { list: () => graft.notes.list({}) };" },
         { "run": "f", "command": "list", "expect": { "result": [] } },
         { "audit": { "where": { "capability": "notes.list", "at": "2031-05-06T07:08:00.000Z" }, "count": 1 } }
+      ]
+    },
+    {
+      "name": "a plain error that carries a system code, or wraps another error, is internal too",
+      "spec": "6, Errors",
+      "surface": {"capabilities": {"notes.refused": {"scope": "notes:write", "behavior": {"throw": "connect ECONNREFUSED 10.0.0.7:5432", "code": "ECONNREFUSED"}}, "notes.wrapped": {"scope": "notes:write", "behavior": {"throw": "query to 10.0.0.8 failed", "cause": "timeout"}}, "notes.locked": {"scope": "notes:write", "behavior": {"throw": "That note is locked; unlock it first"}}}},
+      "steps": [
+        {"install": "f", "grant": ["notes:write"], "source": "export const needs = [\"notes.refused\", \"notes.wrapped\", \"notes.locked\"];\nexport const commands = { refused: () => graft.notes.refused({}), wrapped: () => graft.notes.wrapped({}), locked: () => graft.notes.locked({}) };"},
+        {"run": "f", "command": "refused", "expect": {"error": ["internal error"], "errorExcludes": ["10.0.0.7"]}},
+        {"run": "f", "command": "wrapped", "expect": {"error": ["internal error"], "errorExcludes": ["10.0.0.8"]}},
+        {"audit": {"where": {"capability": "notes.refused", "ok": false, "internal": true, "errorIncludes": "10.0.0.7"}, "count": 1}},
+        {"audit": {"where": {"capability": "notes.wrapped", "ok": false, "internal": true, "errorIncludes": "10.0.0.8"}, "count": 1}},
+        {"run": "f", "command": "locked", "expect": {"error": ["unlock it first"]}},
+        {"audit": {"where": {"internal": true}, "count": 2}}
       ]
     }
   ]

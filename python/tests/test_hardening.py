@@ -47,7 +47,7 @@ class Hardening(unittest.TestCase):
         gc.collect()
         self.assertLessEqual(len(live), 1)
 
-    def test_a_full_instance_stops_the_feature_instead_of_writing_at_address_zero(self):
+    def test_a_full_instance_is_thrown_away_instead_of_writing_at_address_zero(self):
         source = """export const commands = {
           go: async () => {
             await graft.storage.set({ key: "k", value: "A".repeat(200000) });
@@ -63,8 +63,7 @@ class Hardening(unittest.TestCase):
             f = await s.install(source, user="u")
             with self.assertRaisesRegex(graft.GraftError, "stopped"):
                 await asyncio.wait_for(f.run("go"), 3)
-            with self.assertRaisesRegex(graft.GraftError, "stopped"):
-                await f.run("ok")
+            self.assertEqual(await f.run("ok"), "ok")
             other = await s.install("export const commands = { ok: () => \"ok\" };", user="u")
             return await other.run("ok")
 

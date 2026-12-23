@@ -1869,8 +1869,7 @@
           "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};",
           "grant": [
             "*"
-          ],
-          "name": "Adder"
+          ]
         },
         {
           "install": "g",
@@ -1878,8 +1877,7 @@
           "source": "export const name = \"Adder\";\nexport const needs = [\"items.add\", \"items.list\"];\nexport const commands = {\n  \"Who\": async () => \"ran\",\n  \"Add\": { does: \"Add one.\", input: { n: \"number\" }, async run({ n }) { return graft.items.add({ n }); } },\n  \"Wipe\": async () => graft.items.wipe({}),\n  \"Count\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); return n; },\n};\n",
           "grant": [
             "*"
-          ],
-          "name": "Adder"
+          ]
         },
         {
           "tool": "run",
@@ -3895,6 +3893,705 @@
                 "ok": true
               }
             ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a key limited to scopes limits what its agent's runs may use, whatever the feature was granted",
+      "spec": "13, Signing in",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List.",
+            "scope": "items:read",
+            "effect": "read",
+            "behavior": {
+              "return": "listed"
+            }
+          },
+          "items.add": {
+            "does": "Add.",
+            "scope": "items:write",
+            "behavior": {
+              "return": "added"
+            }
+          }
+        },
+        "authenticate": {
+          "tokens": {
+            "t-ana": {
+              "user": "ana",
+              "scopes": [
+                "items:read"
+              ]
+            },
+            "t-full": "ana",
+            "t-object": {
+              "user": "ana"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "grant": [
+            "*"
+          ],
+          "source": "export const name = \"T\"; export const needs = [\"items.list\", \"items.add\"]; export const commands = { list: () => graft.items.list({}), add: () => graft.items.add({}), note: () => graft.storage.set({ key: \"k\", value: 1 }) };"
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "list"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": "listed"
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "add"
+          },
+          "includes": [
+            "items:write",
+            "key"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "note"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "audit": {
+            "last": {
+              "capability": "storage.set",
+              "ok": true
+            }
+          }
+        },
+        {
+          "audit": {
+            "where": {
+              "capability": "items.add",
+              "ok": false,
+              "errorIncludes": "items:write"
+            },
+            "count": 1
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-full",
+          "args": {
+            "feature": "f1",
+            "command": "add"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": "added"
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-object",
+          "args": {
+            "feature": "f1",
+            "command": "add"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": "added"
+            }
+          }
+        },
+        {
+          "run": "f",
+          "command": "add",
+          "expect": {
+            "result": "added"
+          }
+        },
+        {
+          "tool": "request_install",
+          "args": {
+            "code": "export const name = \"T\"; export const needs = [\"items.list\", \"items.add\"]; export const commands = { list: () => graft.items.list({}), add: () => graft.items.add({}), note: () => graft.storage.set({ key: \"k\", value: 1 }) };"
+          },
+          "expect": {
+            "resultMatches": {
+              "request": {
+                "status": "waiting"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "two callers of one feature at once are each held to their own key",
+      "spec": "13, Signing in",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List.",
+            "scope": "items:read",
+            "effect": "read",
+            "behavior": {
+              "return": "listed"
+            }
+          },
+          "items.add": {
+            "does": "Add.",
+            "scope": "items:write",
+            "behavior": {
+              "return": "added"
+            }
+          }
+        },
+        "authenticate": {
+          "tokens": {
+            "t-ana": {
+              "user": "ana",
+              "scopes": [
+                "items:read"
+              ]
+            },
+            "t-full": "ana",
+            "t-object": {
+              "user": "ana"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "grant": [
+            "*"
+          ],
+          "source": "export const name = \"T\"; export const needs = [\"items.list\", \"items.add\"]; export const commands = { list: () => graft.items.list({}), add: () => graft.items.add({}), note: () => graft.storage.set({ key: \"k\", value: 1 }) };"
+        },
+        {
+          "together": [
+            {
+              "tool": "run",
+              "as": "t-ana",
+              "args": {
+                "feature": "f1",
+                "command": "add"
+              }
+            },
+            {
+              "tool": "run",
+              "as": "t-full",
+              "args": {
+                "feature": "f1",
+                "command": "add"
+              }
+            },
+            {
+              "tool": "run",
+              "as": "t-ana",
+              "args": {
+                "feature": "f1",
+                "command": "list"
+              }
+            },
+            {
+              "tool": "run",
+              "as": "t-full",
+              "args": {
+                "feature": "f1",
+                "command": "list"
+              }
+            },
+            {
+              "tool": "run",
+              "as": "t-ana",
+              "args": {
+                "feature": "f1",
+                "command": "add"
+              }
+            }
+          ],
+          "expect": {
+            "result": [
+              "added",
+              "error",
+              "error",
+              "listed",
+              "listed"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "the limit goes with what the run causes: other features' handlers and before hooks",
+      "spec": "13, Signing in",
+      "surface": {
+        "capabilities": {
+          "items.list": {
+            "does": "List.",
+            "scope": "items:read",
+            "effect": "read",
+            "behavior": {
+              "return": "listed"
+            }
+          },
+          "items.add": {
+            "does": "Add.",
+            "scope": "items:write",
+            "behavior": {
+              "return": "added"
+            }
+          },
+          "items.save": {
+            "does": "Save.",
+            "scope": "items:save",
+            "behavior": {
+              "emit": "item.saved"
+            }
+          },
+          "items.check": {
+            "does": "Check.",
+            "scope": "items:save",
+            "behavior": {
+              "before": "item.save"
+            }
+          }
+        },
+        "events": {
+          "item.saved": "Saved."
+        },
+        "before": {
+          "item.save": {
+            "means": "About to save.",
+            "scope": "items:guard"
+          }
+        },
+        "authenticate": {
+          "tokens": {
+            "t-ana": {
+              "user": "ana",
+              "scopes": [
+                "items:save"
+              ]
+            },
+            "t-full": "ana",
+            "t-object": {
+              "user": "ana"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "grant": [
+            "*"
+          ],
+          "source": "export const needs = [\"items.save\", \"items.check\"]; export const commands = { save: () => graft.items.save({}), check: () => graft.items.check({}) };"
+        },
+        {
+          "install": "g",
+          "user": "ana",
+          "grant": [
+            "*"
+          ],
+          "source": "export const needs = [\"items.add\"]; export const on = { \"item.saved\": async () => { const said = await graft.items.add({}).catch((e) => e.message); await graft.storage.set({ key: \"said\", value: said }); }, \"before.item.save\": () => graft.storage.set({ key: \"asked\", value: true }).then(() => {}) }; export const commands = { said: () => graft.storage.get({ key: \"said\" }), asked: () => graft.storage.get({ key: \"asked\" }) };"
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "save"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": [
+                "g"
+              ]
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f2",
+            "command": "said"
+          },
+          "includes": [
+            "items:write"
+          ]
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "check"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f2",
+            "command": "asked"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": null
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-full",
+          "args": {
+            "feature": "f1",
+            "command": "save"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": [
+                "g"
+              ]
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f2",
+            "command": "said"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": "added"
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-full",
+          "args": {
+            "feature": "f1",
+            "command": "check"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f2",
+            "command": "asked"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "domains and secrets are scopes a key may lack too",
+      "spec": "13, Signing in",
+      "surface": {
+        "network": [
+          "*.example.com"
+        ],
+        "secrets": {
+          "key": {
+            "domain": "api.example.com",
+            "does": "A key."
+          }
+        },
+        "fetch": [
+          {
+            "urlPrefix": "https://"
+          }
+        ],
+        "authenticate": {
+          "tokens": {
+            "t-ana": {
+              "user": "ana",
+              "scopes": [
+                "net:api.example.com"
+              ]
+            },
+            "t-full": "ana",
+            "t-object": {
+              "user": "ana"
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "secret": {
+            "user": "ana",
+            "name": "key",
+            "value": "s3cr3t-key"
+          }
+        },
+        {
+          "install": "f",
+          "user": "ana",
+          "grant": [
+            "net:api.example.com",
+            "net:other.example.com",
+            "secret:key"
+          ],
+          "source": "export const network = [\"api.example.com\", \"other.example.com\"]; export const secrets = [\"key\"]; const get = (url, secret) => graft.net.fetch({ url, ...(secret && { secret }) }).then((r) => r.status); export const commands = { plain: () => get(\"https://api.example.com/\"), other: () => get(\"https://other.example.com/\"), secret: () => get(\"https://api.example.com/\", \"key\") };"
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "plain"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": 200
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "other"
+          },
+          "includes": [
+            "net:other.example.com"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-ana",
+          "args": {
+            "feature": "f1",
+            "command": "secret"
+          },
+          "includes": [
+            "secret:key"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": false
+            }
+          }
+        },
+        {
+          "fetched": {
+            "count": 1
+          }
+        },
+        {
+          "tool": "run",
+          "as": "t-full",
+          "args": {
+            "feature": "f1",
+            "command": "secret"
+          },
+          "expect": {
+            "resultMatches": {
+              "ok": true,
+              "result": 200
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "authenticate's answer of the wrong shape signs nobody in: scopes that aren't a list",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": {
+          "returns": {
+            "user": "ana",
+            "scopes": "items:read"
+          }
+        }
+      },
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "authenticate",
+            "scopes"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 500
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "authenticate's answer of the wrong shape signs nobody in: null scopes",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": {
+          "returns": {
+            "user": "ana",
+            "scopes": null
+          }
+        }
+      },
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "authenticate",
+            "scopes"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 500
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "authenticate's answer of the wrong shape signs nobody in: a misspelled field",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": {
+          "returns": {
+            "user": "ana",
+            "scope": [
+              "items:read"
+            ]
+          }
+        }
+      },
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "authenticate",
+            "scopes"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 500
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "authenticate's answer of the wrong shape signs nobody in: no user",
+      "spec": "13, Signing in",
+      "surface": {
+        "authenticate": {
+          "returns": {
+            "scopes": [
+              "items:read"
+            ]
+          }
+        }
+      },
+      "steps": [
+        {
+          "http": {
+            "body": {
+              "jsonrpc": "2.0",
+              "id": 1,
+              "method": "tools/list"
+            },
+            "as": "t-ana"
+          },
+          "includes": [
+            "authenticate",
+            "scopes"
+          ],
+          "expect": {
+            "resultMatches": {
+              "status": 500
+            }
           }
         }
       ]

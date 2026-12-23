@@ -102,6 +102,8 @@ test("the types match what the code takes and returns", async () => {
   await assert.rejects(serve(surface(served), { port: 0 }), /developer mode/);
 
   value("G.Contract", s.contract);
+  value("G.Inspection", await s.inspect(source));
+  value("Awaited<ReturnType<G.Surface['kept']>>", await s.kept("ana"));
   value("string[]", s.scopes);
   value("G.Feature['stats']", f.stats);
   value("G.Feature['logs']", f.logs);

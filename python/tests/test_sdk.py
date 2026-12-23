@@ -473,7 +473,9 @@ class Capabilities(unittest.TestCase):
             run(self.call(s))
         self.assertIn("internal error", str(caught.exception))
         self.assertNotIn("db-password", str(caught.exception))
-        self.assertIn("db-password", s.audit_log[-1]["error"])
+        entry = next(e for e in s.audit_log if "error" in e)
+        self.assertIn("db-password", entry["error"])
+        self.assertIs(entry["internal"], True)
 
     def test_non_json_results_are_internal_errors(self):
         for bad in ({1, 2}, float("nan"), object()):
@@ -684,7 +686,7 @@ class Restarts(unittest.TestCase):
 class Approvals(unittest.TestCase):
     def test_the_host_lists_approves_and_denies_and_answers_are_copies(self):
         seen = []
-        s = graft.surface(name="S", audit=lambda e: seen.append(e.get("approval")), capabilities={
+        s = graft.surface(name="S", audit=lambda e: "approval" in e and seen.append(e["approval"]), capabilities={
             "note.wipe": {"does": "Wipe.", "scope": "notes", "effect": "destructive", "input": {"id": "string"},
                           "run": lambda v, w: v["id"]}})
 

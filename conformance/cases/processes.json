@@ -889,6 +889,94 @@
           }
         }
       ]
+    },
+    {
+      "name": "processes that install one name at the same moment leave exactly one of them",
+      "spec": "5, Install; 5, Several processes",
+      "sharedStore": true,
+      "surface": {
+        "schedule": true
+      },
+      "steps": [
+        {
+          "restore": true,
+          "process": "a"
+        },
+        {
+          "restore": true,
+          "process": "b"
+        },
+        {
+          "restore": true,
+          "process": "c"
+        },
+        {
+          "together": [
+            {
+              "install": "a",
+              "process": "a",
+              "name": "digest",
+              "source": "export const on = { \"every.day\": () => 1 }; export const commands = { which: () => \"a\" };"
+            },
+            {
+              "install": "b",
+              "process": "b",
+              "name": "digest",
+              "source": "export const on = { \"every.day\": () => 1 }; export const commands = { which: () => \"b\" };"
+            },
+            {
+              "install": "c",
+              "process": "c",
+              "name": "digest",
+              "source": "export const on = { \"every.day\": () => 1 }; export const commands = { which: () => \"c\" };"
+            }
+          ],
+          "expect": {
+            "result": [
+              "installed",
+              "installed",
+              "installed"
+            ]
+          }
+        },
+        {
+          "clock": "2026-12-10T09:00"
+        },
+        {
+          "together": [
+            {
+              "tick": true,
+              "process": "a"
+            },
+            {
+              "tick": true,
+              "process": "b"
+            },
+            {
+              "tick": true,
+              "process": "c"
+            }
+          ],
+          "expect": {
+            "result": [
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "restore": true,
+          "process": "d",
+          "expect": {
+            "resultMatches": [
+              {
+                "ok": true
+              }
+            ]
+          }
+        }
+      ]
     }
   ]
 }

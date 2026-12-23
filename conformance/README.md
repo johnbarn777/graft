@@ -21,8 +21,8 @@ the page and in a web worker, start this and open the address it prints:
 npm run conformance:browser
 ```
 
-It runs every case except the 52 in `serve.json` that need `endpoint()`, which
-is Node's, plus two of its own ([browser/suite.js](browser/suite.js)).
+It runs every case except the 60 in `serve.json` that need `endpoint()`, which
+is Node's, and `causes.json`, since browsers can't follow async work yet, plus two of its own ([browser/suite.js](browser/suite.js)).
 
 ## Layout
 
@@ -33,6 +33,7 @@ is Node's, plus two of its own ([browser/suite.js](browser/suite.js)).
 | `cases/provenance.json` | Section 5: each install's hash and origin, and `featureHash` in audit entries |
 | `cases/approvals.json` | Section 6, Approval: calls that wait for a person's yes, approve, deny, expiry, bounds |
 | `cases/restart.json` | Section 5, Restarts: installs saved, restored with the same ids and grants, checked again, kept on failure |
+| `cases/causes.json` | Section 7, What a feature caused: who isn't told of an event or asked by a before hook, however the call that caused it ends |
 | `cases/processes.json` | Section 5, Several processes: installs, uninstalls, approvals, storage and the schedule across processes that share one store |
 | `cases/calls.json` | Section 6: the checks on each call, error sanitizing, audit |
 | `cases/schemas.json` | Sections 2, 6 and 12: inputs given as JSON Schema: what they accept and refuse, the contract, GRAFT.md, versions |
@@ -92,7 +93,7 @@ warning, not a failure.
 | `fetch` | The fake network, below. |
 | `secrets` | `{ "<name>": { domain, does, header?, prefix? } }`, as the SDK takes them. Stored values live apart from `store`, and survive `restart`. |
 | `devMode` | The host's developer mode: `{ user, actions?, show? }`. It returns a new surface built from the same definition with its own empty stores, as `user` (default `"u"`; `null` returns no user). `show` is returned as is. Each action is `{ does, returns }` (returned as is), `{ does, throws: "msg" }`, or `{ does }` (returns `{ "Input": input }`). `{ "throws": "msg" }` makes devMode itself throw. |
-| `authenticate` | How requests are signed in: `{ tokens: { "<token>": user } }` reads `Authorization: Bearer <token>`, `{ returns: v }` and `{ throws: "msg" }` do that for every request, and anything else is passed as it is. The surface then has no `devMode` itself: with one in the definition, the runner builds a separate developer-mode surface beside it, as a host's `graft.dev` file does. |
+| `authenticate` | How requests are signed in: `{ tokens: { "<token>": user } }` reads `Authorization: Bearer <token>` (`user` may be `{ user, scopes }`), `{ returns: v }` and `{ throws: "msg" }` do that for every request, and anything else is passed as it is. The surface then has no `devMode` itself: with one in the definition, the runner builds a separate developer-mode surface beside it, as a host's `graft.dev` file does. |
 | `devVersion` | The version of that separate developer mode. Default: the surface's. |
 | `extensions` | Graft's own surface's options, as the SDK takes them (`user`, `network`, `secrets`…), except `policy`, which the runner turns into its `canGrant` as above. `fetch` and `now` are left out, so the SDK's defaults (the case's fake network and clock) apply. Other keys are passed as they are, to check that they're refused. |
 
@@ -109,9 +110,10 @@ surface must fail with a message that contains each word.
 | `{ "who": true }` | Returns `{ user, feature }` from the caller. |
 | `{ "perUser": { "ana": v } }` | Returns the caller's entry. |
 | `{ "append": "field" }` | Appends the field to a log shared by the case, and returns the whole log. |
-| `{ "throw": "msg" }` | Throws a plain error. It must reach the feature. |
+| `{ "throw": "msg", code?, cause? }` | Throws a plain error. It must reach the feature. With `code`, an error the system made, or with `cause`, one made from another, it must not. An SDK whose language has no such thing throws its nearest. |
 | `{ "throwInternal": "msg" }` | Throws any other error. Only "internal error" may reach the feature. |
 | `{ "never": true }` | Never resolves. |
+| `{ "emit": event }` or `{ "before": action }`, `payload?, user?, wait?, delayMs?` | Tells `user`'s features (default: the caller's), and returns the aliases of those that heard. `wait: false` returns nothing at once and does it unawaited, `delayMs` later if given. |
 | `{ "unserializable": true }` | Returns a value that isn't JSON (a BigInt in Node, an arbitrary object in Python). |
 
 **Policy.** One of these:
@@ -145,7 +147,9 @@ the alias given in `install`.
 | `before: action, user?, payload?` | Ask the user's features before an action. The result is `{ payload, vetoed, deliveries }`, with features named by alias; check it with `expect.result`, `resultMatches` or `error`. `user: null` leaves the user out. |
 | `secret: { user?, name, value }` | Store a user's secret value (`null` removes it). `user` defaults to `"u"`. |
 | `secrets: user` | List the surface's secrets for that user, as `{ name, does, domain, stored }`. |
-| `uninstall: alias` | Uninstall by id on the surface (`uninstall(id)`), so it works on a feature a restore kept but didn't run. |
+| `uninstall: alias, user?` | Uninstall by id on the surface (`uninstall(id)`), as `user` if given, so it works on a feature a restore kept but didn't run. |
+| `inspect: source` | What the code is and asks for, without installing it. |
+| `kept: user, includes?` | The features a restore kept without running, as `{ feature: alias, name, error }`. `includes` lists words they must contain. |
 | `restore: true` | Call `restore()`. The result is a list of `{ feature, ok, error? }`, with `feature` as the alias given at install; check it with `expect.result` or `resultMatches`. `expect.restoreErrors` maps an alias to words its error must contain: the feature must have been kept. Restored features can then be run by their alias. |
 | `approvals: user \| true` | List approvals for that user (`true`: everyone's), in the spec's field names. Ids read `#1`, `#2`… in the order the approvals were asked for, in every SDK, and audit entries' `approval` uses the same names. |
 | `approve: "#n"`, `deny: "#n"`, `user?` | Answer an approval, as `user` if given. The result is the approval as listed. |
@@ -177,7 +181,7 @@ the alias given in `install`.
 | `authenticated: n` | `authenticate` has been asked `n` times in this case. |
 | `storeFails: text \| null, keys?` | From now on the host's store throws an error with this text (`null`: it works again), only for keys starting with `keys` if given. |
 | `sync: user` | Call `sync(user)`. The result is the aliases of the features that user then has in this process. |
-| `together: [step, ...]` | Take several steps at the same moment: `install`, `run`, `tick` or `approveInstall` (with `as`), each in its own `process`. The result is their outcomes, sorted: `"installed"`, what the command returned, how many deliveries the tick made, or `"error"`. |
+| `together: [step, ...]` | Take several steps at the same moment: `install`, `run`, `tick`, `tool` or `approveInstall` (with `as`), each in its own `process`. The result is their outcomes, sorted: `"installed"`, what the command or tool returned, how many deliveries the tick made, or `"error"`. |
 | `flush: true` | Wait for `flush()`: every audit entry so far has reached the extensions. |
 
 A step with `process: "name"` acts in that process of the host: a surface of its

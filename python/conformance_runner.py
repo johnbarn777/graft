@@ -57,8 +57,21 @@ def capability(definition, shared):
         if "append" in b:
             shared["log"].append(value[b["append"]])
             return list(shared["log"])
+        if "code" in b:
+            raise ConnectionRefusedError(b["throw"])
         if "throw" in b:
-            raise Exception(b["throw"])
+            raise Exception(b["throw"]) from (Exception(b["cause"]) if "cause" in b else None)
+        if "emit" in b or "before" in b:
+            async def tell():
+                await asyncio.sleep(b.get("delayMs", 0) / 1000)
+                return await shared["tell"](b, b.get("user", who.user))
+
+            if b.get("wait", True):
+                return await tell()
+            task = asyncio.create_task(tell())
+            shared["telling"].add(task)
+            task.add_done_callback(shared["telling"].discard)
+            return None
         if "throwInternal" in b:
             raise OSError(b["throwInternal"])
         if b.get("never"):
@@ -231,7 +244,7 @@ def _limits(raw):
 
 async def run_case(c, make_surface=graft.surface):
     package = make_surface.__module__.rsplit(".", 1)[0]
-    shared = {"log": []}
+    shared = {"log": [], "telling": set()}
 
     class Store(dict):
         """The host's store, which a storeFails step can break."""
@@ -376,6 +389,15 @@ async def run_case(c, make_surface=graft.surface):
             processes[name] = (build(), {})
         s, features = processes[name]
 
+    async def tell(b, user):
+        """What a capability with the behavior emit or before does: tell the features, and answer with who heard it."""
+        payload = b.get("payload", {})
+        heard = await s.emit(b["emit"], payload, user=user) if "emit" in b else \
+            (await s.before(b["before"], payload, user=user))["deliveries"]
+        return [alias(d["id"]) for d in heard]
+
+    shared["tell"] = tell
+
     async def together(steps):
         """Steps that different processes take at the same moment. Each one's outcome is a short value; they are
         sorted, since any may come first."""
@@ -394,6 +416,9 @@ async def run_case(c, make_surface=graft.surface):
                     f = await host.approve_install(step["approveInstall"])
                     mine[step["as"]], ids[step["as"]] = f, f.id
                     return "installed"
+                if "tool" in step:
+                    said = await call_tool(step)
+                    return said["result"] if said["ok"] else "error"
                 raise Exception(f"conformance runner: unknown step in together {json.dumps(step)}")
             outcome = await attempt(did)
             return "error" if "error" in outcome else outcome["value"]
@@ -471,6 +496,23 @@ async def run_case(c, make_surface=graft.surface):
         r = await served()(h.get("method", "POST"), headers, text)
         return {"status": r.status, "headers": dict(r.headers), "body": json.loads(r.body) if r.body else None}
 
+    async def call_tool(step):
+        """Call a served tool, for its structured result, or its text."""
+        args = step.get("args", {})
+        if "pad" in step:
+            args = {**args, "code": args["code"] + "\n//" + "x" * step["pad"]}
+        r = await http({"as": step.get("as", "t-ana"), "body": {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": step["tool"], "arguments": args}}})
+        if r["status"] != 200 or "error" in r["body"]:
+            raise Exception(f"{r['status']}: {(r['body'].get('error') or {}).get('message')}")
+        result = r["body"]["result"]
+        if result.get("structuredContent"):
+            return result["structuredContent"]
+        if result.get("isError"):
+            raise Exception(result["content"][0]["text"])
+        return result["content"][0]["text"]
+
     def mcp_line(message):
         if isinstance(message, str):
             return message
@@ -535,8 +577,18 @@ async def run_case(c, make_surface=graft.surface):
             elif kind == "secrets":
                 problem = check_outcome(expect, await attempt(lambda: s.secrets(step["secrets"])))
             elif kind == "uninstall":
-                await s.uninstall(ids[step["uninstall"]])
-                features.pop(step["uninstall"], None)
+                problem = check_outcome(expect, await attempt(lambda: s.uninstall(
+                    ids.get(step["uninstall"], step["uninstall"]), **({"user": step["user"]} if "user" in step else {}))))
+                if not (expect and "error" in expect):
+                    features.pop(step["uninstall"], None)
+            elif kind == "inspect":
+                code = step["inspect"]
+                problem = check_outcome(expect, await attempt(lambda: s.inspect("\n".join(code) if isinstance(code, list) else code)))
+            elif kind == "kept":
+                async def kept():
+                    return [{**{k: v for k, v in r.items() if k != "id"}, "feature": alias(r["id"])} for r in await s.kept(step["kept"])]
+                outcome = await attempt(kept)
+                problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), json.dumps(outcome.get("value")))
             elif kind == "restore":
                 async def restore():
                     results = await s.restore()
@@ -688,22 +740,7 @@ async def run_case(c, make_surface=graft.surface):
                 problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text) or \
                     extra_text(step.get("excludes"), text)
             elif kind == "tool":
-                async def called():
-                    args = step.get("args", {})
-                    if "pad" in step:
-                        args = {**args, "code": args["code"] + "\n//" + "x" * step["pad"]}
-                    r = await http({"as": step.get("as", "t-ana"), "body": {
-                        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                        "params": {"name": step["tool"], "arguments": args}}})
-                    if r["status"] != 200 or "error" in r["body"]:
-                        raise Exception(f"{r['status']}: {(r['body'].get('error') or {}).get('message')}")
-                    result = r["body"]["result"]
-                    if result.get("structuredContent"):
-                        return result["structuredContent"]
-                    if result.get("isError"):
-                        raise Exception(result["content"][0]["text"])
-                    return result["content"][0]["text"]
-                outcome = await attempt(called)
+                outcome = await attempt(lambda: call_tool(step))
                 value = outcome.get("value", outcome.get("error"))
                 text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
                 problem = check_outcome(expect, outcome) or missing_text(step.get("includes"), text) or \

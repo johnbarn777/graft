@@ -251,14 +251,14 @@
       "spec": "5, Install"
     },
     {
-      "name": "without Graft's own surface, installs and uninstalls aren't audit entries",
+      "name": "installs and uninstalls are audit entries, on any surface",
+      "spec": "6, Audit",
       "steps": [
-        { "install": "f", "source": "export const commands = { hi: () => \"hi\" };", "origin": "https://example.com/hi.js" },
-        { "uninstall": "f" },
-        { "audit": { "where": { "capability": "graft.install" }, "count": 0 } },
-        { "audit": { "where": { "capability": "graft.uninstall" }, "count": 0 } }
-      ],
-      "spec": "11, Graft's own surface"
+        {"install": "f", "source": "export const commands = { hi: () => \"hi\" };", "origin": "https://example.com/hi.js", "name": "Hi"},
+        {"uninstall": "f"},
+        {"audit": {"where": {"capability": "graft.install", "outcome": "installed", "ok": true, "user": "u", "feature": "Hi", "origin": "https://example.com/hi.js"}, "count": 1}},
+        {"audit": {"where": {"capability": "graft.uninstall", "outcome": "uninstalled", "ok": true, "feature": "Hi"}, "count": 1}}
+      ]
     }
   ]
 }

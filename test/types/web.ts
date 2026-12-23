@@ -4,6 +4,8 @@ import { surface, endpoint } from "graft-sdk";
 export const app = surface({ name: "x", fetch, store: localStorageStore() });
 const respond = endpoint(app, { dev: app });
 
+export const GET: (request: Request, context: { params: Promise<object> }) => Promise<Response> = respond;
+
 export async function POST(request: Request): Promise<Response> {
   const { status, headers, body } = await respond({ method: request.method, headers: request.headers, body: await request.arrayBuffer(), signal: request.signal });
   return new Response(body || null, { status, headers });

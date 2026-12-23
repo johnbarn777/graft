@@ -66,17 +66,18 @@
       ]
     },
     {
-      "name": "two installed versions of one feature both fire, though they share storage",
+      "name": "two unnamed installs of the same code share storage, and each still fires",
       "spec": "8, Scheduled events",
       "steps": [
-        {"install": "f", "name": "digest", "source": "export const on = { \"every.day\": (p) => ({ v: 1, previous: p.previous }) };"},
-        {"tick": "2026-12-10T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": {"v": 1, "previous": "2026-12-09"}}]}},
-        {"install": "g", "name": "digest", "source": "export const on = { \"every.day\": (p) => ({ v: 2, previous: p.previous }) };"},
+        {"install": "f", "source": "export const on = { \"every.day\": async (p) => { await graft.storage.set({ key: \"last\", value: p.day }); return p.previous; } };\nexport const commands = { last: () => graft.storage.get({ key: \"last\" }) };"},
+        {"tick": "2026-12-10T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": "2026-12-09"}]}},
+        {"install": "g", "source": "export const on = { \"every.day\": async (p) => { await graft.storage.set({ key: \"last\", value: p.day }); return p.previous; } };\nexport const commands = { last: () => graft.storage.get({ key: \"last\" }) };"},
+        {"run": "g", "command": "last", "expect": {"result": "2026-12-10"}},
         {"tick": "2026-12-10T10:00", "expect": {"deliveries": []}},
-        {"tick": "2026-12-11T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": {"v": 1, "previous": "2026-12-10"}}, {"feature": "g", "ok": true, "result": {"v": 2, "previous": "2026-12-10"}}]}},
+        {"tick": "2026-12-11T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": "2026-12-10"}, {"feature": "g", "ok": true, "result": "2026-12-10"}]}},
         {"restart": true},
         {"restore": true},
-        {"tick": "2026-12-12T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": {"v": 1, "previous": "2026-12-11"}}, {"feature": "g", "ok": true, "result": {"v": 2, "previous": "2026-12-11"}}]}}
+        {"tick": "2026-12-12T09:00", "expect": {"deliveries": [{"feature": "f", "ok": true, "result": "2026-12-11"}, {"feature": "g", "ok": true, "result": "2026-12-11"}]}}
       ]
     },
     {

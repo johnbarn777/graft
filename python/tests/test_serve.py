@@ -378,5 +378,57 @@ class ServeCommand(unittest.TestCase):
         self.assertRegex(r.stderr, r"No graft\.serve\.py here.*authenticate")
 
 
+class Asgi(unittest.TestCase):
+    """endpoint() as an ASGI app, driven as a server drives one."""
+
+    PING = b'{"jsonrpc":"2.0","id":1,"method":"ping"}'
+
+    def drive(self, parts, dev=None, auth=b"ana", hang_up_after=None):
+        dev = dev or graft.surface(name="Shop", dev_mode=lambda: {})
+        s = graft.surface(name="Shop", authenticate=lambda h: h.get("authorization"))
+
+        async def go():
+            left, sent = list(parts), []
+
+            async def receive():
+                if left:
+                    part = left.pop(0)
+                    return {"type": "http.request", "body": part, "more_body": bool(left)}
+                await asyncio.sleep(hang_up_after or 60)
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                sent.append(message)
+
+            scope = {"type": "http", "method": "POST", "path": "/", "headers": [
+                (b"Content-Type", b"application/json"), *([(b"authorization", auth)] if auth else [])]}
+            await graft.endpoint(s, dev=dev)(scope, receive, send)
+            self.assertEqual(left if auth else [], [], "the body is read to its end")
+            return (sent[0]["status"], sent[1]["body"]) if sent else None
+
+        return asyncio.run(go())
+
+    def test_it_answers_and_reads_a_long_body_to_its_end(self):
+        status, body = self.drive([self.PING[:9], self.PING[9:]])
+        self.assertEqual((status, json.loads(body)["result"]), (200, {}))
+        self.assertEqual(self.drive([b"x" * 700_000] * 5)[0], 413)
+        self.assertEqual(self.drive([self.PING], auth=None)[0], 401)
+
+    def test_a_caller_who_hangs_up_stops_what_they_started(self):
+        stopped = []
+
+        async def slow():
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                stopped.append(True)
+                raise
+
+        code = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                           "params": {"name": "try", "arguments": {"code": "export const commands = {};"}}}).encode()
+        self.assertIsNone(self.drive([code], graft.surface(name="Shop", dev_mode=slow), hang_up_after=0.1))
+        self.assertEqual(stopped, [True])
+
+
 if __name__ == "__main__":
     unittest.main()

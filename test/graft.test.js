@@ -204,11 +204,11 @@ test("review: no capability calls after a run ends, and a per-run call cap", asy
   f.uninstall();
 });
 
-test("review: a timed-out feature is stopped for good", async () => {
+test("review: a timed-out feature starts afresh on its next run", async () => {
   const { s } = app();
   const f = await s.install(feature(`export const needs = ["slow"]; export const commands = { wait: () => graft.slow(), ok: () => 1 };`), { user: "u", grant: ["basic"] });
   await assert.rejects(f.run("wait"), /Timed out/);
-  await assert.rejects(f.run("ok"), /Reinstall it/);
+  assert.equal(await f.run("ok"), 1);
   f.uninstall();
 });
 
@@ -275,7 +275,7 @@ test("restart: saved code that doesn't match its hash isn't run, and a store tha
 test("approvals: the host lists, approves and denies; answers are copies, and the audit hook sees the approval", async () => {
   const seen = [];
   const s = surface({
-    name: "S", audit: (e) => seen.push(e.approval),
+    name: "S", audit: (e) => e.approval && seen.push(e.approval),
     capabilities: { "note.wipe": { does: "Wipe.", scope: "notes", effect: "destructive", input: { id: "string" }, run: ({ id }) => id } },
   });
   const f = await s.install(`export const needs = ["note.wipe"]; export const commands = { w: (i) => graft.note.wipe(i) };`, { user: "u", grant: ["notes"] });

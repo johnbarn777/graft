@@ -23,7 +23,15 @@ function capability(def, shared) {
       if (b.who) return { user: who.user, feature: who.feature };
       if ("perUser" in b) return b.perUser[who.user] ?? null;
       if ("append" in b) return (shared.log.push(input[b.append]), [...shared.log]);
-      if ("throw" in b) throw new Error(b.throw);
+      if ("throw" in b) throw Object.assign(new Error(b.throw, b.cause && { cause: new Error(b.cause) }), b.code && { code: b.code });
+      if ("emit" in b || "before" in b) {
+        const tell = async () => {
+          if (b.delayMs) await new Promise((r) => setTimeout(r, b.delayMs));
+          return shared.tell(b, b.user ?? who.user);
+        };
+        if (b.wait !== false) return tell();
+        return void tell().catch(() => {});
+      }
       if ("throwInternal" in b) throw new TypeError(b.throwInternal);
       if (b.never) return new Promise(() => {});
       if (b.unserializable) return { n: 1n };
@@ -232,6 +240,11 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
 
   let s = build();
   let features = {};
+  /** What a capability with the behavior emit or before does: tell the features, and answer with who heard it. */
+  shared.tell = async (b, user) => {
+    const heard = b.emit ? await s.emit(b.emit, b.payload ?? {}, { user }) : (await s.before(b.before, b.payload ?? {}, { user })).deliveries;
+    return heard.map((d) => alias(d.id));
+  };
   /** The host's processes: each its own surface and features over the one store. Steps act in "main" unless they name another. */
   const processes = new Map();
   let current = "main";
@@ -259,6 +272,10 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
           const f = await host.approveInstall(step.approveInstall);
           (mine[step.as] = f), (ids[step.as] = f.id);
           return "installed";
+        }
+        if (step.tool) {
+          const said = await callTool(step);
+          return said.ok ? said.result : "error";
         }
         throw new Error(`conformance runner: unknown step in together ${JSON.stringify(step)}`);
       });
@@ -302,6 +319,15 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
     const text = repeat ? repeat.char.repeat(repeat.count) : typeof body === "string" ? body : mcpLine(body);
     const r = await served()({ method, headers: { "Content-Type": "application/json", ...(as && { Authorization: `Bearer ${as}` }), ...headers }, body: text });
     return { ...r, body: r.body ? JSON.parse(r.body) : null };
+  };
+  /** Call a served tool, for its structured result, or its text. */
+  const callTool = async (step) => {
+    const { status, body } = await http({ as: step.as ?? "t-ana", body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: step.tool, arguments: step.pad ? { ...step.args, code: `${step.args.code}\n//${"x".repeat(step.pad)}` } : step.args ?? {} } } });
+    if (status !== 200 || body.error) throw new Error(`${status}: ${body?.error?.message}`);
+    const { structuredContent, content, isError } = body.result;
+    if (structuredContent) return structuredContent;
+    if (isError) throw new Error(content[0].text);
+    return content[0].text;
   };
   const mcpLine = (message) => {
     if (typeof message === "string") return message;
@@ -359,9 +385,17 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
           problem = checkOutcome(step.expect, await attempt(() => s.secrets(step.secrets)));
           break;
         case "uninstall":
-          await s.uninstall(ids[step.uninstall]);
-          delete features[step.uninstall];
+          problem = checkOutcome(step.expect, await attempt(() => s.uninstall(ids[step.uninstall] ?? step.uninstall, step.user === undefined ? undefined : { user: step.user })));
+          if (!step.expect?.error) delete features[step.uninstall];
           break;
+        case "inspect":
+          problem = checkOutcome(step.expect, await attempt(() => s.inspect(Array.isArray(step.inspect) ? step.inspect.join("\n") : step.inspect)));
+          break;
+        case "kept": {
+          const outcome = await attempt(async () => (await s.kept(step.kept)).map(({ id, ...k }) => ({ feature: alias(id), ...k })));
+          problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, JSON.stringify(outcome.value));
+          break;
+        }
         case "restore": {
           const outcome = await attempt(async () => {
             const results = await s.restore();
@@ -501,14 +535,7 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
           break;
         }
         case "tool": {
-          const outcome = await attempt(async () => {
-            const { status, body } = await http({ as: step.as ?? "t-ana", body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: step.tool, arguments: step.pad ? { ...step.args, code: `${step.args.code}\n//${"x".repeat(step.pad)}` } : step.args ?? {} } } });
-            if (status !== 200 || body.error) throw new Error(`${status}: ${body?.error?.message}`);
-            const { structuredContent, content, isError } = body.result;
-            if (structuredContent) return structuredContent;
-            if (isError) throw new Error(content[0].text);
-            return content[0].text;
-          });
+          const outcome = await attempt(() => callTool(step));
           const text = typeof outcome.value === "string" ? outcome.value : JSON.stringify(outcome.value ?? outcome.error);
           problem = checkOutcome(step.expect, outcome) ?? missingText(step.includes, text) ?? extraText(step.excludes, text);
           break;

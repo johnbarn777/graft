@@ -1,5 +1,6 @@
 // The conformance suite in a browser, on the page or in a web worker: the same cases and steps as run.js, against the
-// package's browser entry. A case is left out only if it needs graft serve's endpoint(), which is Node's.
+// package's browser entry. A case is left out only if it needs graft serve's endpoint(), which is
+// Node's, or needs Graft to follow async work, which browsers can't do yet.
 import { surface, endpoint } from "graft-sdk";
 import * as devmode from "../../src/devmode.js";
 import * as mcp from "../../src/mcp.js";
@@ -40,7 +41,7 @@ export async function runInBrowser(where, only) {
   const suite = (await Promise.all(files.map(async (f) => casesOf(f.replace(/\.json$/, ""), await getJSON(`/conformance/cases/${f}`))))).flat();
   const report = { where, passed: 0, total: 0, excluded: {}, failures: [], files: {} };
   for (const c of [...suite, ...(only ? [] : BROWSER_CASES)]) {
-    if (c.steps?.some((step) => NODE_ONLY.some((kind) => kind in step))) {
+    if (c.file === "causes" || c.steps?.some((step) => [step, ...(step.together ?? [])].some((one) => NODE_ONLY.some((kind) => kind in one)))) {
       report.excluded[c.file] = (report.excluded[c.file] ?? 0) + 1;
       continue;
     }

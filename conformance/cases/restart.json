@@ -552,6 +552,125 @@
         }
       ],
       "spec": "5, Restarts"
+    },
+    {
+      "name": "a user's features that couldn't start again are listed with why, and only their own can be uninstalled for them",
+      "spec": "5, Restarts",
+      "surface": {
+        "capabilities": {
+          "notes.tag": {
+            "scope": "notes:tag",
+            "behavior": {
+              "return": null
+            }
+          }
+        }
+      },
+      "steps": [
+        {
+          "install": "f",
+          "user": "ana",
+          "name": "Tagger",
+          "grant": [
+            "notes:tag"
+          ],
+          "source": "export const needs = [\"notes.tag\"];"
+        },
+        {
+          "install": "g",
+          "user": "ana",
+          "source": "export const commands = { hi: () => 1 };"
+        },
+        {
+          "kept": "ana",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "restart": {
+            "capabilities": {}
+          }
+        },
+        {
+          "restore": true
+        },
+        {
+          "kept": "ana",
+          "includes": [
+            "notes.tag"
+          ],
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "f",
+                "name": "Tagger"
+              }
+            ]
+          }
+        },
+        {
+          "kept": "bo",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "uninstall": "f",
+          "user": "bo",
+          "expect": {
+            "error": [
+              "no feature"
+            ]
+          }
+        },
+        {
+          "uninstall": "g",
+          "user": "bo",
+          "expect": {
+            "error": [
+              "no feature"
+            ]
+          }
+        },
+        {
+          "run": "g",
+          "command": "hi",
+          "expect": {
+            "result": 1
+          }
+        },
+        {
+          "kept": "ana",
+          "expect": {
+            "resultMatches": [
+              {
+                "feature": "f"
+              }
+            ]
+          }
+        },
+        {
+          "uninstall": "f",
+          "user": "ana"
+        },
+        {
+          "kept": "ana",
+          "expect": {
+            "result": []
+          }
+        },
+        {
+          "uninstall": "g",
+          "user": "ana"
+        },
+        {
+          "sync": "ana",
+          "expect": {
+            "result": []
+          }
+        }
+      ]
     }
   ]
 }

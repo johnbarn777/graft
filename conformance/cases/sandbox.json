@@ -165,7 +165,7 @@
       ]
     },
     {
-      "name": "timeout is final: a run past its wall-clock limit stops the feature until it is reinstalled",
+      "name": "a run past its wall-clock limit is stopped, and the next one runs",
       "spec": "4.4, 4.6",
       "steps": [
         {
@@ -174,9 +174,10 @@
             "notes:read"
           ],
           "limits": {
-            "ms": 300
+            "ms": 250,
+            "memoryMB": 8
           },
-          "source": "export const needs = [\"notes.hang\"];\nexport const commands = { hang: () => graft.notes.hang({}), ok: () => \"ok\" };"
+          "source": "export const needs = [\"notes.hang\"];\nlet n = 0;\nexport const commands = { hang: () => graft.notes.hang({}), spin: () => { while (true) {} }, hog: () => { const a = []; while (true) a.push(\"x\".repeat(100000) + a.length); }, ok: () => \"ok\",\n  memory: () => ++n, save: () => graft.storage.set({ key: \"k\", value: 7 }), saved: () => graft.storage.get({ key: \"k\" }) };"
         },
         {
           "run": "f",
@@ -194,23 +195,6 @@
         },
         {
           "run": "f",
-          "command": "ok",
-          "expect": {
-            "error": []
-          }
-        },
-        {
-          "install": "g",
-          "grant": [
-            "notes:read"
-          ],
-          "limits": {
-            "ms": 300
-          },
-          "source": "export const needs = [\"notes.hang\"];\nexport const commands = { hang: () => graft.notes.hang({}), ok: () => \"ok\" };"
-        },
-        {
-          "run": "g",
           "command": "ok",
           "expect": {
             "result": "ok"
@@ -340,6 +324,218 @@
               "ok": true
             },
             "count": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "stopped for any limit, a feature's next run starts it afresh: what it saved is there, what it held in memory isn't",
+      "spec": "4.4, 4.6",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes:read"
+          ],
+          "limits": {
+            "ms": 250,
+            "memoryMB": 8
+          },
+          "source": "export const needs = [\"notes.hang\"];\nlet n = 0;\nexport const commands = { hang: () => graft.notes.hang({}), spin: () => { while (true) {} }, hog: () => { const a = []; while (true) a.push(\"x\".repeat(100000) + a.length); }, ok: () => \"ok\",\n  memory: () => ++n, save: () => graft.storage.set({ key: \"k\", value: 7 }), saved: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "f",
+          "command": "save",
+          "expect": {
+            "ok": true
+          }
+        },
+        {
+          "run": "f",
+          "command": "memory",
+          "expect": {
+            "result": 1
+          }
+        },
+        {
+          "run": "f",
+          "command": "memory",
+          "expect": {
+            "result": 2
+          }
+        },
+        {
+          "run": "f",
+          "command": "hang",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "memory",
+          "expect": {
+            "result": 1
+          }
+        },
+        {
+          "run": "f",
+          "command": "saved",
+          "expect": {
+            "result": 7
+          }
+        },
+        {
+          "run": "f",
+          "command": "spin",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "memory",
+          "expect": {
+            "result": 1
+          }
+        },
+        {
+          "run": "f",
+          "command": "hog",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "memory",
+          "expect": {
+            "result": 1
+          }
+        },
+        {
+          "run": "f",
+          "command": "saved",
+          "expect": {
+            "result": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": "stopped 3 times in a row, a feature stays stopped, and the error says what to do",
+      "spec": "4.6",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes:read"
+          ],
+          "limits": {
+            "ms": 250,
+            "memoryMB": 8
+          },
+          "source": "export const needs = [\"notes.hang\"];\nlet n = 0;\nexport const commands = { hang: () => graft.notes.hang({}), spin: () => { while (true) {} }, hog: () => { const a = []; while (true) a.push(\"x\".repeat(100000) + a.length); }, ok: () => \"ok\",\n  memory: () => ++n, save: () => graft.storage.set({ key: \"k\", value: 7 }), saved: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "f",
+          "command": "hang",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "spin",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "hang",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "ok",
+          "expect": {
+            "error": [
+              "3 times",
+              "install"
+            ]
+          }
+        },
+        {
+          "install": "g",
+          "source": "export const commands = { ok: () => \"ok\" };"
+        },
+        {
+          "run": "g",
+          "command": "ok",
+          "expect": {
+            "result": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a run that works starts the count of stops again",
+      "spec": "4.6",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes:read"
+          ],
+          "limits": {
+            "ms": 250,
+            "memoryMB": 8
+          },
+          "source": "export const needs = [\"notes.hang\"];\nlet n = 0;\nexport const commands = { hang: () => graft.notes.hang({}), spin: () => { while (true) {} }, hog: () => { const a = []; while (true) a.push(\"x\".repeat(100000) + a.length); }, ok: () => \"ok\",\n  memory: () => ++n, save: () => graft.storage.set({ key: \"k\", value: 7 }), saved: () => graft.storage.get({ key: \"k\" }) };"
+        },
+        {
+          "run": "f",
+          "command": "hang",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "spin",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "ok",
+          "expect": {
+            "result": "ok"
+          }
+        },
+        {
+          "run": "f",
+          "command": "hang",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "spin",
+          "expect": {
+            "error": []
+          }
+        },
+        {
+          "run": "f",
+          "command": "ok",
+          "expect": {
+            "result": "ok"
           }
         }
       ]

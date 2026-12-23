@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
-import { request as httpRequest } from "node:http";
+import { Agent, createServer, request as httpRequest } from "node:http";
+import { Readable } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -26,6 +27,13 @@ export const make = (extra) => surface({ name: "Shop", version: "1.0.0", capabil
   writeFileSync(join(dir, "graft.serve.js"), `import { make } from "./app.mjs";\nexport default make({ authenticate: (h) => ({ "Bearer t-ana": "ana", "Bearer t-bob": "bob" })[h.authorization] });\n`);
   return dir;
 }
+const alive = (pid) => {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+};
 const load = async (dir) => (await import(pathToFileURL(join(dir, "graft.serve.js")).href)).default;
 const post = (url, body, { token = "t-ana", ...headers } = {}) =>
   fetch(url, { method: "POST", headers: { "content-type": "application/json", ...(token && { authorization: `Bearer ${token}` }), ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
@@ -86,13 +94,6 @@ if (process.env.GRAFT_DEV_FLOOD) writeSync(4, "x".repeat(5 * 1024 * 1024));` });
   const saved = { ...process.env };
   Object.assign(process.env, { GRAFT_TOKEN: "a-secret-token-of-the-real-app", DATABASE_URL: "postgres://real", GRAFT_DEV_PIDS: pids });
   const served = await serve(await load(dir), { dev: join(dir, "graft.dev.js"), port: 0 });
-  const alive = (pid) => {
-    try {
-      return process.kill(pid, 0);
-    } catch {
-      return false;
-    }
-  };
   try {
     assert.equal((await tool(served.url, "try", { code: COUNTER, args: ["go"] })).isError, false);
     rmSync(pids, { force: true });
@@ -207,6 +208,86 @@ test("graft serve says what's missing: graft.serve.js, authenticate, a good port
     rmSync(join(dir, "graft.serve.js"));
     assert.match(run().stderr, /No graft\.serve\.js here.*authenticate/);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** An app whose endpoint is mounted on Node's own server, and a way to post to it over one kept-alive connection. */
+async function mounted(mount, options = {}) {
+  const make = (extra) => surface({ name: "Shop", version: "1.0.0", ...extra });
+  const dev = options.dev ?? make({ devMode: async () => ({ surface: make(), user: "sample" }) });
+  const server = createServer(mount(endpoint(make({ authenticate: (h) => h.authorization }), { dev })));
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
+  const sockets = new Set();
+  const send = (body, headers = {}) => new Promise((done, fail) => {
+    const r = httpRequest({ port: server.address().port, host: "127.0.0.1", method: "POST", agent, headers: { "content-type": "application/json", authorization: "ana", "content-length": Buffer.byteLength(body), ...headers } }, (res) => {
+      let text = "";
+      res.on("data", (d) => (text += d));
+      res.on("end", () => done({ status: res.statusCode, text }));
+    });
+    r.on("socket", (socket) => sockets.add(socket)).on("error", fail).end(body);
+  });
+  return { server, send, sockets, close: () => (agent.destroy(), server.closeAllConnections(), server.close()) };
+}
+const PING = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
+/** What a framework with web requests does around a route: the body is the socket's own stream. */
+const asWeb = (route) => async (request, response) => {
+  const answer = await route(new Request("http://x/mcp", { method: request.method, headers: request.headers, body: Readable.toWeb(request), duplex: "half" }));
+  assert.ok(answer instanceof Response);
+  response.writeHead(answer.status, Object.fromEntries(answer.headers)).end(await answer.text());
+};
+
+test("endpoint answers Node's requests and web Requests, and a body over the limit leaves the connection usable", async () => {
+  for (const mount of [(mcp) => mcp, asWeb]) {
+    const { send, sockets, close } = await mounted(mount);
+    try {
+      assert.deepEqual(JSON.parse((await send(PING)).text).result, {});
+      assert.equal((await send("x".repeat(3_000_000))).status, 413);
+      assert.equal((await send(PING)).status, 200);
+      assert.equal((await send(PING, { authorization: "" })).status, 401);
+      assert.equal((await send(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status, 202);
+      assert.equal(sockets.size, 1, "all of it went over one connection");
+    } finally {
+      close();
+    }
+  }
+});
+
+test("a body that was read before endpoint could says where to mount it", async () => {
+  const drained = async (request) => {
+    for await (const chunk of request) void chunk;
+  };
+  for (const mount of [(mcp) => async (request, response) => (await drained(request), mcp(request, response)), (mcp) => asWeb(async (request) => (await request.text(), mcp(request)))]) {
+    const { send, close } = await mounted(mount);
+    try {
+      const { status, text } = await send(PING);
+      assert.equal(status, 500);
+      assert.match(text, /Mount it before.*express\.json\(\)/);
+    } finally {
+      close();
+    }
+  }
+});
+
+test("mounted on Node's server, a caller who hangs up stops what they started", async () => {
+  const dir = app({ dev: 'import { writeFileSync } from "node:fs"; writeFileSync(new URL("./pid", import.meta.url), String(process.pid));' });
+  const { server, close } = await mounted((mcp) => mcp, { dev: join(dir, "graft.dev.js") });
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "try", arguments: { code: "export const commands = { go: async () => { for (;;) await graft.time.now({}).catch(() => {}); } };", args: ["go"] } } });
+  try {
+    const r = httpRequest({ port: server.address().port, host: "127.0.0.1", method: "POST", headers: { "content-type": "application/json", authorization: "ana" } });
+    r.on("error", () => {}).end(body);
+    let pid;
+    for (let i = 0; i < 100 && !pid; i++) {
+      await new Promise((done) => setTimeout(done, 50));
+      try { pid = Number(readFileSync(join(dir, "pid"), "utf8")); } catch {}
+    }
+    assert.ok(alive(pid));
+    r.destroy();
+    for (let i = 0; i < 60 && alive(pid); i++) await new Promise((done) => setTimeout(done, 50));
+    assert.equal(alive(pid), false);
+  } finally {
+    close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

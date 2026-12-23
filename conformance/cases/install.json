@@ -144,6 +144,49 @@
           { "feature": "b", "ok": true, "result": "b" }
         ] } }
       ]
+    },
+    {
+      "name": "inspect says what code is and asks for, and leaves nothing behind",
+      "spec": "5, Inspect",
+      "surface": {"capabilities": {"notes.list": {"does": "Lists notes.", "scope": "notes:read", "effect": "read", "behavior": {"return": []}}, "notes.wipe": {"does": "Deletes every note.", "scope": "notes:write", "effect": "destructive", "behavior": {"return": null}}}, "before": {"note.add": {"means": "A note is about to be added.", "scope": "notes:check"}}, "network": ["*.example.com"], "secrets": {"key": {"domain": "api.example.com", "does": "A key."}}},
+      "steps": [
+        {"inspect": ["export const name = \"Tidy\";", "export const needs = [\"notes.list\", \"notes.wipe\"];", "export const network = [\"api.example.com\"];", "export const secrets = [\"key\"];", "try { graft.notes.wipe({}); } catch {}", "export const on = { \"note.saved\": () => {}, \"before.note.add\": () => {} };", "export const commands = { \"Tidy up\": { does: \"Tidies.\", input: { days: \"number?\" }, run: () => 1 }, plain: () => 2 };"], "expect": {"resultMatches": {"name": "Tidy", "commands": [{"name": "Tidy up", "does": "Tidies.", "input": {"days": "number?"}}, {"name": "plain", "does": null, "input": null}], "events": ["note.saved"], "asks": [{"scope": "notes:read", "means": "Lists notes.", "effect": "read", "approval": false}, {"scope": "notes:write", "means": "Deletes every note.", "effect": "destructive", "approval": true}, {"scope": "notes:check", "means": "A note is about to be added."}, {"scope": "net:api.example.com"}, {"scope": "secret:key"}]}}},
+        {"audit": {"where": {}, "count": 0}},
+        {"kept": "u", "expect": {"result": []}},
+        {"sync": "u", "expect": {"result": []}},
+        {"store": {"size": 0}}
+      ]
+    },
+    {
+      "name": "inspect refuses code that doesn't fit with install's errors, and cuts down what the feature says",
+      "spec": "5, Inspect",
+      "steps": [
+        {"inspect": "export const needs = [\"notes.burn\"];", "expect": {"error": ["notes.burn", "notes.list"]}},
+        {"inspect": "export const network = [\"evil.test\"];", "expect": {"error": ["evil.test"]}},
+        {"inspect": "export const commands = {", "expect": {"error": []}},
+        {"inspect": "export const name = \"n\".repeat(5000); export const commands = { [\"c\".repeat(5000)]: { does: \"d\".repeat(5000), run() {} } };", "expect": {"resultMatches": {"name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn…", "commands": [{"name": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc…", "does": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd…"}]}}}
+      ]
+    },
+    {
+      "name": "installing under a name the user already has replaces that feature, and keeps its storage",
+      "spec": "5, Install",
+      "steps": [
+        {"install": "old", "name": "digest", "source": "export const commands = { save: ({ v }) => graft.storage.set({ key: \"v\", value: v }), saved: () => graft.storage.get({ key: \"v\" }), which: () => \"old\" };"},
+        {"install": "other", "user": "bo", "name": "digest", "source": "export const commands = { save: ({ v }) => graft.storage.set({ key: \"v\", value: v }), saved: () => graft.storage.get({ key: \"v\" }), which: () => \"bo's\" };"},
+        {"install": "plain", "source": "export const commands = { save: ({ v }) => graft.storage.set({ key: \"v\", value: v }), saved: () => graft.storage.get({ key: \"v\" }), which: () => \"old\" };"},
+        {"run": "old", "command": "save", "input": {"v": 1}},
+        {"install": "bad", "name": "digest", "source": "export const needs = [\"nope\"];", "expect": {"error": ["nope"]}},
+        {"run": "old", "command": "which", "expect": {"result": "old"}},
+        {"install": "new", "name": "digest", "source": "export const commands = { save: ({ v }) => graft.storage.set({ key: \"v\", value: v }), saved: () => graft.storage.get({ key: \"v\" }), which: () => \"new\" };"},
+        {"commands": "u", "expect": {"resultMatches": [{"feature": "plain", "command": "save"}, {"feature": "plain", "command": "saved"}, {"feature": "plain", "command": "which"}, {"feature": "new", "command": "save"}, {"feature": "new", "command": "saved"}, {"feature": "new", "command": "which"}]}},
+        {"run": "new", "command": "saved", "expect": {"result": 1}},
+        {"run": "old", "command": "which", "expect": {"error": ["uninstalled"]}},
+        {"run": "other", "command": "which", "expect": {"result": "bo's"}},
+        {"run": "plain", "command": "which", "expect": {"result": "old"}},
+        {"audit": {"where": {"capability": "graft.uninstall", "feature": "digest", "user": "u", "outcome": "uninstalled"}, "count": 1}},
+        {"restart": true},
+        {"restore": true, "expect": {"resultMatches": [{"feature": "other", "ok": true}, {"feature": "plain", "ok": true}, {"feature": "new", "ok": true}]}}
+      ]
     }
   ]
 }

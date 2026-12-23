@@ -1,0 +1,114 @@
+{
+  "about": "Section 7, What a feature caused: a feature isn't told of what its own calls led to. They need the SDK to follow async work, which a browser can't yet.",
+  "surface": {
+    "capabilities": {
+      "items.add": {"scope": "items", "behavior": {"emit": "item.added"}},
+      "items.later": {"scope": "items", "behavior": {"emit": "item.added", "wait": false}},
+      "items.muchLater": {"scope": "items", "behavior": {"emit": "item.added", "wait": false, "delayMs": 40}},
+      "items.remove": {"scope": "items", "behavior": {"emit": "item.removed"}},
+      "items.removeLater": {"scope": "items", "behavior": {"emit": "item.removed", "wait": false, "delayMs": 10}},
+      "items.check": {"scope": "items", "behavior": {"before": "item.add"}},
+      "items.give": {"scope": "items", "behavior": {"emit": "item.added", "user": "bo"}},
+      "items.takeBack": {"scope": "items", "behavior": {"emit": "item.removed", "user": "ana"}}
+    },
+    "events": {"item.added": "An item was added.", "item.removed": "An item was removed."},
+    "before": {"item.add": {"means": "An item is about to be added.", "scope": "items"}},
+    "limits": {"ms": 2000}
+  },
+  "cases": [
+    {
+      "name": "a feature isn't told of what its own call caused; the user's others are",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "grant": ["items"], "source": ["export const needs = [\"items.add\"];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { go: () => graft.items.add({}), heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "g", "source": ["export const needs = [];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"run": "f", "command": "go", "expect": {"result": ["g"]}},
+        {"run": "f", "command": "heard", "expect": {"result": null}},
+        {"run": "g", "command": "heard", "expect": {"result": 1}}
+      ]
+    },
+    {
+      "name": "nor when the call didn't wait for the event to be delivered",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "grant": ["items"], "source": ["export const needs = [\"items.later\"];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { go: () => graft.items.later({}), heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "g", "source": ["export const needs = [];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"run": "f", "command": "go"},
+        {"sleep": 60},
+        {"run": "f", "command": "heard", "expect": {"result": null}},
+        {"run": "g", "command": "heard", "expect": {"result": 1}}
+      ]
+    },
+    {
+      "name": "nor when the event comes after the call has answered",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "grant": ["items"], "source": ["export const needs = [\"items.muchLater\"];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { go: () => graft.items.muchLater({}), heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "g", "source": ["export const needs = [];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"run": "f", "command": "go"},
+        {"sleep": 150},
+        {"run": "f", "command": "heard", "expect": {"result": null}},
+        {"run": "g", "command": "heard", "expect": {"result": 1}}
+      ]
+    },
+    {
+      "name": "what a delivery leads to is caused by every feature before it, so none of them hears it",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "grant": ["items"], "source": ["export const needs = [\"items.add\"];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  }, \"item.removed\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { go: () => graft.items.add({}), heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "g", "grant": ["items"], "source": ["export const needs = [\"items.remove\"];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); await graft.items.remove({}); }, \"item.removed\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); await graft.items.remove({}); } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "h", "source": ["export const needs = [];", "export const on = { \"item.removed\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"run": "f", "command": "go", "expect": {"result": ["g"]}},
+        {"run": "f", "command": "heard", "expect": {"result": null}},
+        {"run": "g", "command": "heard", "expect": {"result": 1}},
+        {"run": "h", "command": "heard", "expect": {"result": 1}}
+      ]
+    },
+    {
+      "name": "two features that react to each other without waiting don't go round for ever",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "grant": ["items"], "source": ["export const needs = [\"items.removeLater\"];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); await graft.items.removeLater({}); } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "g", "grant": ["items"], "source": ["export const needs = [\"items.muchLater\"];", "export const on = { \"item.removed\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); await graft.items.muchLater({}); } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"emit": "item.added", "user": "u", "expect": {"deliveries": [{"feature": "f", "ok": true}]}},
+        {"sleep": 300},
+        {"run": "f", "command": "heard", "expect": {"result": 1}},
+        {"run": "g", "command": "heard", "expect": {"result": 1}}
+      ]
+    },
+    {
+      "name": "a before hook isn't asked about what its own feature is doing; the user's other hooks are",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "grant": ["items"], "source": "export const needs = [\"items.check\"];\nexport const on = { \"before.item.add\": () => ({ veto: \"never\" }) };\nexport const commands = { go: () => graft.items.check({}) };"},
+        {"install": "g", "grant": ["items"], "source": "export const on = { \"before.item.add\": () => {} };"},
+        {"run": "f", "command": "go", "expect": {"result": ["g"]}},
+        {"before": "item.add", "expect": {"resultMatches": {"vetoed": {"feature": "f", "reason": "never"}}}}
+      ]
+    },
+    {
+      "name": "it hears the same event again when the app causes it",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "grant": ["items"], "source": ["export const needs = [\"items.add\"];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { go: () => graft.items.add({}), heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "g", "source": ["export const needs = [];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"run": "f", "command": "go"},
+        {"emit": "item.added", "user": "u", "expect": {"deliveries": [{"feature": "f", "ok": true}, {"feature": "g", "ok": true}]}},
+        {"run": "f", "command": "heard", "expect": {"result": 1}},
+        {"run": "g", "command": "heard", "expect": {"result": 2}}
+      ]
+    },
+    {
+      "name": "a cause reaches across users: what one user's feature led another's to do doesn't come back to it",
+      "spec": "7, What a feature caused",
+      "steps": [
+        {"install": "f", "user": "ana", "grant": ["items"], "source": ["export const needs = [\"items.give\"];", "export const on = { \"item.removed\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { go: () => graft.items.give({}), heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "k", "user": "ana", "source": ["export const needs = [];", "export const on = { \"item.removed\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "g", "user": "bo", "grant": ["items"], "source": ["export const needs = [\"items.takeBack\"];", "export const on = { \"item.added\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n }); await graft.items.takeBack({}); } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"run": "f", "command": "go", "expect": {"result": ["g"]}},
+        {"run": "f", "command": "heard", "expect": {"result": null}},
+        {"run": "k", "command": "heard", "expect": {"result": 1}}
+      ]
+    }
+  ]
+}
