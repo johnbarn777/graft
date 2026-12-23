@@ -358,7 +358,7 @@ async def _asgi(respond, scope, receive, send):
     """Answer one ASGI request. The body is read to its end, so that the connection can be used again, and what a
     caller who hangs up was trying on the sample data is stopped."""
     if scope["type"] != "http":
-        raise GraftError(f"endpoint() answers HTTP requests, not {scope['type']}. Mount it at a path of its own, like /mcp")
+        raise GraftError(f"Graft answers HTTP requests, not {scope['type']}. Mount it at a path of its own, like /mcp or /graft")
     headers = {}
     for key, value in scope["headers"]:
         key, value = key.decode("latin-1").lower(), value.decode("latin-1")

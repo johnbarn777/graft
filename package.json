@@ -9,6 +9,7 @@
   "scripts": {
     "test": "node --test",
     "demo": "node examples/notes/demo.js",
+    "demo:panel": "node examples/notes/panel.js",
     "conformance": "node conformance/run.js",
     "conformance:browser": "node conformance/browser/server.js"
   },
@@ -25,9 +26,15 @@
   },
   "type": "module",
   "exports": {
-    "types": "./src/index.d.ts",
-    "browser": "./src/browser.js",
-    "default": "./src/index.js"
+    ".": {
+      "types": "./src/index.d.ts",
+      "browser": "./src/browser.js",
+      "default": "./src/index.js"
+    },
+    "./panel": {
+      "types": "./src/graft-panel.d.ts",
+      "default": "./src/graft-panel.js"
+    }
   },
   "imports": {
     "#async-context": {

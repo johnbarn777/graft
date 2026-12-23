@@ -39,6 +39,7 @@ POLICY_SECONDS = 2.0
 EFFECTS = ("read", "write", "destructive")
 APPROVAL_HOURS = 24
 APPROVALS_WAITING = 20
+RUN_KEEP = 10_000  # the longest command and input kept with an approval, to offer running it again
 REQUESTS_KEEP = 20
 REQUESTS_SIZE = 2 * 1024 * 1024
 _NAME = re.compile(r"^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$", re.ASCII)
@@ -363,7 +364,7 @@ class Surface:
 
         await self._update_list(APPROVALS_KEY, "approvals", "approvals", live)
 
-    async def _approval(self, feature, capability, cap, value, entry):
+    async def _approval(self, feature, capability, cap, value, entry, command):
         """Use an approval for this exact call, or ask for one. Returns once there is a yes, used up; raises while
         there is none."""
         key = to_json([feature.id, capability, json.dumps(value, sort_keys=True, ensure_ascii=False,
@@ -385,6 +386,7 @@ class Surface:
             found = {
                 "id": f"a{all['next']}", "user": feature.user, "feature": feature.name, "feature_id": feature.id,
                 "feature_hash": feature.hash, "capability": capability, "does": cap["does"], "input": value,
+                "run": command if command and len(to_json(command)) <= RUN_KEEP else None,
                 "status": "waiting", "at": iso_utc(now), "expires_at": iso_utc(now + timedelta(hours=APPROVAL_HOURS)),
                 "_key": key, "_expires": (now + timedelta(hours=APPROVAL_HOURS)).timestamp(),
             }
@@ -524,14 +526,14 @@ class Surface:
         key = to_json([user, name])
         if value is None:
             if self._secret_store.can_delete:
-                await self._secret_store.delete(key)
+                await self._in_secret_store("delete", key)
             else:
-                await self._secret_store.set(key, "")
+                await self._in_secret_store("set", key, "")
             return
         problem = secret_value_problem(value)
         if problem:
             raise GraftError(f'The "{name}" secret wasn\'t stored: {problem}')
-        await self._secret_store.set(key, value)
+        await self._in_secret_store("set", key, value)
 
     async def secrets(self, user: str) -> list[dict]:
         """This surface's secrets and whether a user has stored each one, for your settings screen. Never the values."""
@@ -539,8 +541,15 @@ class Surface:
                 for k, s in self.secret_specs.items()]
 
     async def _secret_value(self, user: str, name: str) -> str | None:
-        value = await self._secret_store.get(to_json([user, name]))
+        value = await self._in_secret_store("get", to_json([user, name]))
         return value if isinstance(value, str) and value else None
+
+    async def _in_secret_store(self, op, *args):
+        """What goes wrong in the secret store is for the host to read, not for a feature or a user."""
+        try:
+            return await getattr(self._secret_store, op)(*args)
+        except Exception as error:
+            raise HostError(f"the secret store failed: {error}") from error
 
     # ── install ─────────────────────────────────────────────────────────────
 
@@ -711,35 +720,39 @@ class Surface:
             raise GraftError(f"Feature {error}") from None
         finally:
             sandbox.dispose()
-        has = self.contract
-        hooks = {e[len(BEFORE_PREFIX):] for e in shape["on"] if e.startswith(BEFORE_PREFIX)}
         return {
             "name": _name_of(shape),
             "hash": f"sha256:{hashlib.sha256(source.encode('utf-8')).hexdigest()}",
             "commands": [{"name": _clip(c["name"], 100), "does": None if c.get("does") is None else _clip(c["does"], 500),
                           "input": c.get("input")} for c in shape["commands"]],
             "events": [e for e in dict.fromkeys(shape["on"]) if not e.startswith(BEFORE_PREFIX)],
-            "asks": [
-                *({"scope": c["scope"], "means": c["does"], "effect": c["effect"], "approval": c["approval"]}
-                  for c in has["capabilities"] if c["name"] in shape["needs"]),
-                *({"scope": h["scope"], "means": h["means"]} for h in has["before"] if h["name"] in hooks),
-                *({"scope": f"net:{d}", "means": f"Send anything it can read to {d}"} for d in dict.fromkeys(shape["network"])),
-                *({"scope": f"secret:{s['name']}", "means": f"Use your {s['name']} key with {s['domain']}. It never sees "
-                                                           "the key"} for s in has["secrets"] if s["name"] in shape["secrets"]),
-            ],
+            "asks": self._asks(shape["needs"], shape["on"], shape["network"], shape["secrets"]),
         }
+
+    def _asks(self, needs, on, network, secrets) -> list[dict]:
+        """Every scope that what a feature declares needs, and what each lets it do."""
+        has = self.contract
+        hooks = {e[len(BEFORE_PREFIX):] for e in on if e.startswith(BEFORE_PREFIX)}
+        return [
+            *({"scope": c["scope"], "means": c["does"], "effect": c["effect"], "approval": c["approval"]}
+              for c in has["capabilities"] if c["name"] in needs),
+            *({"scope": h["scope"], "means": h["means"]} for h in has["before"] if h["name"] in hooks),
+            *({"scope": f"net:{d}", "means": f"Send anything it can read to {d}"} for d in dict.fromkeys(network)),
+            *({"scope": f"secret:{s['name']}", "means": f"Use your {s['name']} key with {s['domain']}. It never sees the key"}
+              for s in has["secrets"] if s["name"] in secrets),
+        ]
 
     def _load(self, source, name, limits, holder: list["Feature"]) -> Sandbox:
         """Load a feature's code in a sandbox of its own. It can call nothing until `holder` has its Feature."""
         if not isinstance(source, str):
             raise GraftError("Pass the feature's source code as a string")
 
-        async def on_call(capability, raw, refusal, cause):
+        async def on_call(capability, raw, refusal, cause, command):
             if not holder:
                 raise Refusal("Call capabilities from commands or event handlers, not while the feature loads")
             # Everything the call does in the host, its audit entry included, is this feature's doing.
             with caused_by(both(Cause((holder[0],)), cause)):
-                return await self._call(holder[0], capability, raw, refusal)
+                return await self._call(holder[0], capability, raw, refusal, command)
 
         def on_log(level, text):
             if not holder:
@@ -1268,7 +1281,7 @@ class Surface:
             raise Refusal(f"{capability}: {problem}")
         return checked
 
-    async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None) -> str:
+    async def _call(self, feature: "Feature", capability: str, raw: str, refusal: str | None, command=None) -> str:
         started = time.perf_counter()
         entry = {"at": iso_utc(self.now()), "user": feature.user, "feature": feature.name, "feature_id": feature.id,
                  "feature_hash": feature.hash, "surface_version": feature.surface_version,
@@ -1298,7 +1311,7 @@ class Surface:
             value = _parse(capability, raw)
             checked = self._checked(capability, value)
             if _effect_of(cap) in self.approval_effects:
-                await self._approval(feature, capability, cap, value, entry)
+                await self._approval(feature, capability, cap, value, entry, command)
             who = Who(user=feature.user, feature=feature.name, feature_id=feature.id)
             text = _result_json(await maybe_await(cap["run"](checked, who)))
             entry["ok"] = True

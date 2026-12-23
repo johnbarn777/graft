@@ -93,7 +93,8 @@ class SandboxError(Exception):
 
 class Sandbox:
     """A run that goes over its limits is stopped, instance and all, and the next run gets a fresh one.
-    `on_call(name, raw, refusal, cause)` answers a capability call, `cause` being what led to it (_cause.py)."""
+    `on_call(name, raw, refusal, cause, command)` answers a capability call, `cause` being what led to it (_cause.py)
+    and `command` the one running, {"command", "input"}, or None."""
 
     def __init__(self, *, source, filename, capability_names, limits, on_call, on_log):
         self._code = (source, filename, capability_names)
@@ -111,6 +112,7 @@ class Sandbox:
         # earlier run left behind isn't this run's.
         self._cause = None
         self._answering = None
+        self._command = None  # the command under way and its input, for what a person is asked about it
         self._current = 0
         self._done: asyncio.Future | None = None
         self.stops = 0  # times in a row it was stopped, with no run that worked in between
@@ -186,14 +188,15 @@ class Sandbox:
 
         # Read here, not in the task: the run may be over by the time that starts, if the feature didn't wait.
         cause = self._cause and both(self._cause, self._answering)
-        task = asyncio.get_running_loop().create_task(self._answer(vm, (resolve, reject), name, raw, refusal, cause))
+        task = asyncio.get_running_loop().create_task(self._answer(
+            vm, (resolve, reject), name, raw, refusal, cause, self._command))
         _IN_FLIGHT.add(task)
         task.add_done_callback(_IN_FLIGHT.discard)
         return promise
 
-    async def _answer(self, vm, deferred, name, raw, refusal, cause):
+    async def _answer(self, vm, deferred, name, raw, refusal, cause, command):
         try:
-            ok, text = True, await self._on_call(name, raw, refusal, cause)
+            ok, text = True, await self._on_call(name, raw, refusal, cause, command)
         except Exception as error:
             ok, text = False, str(error)
         if self.vm is not vm:
@@ -268,6 +271,7 @@ class Sandbox:
         vm = self.vm
         ms = self._limits["ms"]
         self._cause = cause
+        self._command = {"command": name, "input": payload} if kind == "command" else None
         self._running = True
         self._calls = 0
         self._arm()
@@ -313,6 +317,7 @@ class Sandbox:
         finally:
             self._running = False
             self._cause = None
+            self._command = None
 
     def _failed(self, error, owned=True) -> SandboxError:
         """What a run that threw is told: its own error, unless it ran over a limit."""

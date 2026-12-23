@@ -80,10 +80,12 @@ export class Sandbox {
   /** What caused the run under way, and what caused the call whose answer the feature is reading: work an earlier run left behind isn't this run's. */
   #cause = null;
   #answering = null;
+  /** The command under way and its input, for what a person is asked about it. */
+  #command = null;
   /** Times in a row it was stopped, with no run that worked in between. */
   stops = 0;
 
-  /** `onCall(name, input, refusal, cause)` answers a capability call, `cause` being what led to it (cause.js). */
+  /** `onCall(name, input, refusal, cause, command)` answers a capability call, `cause` being what led to it (cause.js) and `command` the one running, `{ command, input }`, or null. */
   static async create(options) {
     const box = new Sandbox(options);
     await box.#open();
@@ -127,8 +129,9 @@ export class Sandbox {
       else if (++this.#calls > this.#limits.calls) refusal = `Too many capability calls (limit ${this.#limits.calls} per run)`;
 
       const cause = this.#cause && both(this.#cause, this.#answering);
+      const command = this.#command;
       Promise.resolve()
-        .then(() => onCall(name, input, refusal, cause))
+        .then(() => onCall(name, input, refusal, cause, command))
         .then(
           (text) => this.#settle(deferred, cause, true, text),
           (error) => this.#settle(deferred, cause, false, error?.message ?? String(error)),
@@ -213,6 +216,7 @@ export class Sandbox {
     if (this.#closed) throw new Error(UNINSTALLED);
     const vm = this.#vm;
     this.#cause = cause;
+    this.#command = kind === "command" ? { command: name, input: payload } : null;
     this.#running = true;
     this.#calls = 0;
     this.#arm();
@@ -267,6 +271,7 @@ export class Sandbox {
     } finally {
       this.#running = false;
       this.#cause = null;
+      this.#command = null;
     }
   }
 

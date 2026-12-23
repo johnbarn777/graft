@@ -21,6 +21,8 @@ const POLICY_MS = 2000;
 const EFFECTS = ["read", "write", "destructive"];
 const APPROVAL_MS = 24 * 60 * 60 * 1000;
 const APPROVALS_WAITING = 20;
+/** The longest command and input kept with an approval, to offer running it again. */
+const RUN_KEEP = 10_000;
 const REQUESTS_KEEP = 20;
 const REQUESTS_SIZE = 2 * 1024 * 1024;
 export const SPEC = "graft/0.3";
@@ -323,7 +325,7 @@ class Surface {
   }
 
   /** Use an approval for this exact call, or ask for one. Returns once there is a yes, used up; throws while there is none. */
-  async #approval(feature, capability, cap, input, entry) {
+  async #approval(feature, capability, cap, input, entry, command) {
     const key = JSON.stringify([feature.id, capability, canonical(input)]);
     let found;
     await this.#updateApprovals((all) => {
@@ -336,7 +338,7 @@ class Surface {
       const now = this.now();
       found = {
         id: `a${all.next}`, user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, capability, does: cap.does,
-        input, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
+        input, run: command && JSON.stringify(command).length <= RUN_KEEP ? command : null, status: "waiting", at: now.toISOString(), expiresAt: new Date(now.getTime() + APPROVAL_MS).toISOString(), key,
       };
       return { next: all.next + 1, approvals: [...all.approvals, found] };
     });
@@ -472,13 +474,13 @@ class Surface {
     if (!own(this.secretSpecs, name)) throw new Error(`${this.name} has no secret "${clip(name, 100)}". Declare it in surface({ secrets }). Declared: ${Object.keys(this.secretSpecs).join(", ") || "none"}`);
     const key = JSON.stringify([user, name]);
     if (value == null) {
-      if (typeof this.#secretStore.delete === "function") await this.#secretStore.delete(key);
-      else await this.#secretStore.set(key, "");
+      if (typeof this.#secretStore.delete === "function") await this.#inSecretStore("delete", key);
+      else await this.#inSecretStore("set", key, "");
       return;
     }
     const problem = secretValueProblem(value);
     if (problem) throw new Error(`The "${name}" secret wasn't stored: ${problem}`);
-    await this.#secretStore.set(key, value);
+    await this.#inSecretStore("set", key, value);
   }
 
   /** This surface's secrets and whether a user has stored each one, for your settings screen. Never the values. */
@@ -489,8 +491,17 @@ class Surface {
   }
 
   async #secretValue(user, name) {
-    const value = await this.#secretStore.get(JSON.stringify([user, name]));
+    const value = await this.#inSecretStore("get", JSON.stringify([user, name]));
     return typeof value === "string" && value ? value : null;
+  }
+
+  /** What goes wrong in the secret store is for the host to read, not for a feature or a user. */
+  async #inSecretStore(op, ...args) {
+    try {
+      return await this.#secretStore[op](...args);
+    } catch (error) {
+      throw hostError(`the secret store failed: ${error?.message ?? error}`, error);
+    }
   }
 
   /**
@@ -657,25 +668,30 @@ class Surface {
     const sandbox = await this.#load(source, "feature", this.limits, () => null);
     try {
       const shape = this.#fitting(sandbox, null);
-      const does = this.contract;
-      const of = (list, names) => list.filter((x) => names.includes(x.name));
       return {
         name: nameOf(shape),
         hash: `sha256:${sha256(source)}`,
         commands: shape.commands.map((c) => ({ name: clip(c.name, 100), does: c.does == null ? null : clip(c.does, 500), input: c.input ?? null })),
         events: [...new Set(shape.on)].filter((e) => !e.startsWith(BEFORE_PREFIX)),
-        asks: [
-          ...of(does.capabilities, shape.needs).map((c) => ({ scope: c.scope, means: c.does, effect: c.effect, approval: c.approval })),
-          ...of(does.before, shape.on.filter((e) => e.startsWith(BEFORE_PREFIX)).map((e) => e.slice(BEFORE_PREFIX.length))).map((h) => ({ scope: h.scope, means: h.means })),
-          ...[...new Set(shape.network)].map((d) => ({ scope: `net:${d}`, means: `Send anything it can read to ${d}` })),
-          ...of(does.secrets, shape.secrets).map((s) => ({ scope: `secret:${s.name}`, means: `Use your ${s.name} key with ${s.domain}. It never sees the key` })),
-        ],
+        asks: this._asks(shape),
       };
     } catch (error) {
       throw new Error(`Feature ${error.message}`);
     } finally {
       sandbox.dispose();
     }
+  }
+
+  /** Every scope that what a feature declares needs, and what each lets it do. */
+  _asks({ needs, on, network, secrets }) {
+    const does = this.contract;
+    const of = (list, names) => list.filter((x) => names.includes(x.name));
+    return [
+      ...of(does.capabilities, needs).map((c) => ({ scope: c.scope, means: c.does, effect: c.effect, approval: c.approval })),
+      ...of(does.before, on.filter((e) => e.startsWith(BEFORE_PREFIX)).map((e) => e.slice(BEFORE_PREFIX.length))).map((h) => ({ scope: h.scope, means: h.means })),
+      ...[...new Set(network)].map((d) => ({ scope: `net:${d}`, means: `Send anything it can read to ${d}` })),
+      ...of(does.secrets, secrets).map((s) => ({ scope: `secret:${s.name}`, means: `Use your ${s.name} key with ${s.domain}. It never sees the key` })),
+    ];
   }
 
   /** Load a feature's code in a sandbox of its own. It can call nothing until `installed()` returns its Feature. */
@@ -686,11 +702,11 @@ class Surface {
       filename: `${name}.js`,
       capabilityNames: [...Object.keys(this.capabilities), ...Object.keys(this.builtins)],
       limits,
-      onCall: (capability, input, refusal, cause) => {
+      onCall: (capability, input, refusal, cause, command) => {
         const feature = installed();
         if (!feature) return Promise.reject(new Error("Call capabilities from commands or event handlers, not while the feature loads"));
         // Everything the call does in the host, its audit entry included, is this feature's doing.
-        return causedBy(both({ chain: [feature], scopes: null }, cause), () => this.#call(feature, capability, input, refusal));
+        return causedBy(both({ chain: [feature], scopes: null }, cause), () => this.#call(feature, capability, input, refusal, command));
       },
       onLog: (level, text) => {
         const logs = installed()?.logs;
@@ -1124,7 +1140,7 @@ class Surface {
     return value;
   }
 
-  async #call(feature, capability, rawInput, refusal) {
+  async #call(feature, capability, rawInput, refusal, command) {
     const started = performance.now();
     const entry = { at: this.now().toISOString(), user: feature.user, feature: feature.name, featureId: feature.id, featureHash: feature.hash, surfaceVersion: feature.surfaceVersion, capability: clip(capability, 100), ok: false, ms: 0 };
     try {
@@ -1145,7 +1161,7 @@ class Surface {
       if (!(await this.#allowed(feature.user, scope))) throw new Refusal(`${feature.user} is no longer allowed to use "${scope}"`);
       const input = parseInput(capability, rawInput);
       const checked = await this.#checked(capability, input);
-      if (this.approvalEffects.includes(effectOf(cap))) await this.#approval(feature, capability, cap, input, entry);
+      if (this.approvalEffects.includes(effectOf(cap))) await this.#approval(feature, capability, cap, input, entry, command);
       const text = toJson(await cap.run(checked, { user: feature.user, feature: feature.name, featureId: feature.id }));
       entry.ok = true;
       return text;

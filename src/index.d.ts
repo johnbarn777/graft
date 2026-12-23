@@ -246,6 +246,8 @@ export interface Approval {
   /** What the capability does. Show it with `input`. */
   does: string;
   input: Record<string, unknown>;
+  /** The command that asked, to run again after a yes. Null for an event's, or over 10,000 characters. */
+  run: { command: string; input: unknown } | null;
   status: "waiting" | "approved" | "denied";
   at: string;
   expiresAt: string;
@@ -511,6 +513,27 @@ export interface Endpoint {
 
 /** A surface's MCP endpoint, to mount in your own web server, before anything that reads the body. Node only. */
 export function endpoint(surface: Surface, options: EndpointOptions): Endpoint;
+
+export interface PanelOptions {
+  /** The signed-in user's id, from your app's own session, or nothing to refuse. Gets the request as your server has it. */
+  user(request: any): MaybePromise<string | null | undefined | false>;
+  /** A user's saved audit entries, any order. Default: what this process has seen. */
+  log?(user: string): MaybePromise<readonly AuditEntry[]>;
+  /** The address of your `endpoint()`, shown to people who want to connect an agent. */
+  mcp?: string | null;
+}
+
+export interface Panel {
+  /** A web `Request`, as Next.js and Hono have. */
+  (request: Omit<EndpointRequest, "body"> & { readonly url: string; readonly bodyUsed: boolean; arrayBuffer(): Promise<ArrayBuffer> }): Promise<WebResponse>;
+  /** Node's own request and response, as its `http` and Express have. It answers by itself, and never rejects. */
+  (request: { method?: string | undefined; url?: string | undefined; headers: { readonly [name: string]: string | readonly string[] | undefined }; on(event: "data", listener: (chunk: Uint8Array) => void): unknown }, response: { writeHead(status: number, headers: { [name: string]: string | number }): unknown; end(body: string): unknown }): Promise<void>;
+  /** For any other server. `user` gets this object. */
+  (request: EndpointRequest & { url: string }): Promise<EndpointResponse>;
+}
+
+/** The screens for a user's features, to mount at one path, like /graft, for `<graft-panel src="/graft">`. Node only. */
+export function panel(surface: Surface, options: PanelOptions): Panel;
 
 /** Serve a surface to its users' agents over MCP, at /mcp. Node only. Put TLS in front of it. */
 export function serve(surface: Surface, options: EndpointOptions & {
