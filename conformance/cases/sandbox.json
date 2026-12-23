@@ -539,6 +539,150 @@
           }
         }
       ]
+    },
+    {
+      "name": "a feature that loops doesn't hold up the host: another user's run goes on meanwhile",
+      "spec": "4.7",
+      "threads": true,
+      "surface": {
+        "network": [
+          "api.example.com"
+        ],
+        "fetch": [
+          {
+            "urlPrefix": "https://api.example.com/slow",
+            "body": "ok",
+            "delayMs": 100
+          }
+        ]
+      },
+      "steps": [
+        {
+          "install": "waits",
+          "user": "bo",
+          "grant": [
+            "net:api.example.com"
+          ],
+          "limits": {
+            "ms": 1000
+          },
+          "source": "export const network = [\"api.example.com\"];\nexport const commands = { wait: async () => { for (let i = 0; i < 3; i++) await graft.net.fetch({ url: \"https://api.example.com/slow\" }); return \"waited\"; } };"
+        },
+        {
+          "install": "loops",
+          "user": "ana",
+          "limits": {
+            "ms": 2500
+          },
+          "source": "export const commands = { spin: () => { while (true) {} } };"
+        },
+        {
+          "together": [
+            {
+              "run": "waits",
+              "command": "wait"
+            },
+            {
+              "run": "loops",
+              "command": "spin"
+            }
+          ],
+          "expect": {
+            "result": [
+              "error",
+              "waited"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a loop inside the engine's own code is stopped too",
+      "spec": "4.4, 4.7",
+      "threads": true,
+      "steps": [
+        {
+          "install": "f",
+          "limits": {
+            "ms": 250
+          },
+          "source": "export const commands = { search: ({ n }) => \"a\".repeat(n).indexOf(\"a\".repeat(n / 2) + \"b\"), ok: () => \"ok\" };"
+        },
+        {
+          "run": "f",
+          "command": "search",
+          "input": {
+            "n": 1000
+          },
+          "expect": {
+            "result": -1
+          }
+        },
+        {
+          "run": "f",
+          "command": "search",
+          "input": {
+            "n": 400000
+          },
+          "expect": {
+            "error": [
+              "CPU"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "ok",
+          "expect": {
+            "result": "ok"
+          }
+        }
+      ]
+    },
+    {
+      "name": "what a feature hands over at once is bounded: a result or a call's input over 2 MB fails, and the feature runs on",
+      "spec": "4.7",
+      "steps": [
+        {
+          "install": "f",
+          "grant": [
+            "notes:read"
+          ],
+          "source": "let n = 0;\nexport const commands = { result: () => { n++; return \"x\".repeat(3000000); }, input: async () => { n++; await graft.storage.set({ key: \"k\", value: \"x\".repeat(3000000) }); }, fits: () => \"x\".repeat(1000000).length, n: () => n };"
+        },
+        {
+          "run": "f",
+          "command": "result",
+          "expect": {
+            "error": [
+              "2 MB"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "input",
+          "expect": {
+            "error": [
+              "2 MB"
+            ]
+          }
+        },
+        {
+          "run": "f",
+          "command": "fits",
+          "expect": {
+            "result": 1000000
+          }
+        },
+        {
+          "run": "f",
+          "command": "n",
+          "expect": {
+            "result": 2
+          }
+        }
+      ]
     }
   ]
 }

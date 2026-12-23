@@ -151,7 +151,7 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving }) {
   })();
   /** With sharedStore, a store several processes use: slow enough that they get in each other's way, with an atomic swap. */
   const slowly = async (fn) => {
-    await new Promise((r) => setTimeout(r, 1));
+    await new Promise((r) => setTimeout(r, 5));
     return fn();
   };
   const store = !c.sharedStore ? texts : {

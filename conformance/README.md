@@ -22,7 +22,7 @@ npm run conformance:browser
 ```
 
 It runs every case except the 60 in `serve.json` that need `endpoint()`, which
-is Node's, and `causes.json`, since browsers can't follow async work yet, plus two of its own ([browser/suite.js](browser/suite.js)).
+is Node's, `causes.json`, since browsers can't follow async work yet, and those marked `threads`, plus two of its own ([browser/suite.js](browser/suite.js)).
 
 ## Layout
 
@@ -72,7 +72,8 @@ is Node's, and `causes.json`, since browsers can't follow async work yet, plus t
 ```
 
 `level` is `must` (the default) or `should`. A failing `should` case is a
-warning, not a failure.
+warning, not a failure. `threads: true` marks a case that needs features off the
+host's own thread, for a host that serves several people (section 4.7).
 
 ## The surface
 

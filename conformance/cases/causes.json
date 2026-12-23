@@ -121,6 +121,20 @@
         {"run": "f", "command": "heard", "expect": {"result": null}},
         {"run": "k", "command": "heard", "expect": {"result": 1}}
       ]
+    },
+    {
+      "name": "what a run left behind keeps its cause while another run of the feature is under way",
+      "spec": "7, What a feature caused",
+      "surface": {"network": ["api.example.com"], "fetch": [{"urlPrefix": "https://api.example.com/", "body": "ok", "delayMs": 60}]},
+      "steps": [
+        {"install": "f", "grant": ["items", "net:api.example.com"], "source": ["export const needs = [\"items.remove\"];", "export const network = [\"api.example.com\"];", "const wait = () => graft.net.fetch({ url: \"https://api.example.com/\" });", "export const on = { \"item.added\": () => { wait().then(() => graft.items.remove({})); } };", "export const commands = { long: async () => { for (let i = 0; i < 4; i++) await wait(); return \"done\"; } };"]},
+        {"install": "g", "grant": ["items"], "source": ["export const needs = [\"items.add\"];", "export const on = { \"item.removed\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { go: () => graft.items.add({}), heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"install": "h", "source": ["export const needs = [];", "export const on = { \"item.removed\": async () => { const n = ((await graft.storage.get({ key: \"n\" })) ?? 0) + 1; await graft.storage.set({ key: \"n\", value: n });  } };", "export const commands = { heard: () => graft.storage.get({ key: \"n\" }) };"]},
+        {"run": "g", "command": "go", "expect": {"result": ["f"]}},
+        {"run": "f", "command": "long", "expect": {"result": "done"}},
+        {"run": "g", "command": "heard", "expect": {"result": null}},
+        {"run": "h", "command": "heard", "expect": {"result": 1}}
+      ]
     }
   ]
 }

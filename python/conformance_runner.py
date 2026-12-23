@@ -269,19 +269,19 @@ async def run_case(c, make_surface=graft.surface):
             self.texts = texts
 
         async def get(self, key):
-            await asyncio.sleep(0.001)
+            await asyncio.sleep(0.005)
             return self.texts.get(key)
 
         async def set(self, key, text):
-            await asyncio.sleep(0.001)
+            await asyncio.sleep(0.005)
             self.texts[key] = text
 
         async def delete(self, key):
-            await asyncio.sleep(0.001)
+            await asyncio.sleep(0.005)
             self.texts.pop(key, None)
 
         async def swap(self, key, old, new):
-            await asyncio.sleep(0.001)
+            await asyncio.sleep(0.005)
             if self.texts.get(key) != old:
                 return False
             self.texts[key] = new
