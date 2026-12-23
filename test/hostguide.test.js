@@ -42,6 +42,7 @@ export function shelf(path) {
       return read(row);
     };
     return { bookmarks: {
+      get: find,
       list: ({ limit }) => db.prepare("SELECT * FROM bookmarks WHERE user = ? ORDER BY id DESC LIMIT ?").all(user, limit).map(read),
       addTags(id, tags) {
         db.prepare("UPDATE bookmarks SET tags = ? WHERE id = ?").run(JSON.stringify([...new Set([...find(id).tags, ...tags])]), id);
@@ -88,8 +89,8 @@ test("its developer mode works from the command line, without opening the real a
   const graft = (...args) => node(join(root, "bin/graft.js"), ...args);
   assert.match(graft("guide").out, /# Building features for Shelf/);
   const made = graft("new", "hello.js").out;
-  assert.match(made, /graft try hello\.js "Do the thing" --grant "\*,net:api\.github\.com,secret:github"/);
-  const hello = graft("try", "hello.js", "Do the thing", "--grant", "*,net:api.github.com,secret:github");
+  assert.match(made, /graft try hello\.js "Do the thing"/);
+  const hello = graft("try", "hello.js", "Do the thing");
   assert.ok(hello.ok, hello.out);
   put("tagger.js", TAGGER);
   const saved = graft("try", "tagger.js", "--save", '{"url":"https://example.com","title":" Example ","tags":[]}', "--json");
@@ -105,12 +106,11 @@ test("with the sample data added too early, its developer mode still never opens
   assert.match(node(join(root, "bin/graft.js"), "try", "tagger.js", "Count", "--host", "early.dev.js").out, /Developer mode reached the real app/);
 });
 
-test("its real side works: screens, events, agents, secrets, the audit log and a restart", { skip }, async () => {
+test("its real side works: screens, events, agents, the audit log and a restart", { skip }, async () => {
   const from = process.cwd();
   process.chdir(dir);
   after(() => process.chdir(from));
   process.env.SHELF_DB = join(dir, "shelf.db");
-  process.env.GRAFT_SECRET_KEY = "ab".repeat(32);
   const load = (file) => import(new URL(file, pathToFileURL(`${dir}/`)).href);
   const { db } = await load("app/index.js");
   db.exec(tables);
@@ -161,13 +161,12 @@ test("its real side works: screens, events, agents, secrets, the audit log and a
   const command = (await overview("sam")).commands.find((c) => c.feature === "Cleaner");
   const run = () => page("sam", "run", { ...command, input: { id: "1" } });
   await assert.rejects(run(), /waiting for approval/);
-  await page("sam", "approve", (await overview("sam")).approvals[0]);
+  const [asked] = (await overview("sam")).approvals;
+  assert.deepEqual([asked.label, asked.explanation], ["Delete one of your bookmarks", "Hi"]);
+  await page("sam", "approve", asked);
   await run();
   assert.equal(db.prepare("SELECT count(*) AS n FROM bookmarks").get().n, 0);
 
-  await page("sam", "setSecret", { name: "github", value: "made-up-value" });
-  assert.equal((await overview("sam")).secrets[0].stored, true);
-  assert.doesNotMatch(db.prepare("SELECT value FROM graft_secrets").get().value, /made-up/);
   assert.ok(db.prepare("SELECT count(*) AS n FROM graft_audit WHERE user_id = 'sam'").get().n >= 4);
 
   assert.equal((await overview("sam")).log[0].capability, "bookmarks.delete");
@@ -179,6 +178,9 @@ test("its real side works: screens, events, agents, secrets, the audit log and a
   assert.deepEqual((await overview("sam")).features.map((f) => f.name), ["Tagger <b>x</b>", "Cleaner"]);
   for (const f of (await overview("sam")).features) await page("sam", "uninstall", f);
   assert.deepEqual((await overview("sam")).commands, []);
+  await createBookmark(db, "sam", { url: "https://example.com", title: "Last", tags: [] });
+  await (await graft()).forget("sam");
+  assert.doesNotMatch(JSON.stringify(db.prepare("SELECT * FROM graft").all()), /sam/);
   (await graft()).close();
   db.close();
 });
