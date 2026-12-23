@@ -10,6 +10,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from ._builtins import maybe_await
+from ._cause import watch
 from ._surface import GraftError
 
 FLAGS = ["run", "call", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]
@@ -69,11 +70,25 @@ async def open_dev_mode(host) -> dict:
     if not callable(getattr(host, "dev_mode", None)):
         raise GraftError(f"{name} has no developer mode. Add dev_mode to surface(...): a function that returns "
                          '{"surface": ..., "user": ...}, a new surface over sample data and the sample user')
-    session = await maybe_await(host.dev_mode())
+    seen = {"made": [], "used": []}
+    token = watch.set(seen)
+    try:
+        session = await maybe_await(host.dev_mode())
+    finally:
+        watch.reset(token)
     if (not isinstance(session, dict) or not callable(getattr(session.get("surface"), "install", None))
             or not isinstance(session.get("user"), str) or not session["user"]):
         raise GraftError(f'{name}\'s dev_mode should return {{"surface": ..., "user": ...}}: a new surface over '
                          "sample data, and the sample user's id")
+    s = session["surface"]
+    # Either it made a surface and restored it, as only the real one is, or it used one that was there before.
+    if any(other is not s and other is not s.extensions for other in seen["used"]):
+        if callable(session.get("close")):
+            await maybe_await(session["close"]())
+        s.close()
+        raise GraftError(f"{name}'s dev_mode used a surface other than the one it returns, so the app's own code may "
+                         "have reached the real app. Have the app use the new surface before adding sample data: make "
+                         "it, call use_surface(surface) or what your app has for that, then add the data")
     actions = session.get("actions") or {}
     for key, action in actions.items():
         if not isinstance(key, str) or not _ACTION_NAME.fullmatch(key) or key in FLAGS:

@@ -19,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { tryFeature, renderReport, newFeature, USAGE } from "../src/devmode.js";
-import { CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, findUp, loadSurface, readAll } from "../src/hostfile.js";
+import { CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, findUp, loadDev, loadSurface, readAll } from "../src/hostfile.js";
 import { plain } from "../src/request.js";
 import { serve } from "../src/serve.js";
 import { serveStdio } from "../src/stdio.js";
@@ -37,7 +37,7 @@ function extensionsOf(host) {
 async function findHostIn(explicit, extensions = false) {
   const path = explicit ? resolve(explicit) : await findUp(DEV_FILE);
   if (!path) throw new Error(`No ${DEV_FILE} here or in a folder above. Run graft in the app's folder, or pass --host <path to its ${DEV_FILE}>. If the app has no surface yet, ${HOST_GUIDE} says how to open one`);
-  const host = await loadSurface(path);
+  const host = await loadDev(path);
   return { host: extensions ? extensionsOf(host) : host, file: path };
 }
 

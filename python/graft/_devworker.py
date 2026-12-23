@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from ._hostfile import CONTRACTS, load_surface, read_all
+from ._hostfile import CONTRACTS, load_dev, read_all
 from ._builtins import maybe_await
 from ._mcp import LocalDev, clip_report
 from ._surface import HostError
@@ -31,7 +31,7 @@ def _hosts(fn):
 
 async def _answer(file: Path, op: str, args: list) -> dict:
     try:
-        host = await _hosts(load_surface)(file)
+        host = await _hosts(load_dev)(file)
         if host.dev_mode:
             host.dev_mode = _hosts(host.dev_mode)
         dev = LocalDev(host, contracts=_hosts(lambda: read_all(file, CONTRACTS)))

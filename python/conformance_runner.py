@@ -307,7 +307,7 @@ async def run_case(c, make_surface=graft.surface):
             raise Exception(zone["throws"])
         return zone
 
-    def dev_session(dm):
+    async def dev_session(dm):
         """Developer mode as the case describes it: a new surface with its own empty stores, and the sample user."""
         if "throws" in dm:
             raise Exception(dm["throws"])
@@ -319,7 +319,14 @@ async def run_case(c, make_surface=graft.surface):
                 return a["returns"] if "returns" in a else {"Input": input}
             return {"does": a.get("does", "A test step."), "run": run}
 
-        session = {"surface": build({}, {}, dev=False), "user": dm["user"] if "user" in dm else "u"}
+        made = build({}, {}, dev=False)
+        for use in dm.get("uses", []):
+            used = {"host": s, "itself": made}.get(use["surface"]) or build(dev=False)
+            if use.get("restore"):
+                await used.restore()
+            if "emit" in use:
+                await used.emit(use["emit"], {}, user=dm["user"])
+        session = {"surface": made, "user": dm["user"] if "user" in dm else "u"}
         if dm.get("actions"):
             session["actions"] = {k: step(a) for k, a in dm["actions"].items()}
         if "show" in dm:

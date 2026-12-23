@@ -25,6 +25,10 @@ NOTHING = Cause()  # the cause of what a person, a timer or the app itself start
 _current: ContextVar[Cause] = ContextVar("graft_cause", default=NOTHING)
 
 
+# While a host's dev_mode() runs: the surfaces made in it, and those used in it. See open_dev_mode.
+watch: ContextVar[dict | None] = ContextVar("graft_dev_mode", default=None)
+
+
 def cause_now() -> Cause:
     """The cause of what's being done now."""
     cause = _current.get()

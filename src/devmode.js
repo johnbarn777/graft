@@ -2,6 +2,8 @@
 // data, run the steps given in order, and report what happened. `graft try`
 // (bin/graft.js) prints the report; conformance runners check it as JSON.
 
+import { watched } from "./cause.js";
+
 const FLAGS = new Set(["run", "call", "emit", "before", "tick", "grant", "approve", "deny", "json", "give-back", "request", "host", "help"]);
 const ACTION_NAME = /^[a-z][a-z0-9-]*$/;
 const MAX_ROUNDS = 5;
@@ -55,11 +57,18 @@ export async function openDevMode(host) {
   if (typeof host?.devMode !== "function") {
     throw new Error(`${host?.name ?? "This surface"} has no developer mode. Add devMode to surface({ ... }): a function that returns { surface, user }, a new surface over sample data and the sample user`);
   }
-  const session = await host.devMode();
+  const watch = { made: new Set(), used: new Set() };
+  const session = await watched(watch, () => host.devMode());
   if (!session || typeof session !== "object" || typeof session.surface?.install !== "function" || typeof session.user !== "string" || !session.user) {
     throw new Error(`${host.name}'s devMode should return { surface, user }: a new surface over sample data, and the sample user's id`);
   }
-  const actions = session.actions ?? {};
+  const { surface: s, actions = {} } = session;
+  // Either it made a surface and restored it, as only the real one is, or it used one that was there before.
+  if ([...watch.used].some((other) => other !== s && other !== s.extensions)) {
+    await session.close?.();
+    s.close?.();
+    throw new Error(`${host.name}'s devMode used a surface other than the one it returns, so the app's own code may have reached the real app. Have the app use the new surface before adding sample data: make it, call useSurface(surface) or what your app has for that, then add the data`);
+  }
   for (const [name, action] of Object.entries(actions)) {
     if (!ACTION_NAME.test(name) || FLAGS.has(name)) throw new Error(`${host.name}'s devMode step "${name}" should be a lowercase word that graft try doesn't use (not ${[...FLAGS].join(", ")})`);
     if (typeof action?.run !== "function" || typeof action.does !== "string") throw new Error(`${host.name}'s devMode step "${name}" should be { does, run(input) }`);

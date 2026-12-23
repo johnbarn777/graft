@@ -31,6 +31,12 @@ export async function findUp(file, from = process.cwd()) {
   }
 }
 
+/** Load the surface of graft.dev.js. The app's own code can refuse to open its real data while GRAFT_DEV is set, whatever order its modules load in. */
+export function loadDev(path) {
+  process.env.GRAFT_DEV = "1";
+  return loadSurface(path);
+}
+
 /** Load the surface a module exports. `like` says what to export, for the error. */
 export async function loadSurface(path, like = "export default surface({ ..., devMode })") {
   const module = await import(pathToFileURL(resolve(path)).href).catch((error) => {

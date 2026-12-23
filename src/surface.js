@@ -1,5 +1,5 @@
 import { Sandbox } from "./sandbox.js";
-import { both, causeNow, causedBy, onItsOwn, NOTHING } from "./cause.js";
+import { both, causeNow, causedBy, onItsOwn, watchNow, NOTHING } from "./cause.js";
 import { sha256 } from "./sha256.js";
 import { hostError, oneAtATime, savedIn } from "./saved.js";
 import {
@@ -133,6 +133,7 @@ class Surface {
       throw new Error("devMode should be a function that returns { surface, user }: a new surface over sample data, and the sample user");
     }
     this.devMode = devMode;
+    watchNow()?.made.add(this);
     if (authenticate !== undefined && typeof authenticate !== "function") {
       throw new Error("authenticate should be a function that takes a request's headers and returns the signed-in user's id, or nothing to refuse");
     }
@@ -536,6 +537,7 @@ class Surface {
    */
   async restore() {
     this.#joined = true;
+    watchNow()?.used.add(this);
     const results = [];
     for (const user of (await this.#index()).users) results.push(...(await this.#look(user, true)));
     return results.sort((a, b) => idNumber(a.id) - idNumber(b.id));
@@ -872,6 +874,8 @@ class Surface {
 
   /** A user's features that listen for an event and didn't cause it, oldest first. If the store can't be read, each run then says so. */
   async #listeners(user, event, cause) {
+    const watch = watchNow();
+    if (watch && !watch.made.has(this)) watch.used.add(this);
     await this.#look(user).catch(() => {});
     return this.features(user).filter((f) => f.on.includes(event) && !cause.chain.includes(f));
   }

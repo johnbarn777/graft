@@ -6,7 +6,7 @@ import { createWriteStream } from "node:fs";
 import { clipReport, requestOf, MCP_TRY } from "./mcp.js";
 import { tryFeature } from "./devmode.js";
 import { migrationBrief } from "./versions.js";
-import { CONTRACTS, loadSurface, readAll } from "./hostfile.js";
+import { CONTRACTS, loadDev, readAll } from "./hostfile.js";
 import { hostError } from "./saved.js";
 
 const [, , file] = process.argv;
@@ -25,7 +25,7 @@ const hosts = (fn) => async (...args) => {
 process.once("message", async ({ op, args }) => {
   let answer;
   try {
-    const host = await hosts(loadSurface)(file);
+    const host = await hosts(loadDev)(file);
     if (host.devMode) host.devMode = hosts(host.devMode);
     const ops = {
       try: async () => clipReport(await tryFeature(host, args[0], args[1], MCP_TRY)),

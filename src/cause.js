@@ -10,6 +10,11 @@ export const LINGERS_MS = 10_000;
 export const NOTHING = { chain: [], scopes: null };
 const current = new AsyncLocalStorage();
 
+/** While a host's devMode() runs: the surfaces made in it, and those used in it. See openDevMode. */
+const opening = new AsyncLocalStorage();
+export const watched = (watch, fn) => opening.run(watch, fn);
+export const watchNow = () => opening.getStore();
+
 /** The cause of what's being done now. */
 export const causeNow = () => {
   const cause = current.getStore();

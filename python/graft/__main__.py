@@ -26,7 +26,7 @@ import threading
 from pathlib import Path
 
 from ._devmode import USAGE, new_feature, render_report, try_feature
-from ._hostfile import CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, find_up, load_surface, read_all
+from ._hostfile import CONTRACTS, DEV_FILE, REQUESTS, SERVE_FILE, find_up, load_dev, load_surface, read_all
 from ._mcp import serve_stdio
 from ._request import plain
 from ._serve import serve
@@ -45,7 +45,7 @@ def find_host(explicit: str | None) -> tuple[Surface, Path]:
     if path is None:
         raise GraftError(f"No {DEV_FILE} here or in a folder above. Run graft in the app's folder, or pass "
                          f"--host <path to its {DEV_FILE}>")
-    return load_surface(path), path
+    return load_dev(path), path
 
 
 async def answer_typed(host: Surface, line: str) -> str | None:

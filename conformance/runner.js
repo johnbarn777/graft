@@ -176,10 +176,16 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving, pan
     : def.timeZone;
 
   /** Developer mode as the case describes it: a new surface with its own empty stores, and the sample user. */
-  const devSession = (dm) => {
+  const devSession = async (dm) => {
     if ("throws" in dm) throw new Error(dm.throws);
+    const made = build({ store: new Map(), secretStore: new Map(), dev: false });
+    for (const { surface, emit, restore } of dm.uses ?? []) {
+      const used = { host: s, other: surface === "other" && build({ dev: false }), itself: made }[surface];
+      if (restore) await used.restore();
+      if (emit) await used.emit(emit, {}, { user: dm.user });
+    }
     return {
-      surface: build({ store: new Map(), secretStore: new Map(), dev: false }),
+      surface: made,
       user: "user" in dm ? dm.user : "u",
       ...(dm.actions && {
         actions: Object.fromEntries(Object.entries(dm.actions).map(([name, a]) => [name, {

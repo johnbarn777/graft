@@ -1611,6 +1611,104 @@
       ]
     },
     {
+      "name": "a devMode whose sample data sends events to another surface that was there before is refused",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "uses": [
+            {
+              "surface": "host",
+              "emit": "thing.happened"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const commands = { Go: () => 1 };"
+          ],
+          "args": [
+            "Go"
+          ],
+          "expect": {
+            "error": [
+              "surface other than the one it returns",
+              "before adding sample data"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a devMode in which the app opens its real surface is refused",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "uses": [
+            {
+              "surface": "other",
+              "restore": true,
+              "emit": "thing.happened"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const commands = { Go: () => 1 };"
+          ],
+          "args": [
+            "Go"
+          ],
+          "expect": {
+            "error": [
+              "surface other than the one it returns",
+              "before adding sample data"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a devMode may use the surface it returns, and make others",
+      "spec": "10",
+      "surface": {
+        "devMode": {
+          "user": "sam",
+          "uses": [
+            {
+              "surface": "itself",
+              "restore": true,
+              "emit": "thing.happened"
+            },
+            {
+              "surface": "other",
+              "emit": "thing.happened"
+            }
+          ]
+        }
+      },
+      "steps": [
+        {
+          "try": [
+            "export const commands = { Go: () => 1 };"
+          ],
+          "args": [
+            "Go"
+          ],
+          "expect": {
+            "resultMatches": {
+              "ok": true
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "wrong arguments fail before anything runs, and the error names the fix",
       "spec": "10",
       "steps": [

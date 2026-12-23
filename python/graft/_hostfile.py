@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -32,6 +33,13 @@ def find_up(file: str, start: Path | None = None) -> Path | None:
     """The path of `file` in `start` or the closest folder above it, or None."""
     start = start or Path.cwd()
     return next((folder / file for folder in [start, *start.parents] if (folder / file).is_file()), None)
+
+
+def load_dev(path: Path) -> Surface:
+    """The surface of graft.dev.py. The app's own code can refuse to open its real data while GRAFT_DEV is set, whatever
+    order its modules load in."""
+    os.environ["GRAFT_DEV"] = "1"
+    return load_surface(path)
 
 
 def load_surface(path: Path, like: str = "dev_mode") -> Surface:

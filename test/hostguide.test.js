@@ -53,15 +53,15 @@ export function shelf(path) {
   return { db, as, close: () => db.close(), isActive: (user) => user !== "gone", timeZoneOf: () => "Europe/Paris", userForSession: (request) => request.headers.get("cookie")?.replace("session=", ""), userForApiKey: (header) => ({ "Bearer sams-key": "sam" })[header] };
 }`);
 put("app/sample.js", `
+import { createBookmark } from "./create-bookmark.js";
 import { shelf } from "./shelf.js";
-export function sampleApp() {
-  const app = shelf(":memory:");
-  for (const user of ["kim", "sam"]) app.db.insertBookmark(user, { url: "https://example.com/" + user, title: "One of " + user + "'s", tags: [] });
-  return app;
+export const emptyApp = () => shelf(":memory:");
+export async function fill(app) {
+  for (const user of ["kim", "sam"]) await createBookmark(app.db, user, { url: "https://example.com/" + user, title: "One of " + user + "'s", tags: [] });
 }`);
 put("app/index.js", `
 import { shelf } from "./shelf.js";
-if (!process.env.SHELF_DB) throw new Error("The real app was opened");
+if (process.env.GRAFT_DEV || !process.env.SHELF_DB) throw new Error("The real app was opened");
 export const app = shelf(process.env.SHELF_DB);
 export const db = app.db;`);
 
@@ -95,6 +95,14 @@ test("its developer mode works from the command line, without opening the real a
   const saved = graft("try", "tagger.js", "--save", '{"url":"https://example.com","title":" Example ","tags":[]}', "--json");
   assert.ok(saved.ok, saved.out);
   assert.deepEqual(JSON.parse(saved.json).sample["Sam's bookmarks"][0], { id: "3", url: "https://example.com", title: "Example", tags: ["new"] });
+  assert.doesNotMatch(saved.out, /real app/);
+});
+
+test("with the sample data added too early, its developer mode still never opens the real app, and says why", { skip }, () => {
+  const early = readFileSync(join(dir, "graft.dev.js"), "utf8").replace(/ +useSurface\(s\);.*\n( +await fill\(app\);\n)/, "$1    useSurface(s);\n");
+  assert.match(early, /fill\(app\);\n +useSurface/);
+  put("early.dev.js", early);
+  assert.match(node(join(root, "bin/graft.js"), "try", "tagger.js", "Count", "--host", "early.dev.js").out, /Developer mode reached the real app/);
 });
 
 test("its real side works: screens, events, agents, secrets, the audit log and a restart", { skip }, async () => {

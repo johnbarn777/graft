@@ -18,7 +18,7 @@ from ._builtins import (
     is_host_pattern, prepare_fetch, redact, run_fetch, secret_spec, secret_value_problem, time_now, to_json,
     zone_problem,
 )
-from ._cause import NOTHING, Cause, both, cause_now, caused_by
+from ._cause import NOTHING, Cause, both, cause_now, caused_by, watch
 from ._describe import render_guide
 from ._errors import GraftError, HostError
 from ._extensions import AUDIT_BATCH, EXTENSION_OPTIONS, graft_definition, install_payload, spec_entry
@@ -130,6 +130,8 @@ class Surface:
             raise GraftError('dev_mode should be a function that returns {"surface": ..., "user": ...}: a new surface '
                              "over sample data, and the sample user")
         self.dev_mode = dev_mode
+        if watch.get() is not None:
+            watch.get()["made"].append(self)
         if authenticate is not None and not callable(authenticate):
             raise GraftError("authenticate should be a function that takes a request's headers and returns the "
                              "signed-in user's id, or None to refuse")
@@ -563,6 +565,8 @@ class Surface:
 
         Returns [{"id", "name", "user", "ok", "error"?}]."""
         self._joined = True
+        if watch.get() is not None:
+            watch.get()["used"].append(self)
         self._start_clock()  # features to tick may come from another process
         results = []
         for user in (await self._index())["users"]:
@@ -962,6 +966,8 @@ class Surface:
 
     async def _listeners(self, user, event, cause: Cause) -> list["Feature"]:
         """A user's features that listen for an event and didn't cause it, oldest first. If the store can't be read, each run then says so."""
+        if watch.get() is not None and self not in watch.get()["made"]:
+            watch.get()["used"].append(self)
         try:
             await self._look(user)
         except GraftError:

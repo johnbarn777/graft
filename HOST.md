@@ -119,10 +119,15 @@ const pending = new Set();
 
 /** This process's surface, opened once. It's on globalThis because a bundler may load this file twice. */
 export const graft = () =>
-  (globalThis.appGraft ??= import("./open.js").then((m) => m.open()).catch((error) => {
+  (globalThis.appGraft ??= openReal().catch((error) => {
     globalThis.appGraft = undefined;
     throw error;
   }));
+
+async function openReal() {
+  if (process.env.GRAFT_DEV) throw new Error("Developer mode reached the real app: call useSurface() before anything else");
+  return (await import("./open.js")).open();
+}
 
 /** For developer mode: the app's own code reaches this surface, never the real one. */
 export const useSurface = (s) => void (globalThis.appGraft = Promise.resolve(s));
@@ -303,24 +308,27 @@ for `swap`. The Postgres store was run against PGlite, not a real server.
 ## 4. Developer mode
 
 Agents try features on sample data before anyone installs them. `devMode`
-returns a new surface over a fresh copy each time. `sampleApp()` is yours to
-write: the app's own code over an empty in-memory or temporary database, with
-made-up data for two users. **It must never open the real database, send mail or
-call a real service.** Many apps open the database when a module is imported:
-check what `graft/surface.js` imports, and set the environment first.
+returns a new surface over a fresh copy each time. `app/sample.js` is yours to
+write: `emptyApp()` is the app's own code over an empty in-memory or temporary
+database, and `fill(app)` adds made-up data for two users. **Nothing here may
+open the real database, send mail or call a real service.** Many apps open the
+database when a module is imported, and bundlers move `import` lines up. So set
+the environment first, and load everything of the app with `await import(...)`:
 
 ```js
 // graft.dev.js
-import { createBookmark } from "./app/create-bookmark.js";
-import { sampleApp } from "./app/sample.js";
-import { settled, useSurface } from "./graft/instance.js";
-import { appSurface } from "./graft/surface.js";
+process.env.SHELF_DB = ":memory:";
+const { createBookmark } = await import("./app/create-bookmark.js");
+const { emptyApp, fill } = await import("./app/sample.js");
+const { settled, useSurface } = await import("./graft/instance.js");
+const { appSurface } = await import("./graft/surface.js");
 
 export default appSurface(null, {
-  devMode() {
-    const app = sampleApp();
-    const s = appSurface(app);
-    useSurface(s);
+  async devMode() {
+    const app = emptyApp();
+    const s = appSurface(app, { timeZone: "Europe/Paris" });
+    useSurface(s); // Before the sample data: saving that sends events
+    await fill(app);
     return {
       surface: s,
       user: "sam",
@@ -341,7 +349,11 @@ export default appSurface(null, {
 });
 ```
 
-The `graft` command looks for `graft.dev.js` in this folder or one above, always
+If the app's code uses another surface meanwhile, `graft try` fails and says so.
+The `graft` command also sets `GRAFT_DEV` before it loads this file: have the
+module that opens the real database throw if that is set and the path is real.
+
+The command looks for `graft.dev.js` in this folder or one above, always
 plain JavaScript. With TypeScript sources, put the code above in `graft/dev.ts`,
 ending in `export const dev = appSurface(...)`, install `tsx`, and write this
 (run it from `tsconfig.json`'s folder if you use `paths`):
@@ -494,11 +506,12 @@ what an agent needs to update one.
 // graft/surface.test.js
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sampleApp } from "../app/sample.js";
+import { emptyApp, fill } from "../app/sample.js";
 import { appSurface } from "./surface.js";
 
 test("Sam's feature can't reach Kim's bookmark", async () => {
-  const app = sampleApp();
+  const app = emptyApp();
+  await fill(app);
   const s = appSurface(app);
   const [kims] = await app.as("kim").bookmarks.list({ limit: 1 });
   const source = `export const needs = ["bookmarks.addTags"];
