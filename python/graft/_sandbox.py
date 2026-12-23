@@ -1,8 +1,8 @@
 """One feature's sealed world: its own QuickJS WebAssembly instance.
 
-Only JSON strings cross the boundary. The prelude and the describe script are
-the same JavaScript the Node SDK runs, so a feature sees the same `graft`
-object in every host.
+Only JSON strings cross the boundary. The instance (_cell.py) runs on a thread that _lanes.py gives it. Here, on the
+event loop, is everything the feature must not decide: whether a call is allowed now, what caused it, and when a run
+is over.
 """
 
 from __future__ import annotations
@@ -10,75 +10,30 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from contextvars import Context, copy_context
+from dataclasses import dataclass
 
-import wasmtime
+from . import _lanes
+from ._cause import Cause, both
+from ._cell import Cell, Out
 
-from ._cause import both
-from ._quickjs import EVAL_GLOBAL, EVAL_MODULE, PENDING, REJECTED, QuickJS, Trap
-
-PRELUDE = """
-const __graft_capabilities = JSON.parse(__graft_capability_names);
-globalThis.graft = (() => {
-  const call = (name, input) =>
-    __graft_call(name, JSON.stringify(input === undefined ? {} : input)).then(JSON.parse);
-  const api = { call };
-  for (const name of __graft_capabilities) {
-    const parts = name.split(".");
-    let node = api;
-    for (const part of parts.slice(0, -1)) node = node[part] = node[part] || {};
-    node[parts[parts.length - 1]] = (input) => call(name, input);
-  }
-  return Object.freeze(api);
-})();
-const __graft_say = (level) => (...args) =>
-  __graft_log(level, args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
-globalThis.console = { log: __graft_say("log"), info: __graft_say("info"), warn: __graft_say("warn"), error: __graft_say("error") };
-globalThis.__graft_invoke = async (kind, name, json) => {
-  const feature = globalThis.__graft_feature;
-  const table = kind === "command" ? feature.commands : feature.on;
-  const entry = table && Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
-  const declared = kind === "command" && entry !== null && typeof entry === "object";
-  if (typeof (declared ? entry.run : entry) !== "function") throw new Error("This feature has no " + kind + " named " + JSON.stringify(name));
-  const input = JSON.parse(json);
-  const out = await (declared ? entry.run(input) : entry(input));
-  return JSON.stringify(out === undefined ? null : out);
-};
-"""
-
-DESCRIBE = """JSON.stringify({
-  name: typeof __graft_feature.name === "string" ? __graft_feature.name : null,
-  needs: Array.isArray(__graft_feature.needs) ? __graft_feature.needs.map(String) : [],
-  commands: Object.entries(__graft_feature.commands || {}).map(([name, c]) => {
-    const plain = typeof c !== "function" && c !== null && typeof c === "object";
-    const input = plain ? c.input : undefined;
-    return {
-      name,
-      run: typeof c === "function" || (plain && typeof c.run === "function"),
-      does: !plain || c.does === undefined ? null : typeof c.does === "string" ? c.does : false,
-      input: input === undefined ? null
-        : input !== null && typeof input === "object" && !Array.isArray(input)
-          ? Object.fromEntries(Object.entries(input).map(([k, t]) => [k, typeof t === "string" ? t : false]))
-          : false,
-    };
-  }),
-  on: Object.keys(__graft_feature.on || {}),
-  network: Array.isArray(__graft_feature.network) ? __graft_feature.network.map(String) : [],
-  secrets: Array.isArray(__graft_feature.secrets) ? __graft_feature.secrets.map(String) : [],
-})"""
-
-CALL, LOG = 1, 2
-
-# Capability calls in flight, kept here so they finish even after their feature
-# is stopped and collected (asyncio holds tasks only weakly).
+# Work under way, kept here so it finishes even after its feature is stopped and collected (asyncio holds tasks only
+# weakly).
 _IN_FLIGHT: set[asyncio.Task] = set()
 
-# The engine itself failed: it ran out of room for the host's own work, or hit a
-# WebAssembly trap (a native stack overflow, say). Its state can't be trusted
-# after that, so its instance is thrown away.
-CRASHES = (Trap, wasmtime.Trap, wasmtime.WasmtimeError)
+# How many calls past the limit the host still hears of. A feature that makes more is refused where it runs.
+REFUSED = 1000
+# How much of what a feature sends is started on before the app gets a turn: calls, and characters of input.
+AT_ONCE = 50
+AT_ONCE_SIZE = 256 * 1024
+# The most answers handed to a feature in one go.
+ANSWERS = 100
+
+NOT_RUNNING = "Call capabilities only while a command or event handler is running"
 CRASHED = "This feature was stopped because its sandbox ran out of memory or stack"
 OVERRAN = "Stopped: the feature used too much CPU time"
 UNINSTALLED = "This feature was uninstalled"
+CLOSING = "Stopped: the app stopped waiting for it"
 
 # How many times in a row a feature may be stopped for running over its limits before it stays stopped.
 STOPS = 3
@@ -91,158 +46,205 @@ class SandboxError(Exception):
     """A feature failed: it threw, timed out, or was stopped."""
 
 
+@dataclass(eq=False)
+class Run:
+    cause: Cause | None
+    done: asyncio.Future
+    context: Context  # the caller's, which what the run calls in the host sees too
+    promise: int = 0
+
+
+@dataclass(eq=False)
+class Job:
+    """Something for the instance to do: a `job` for Cell.enter, which may begin a run, or the `answer` to a call."""
+
+    job: dict | None = None
+    asked: asyncio.Future | None = None
+    begin: Run | None = None
+    answer: tuple | None = None
+    cause: Cause | None = None
+    context: Context | None = None
+
+
 class Sandbox:
     """A run that goes over its limits is stopped, instance and all, and the next run gets a fresh one.
-    `on_call(name, raw, refusal, cause)` answers a capability call, `cause` being what led to it (_cause.py)."""
+    `on_call(name, raw, refusal, cause)` answers a capability call, `cause` being what led to it (_cause.py).
+    `owner`'s sandboxes share what one person's may use at once."""
 
-    def __init__(self, *, source, filename, capability_names, limits, on_call, on_log):
-        self._code = (source, filename, capability_names)
+    def __init__(self, *, source, filename, capability_names, limits, on_call, on_log, owner=None):
+        self._code = {"source": source, "filename": filename, "names": capability_names}
         self._limits = limits
         self._on_call = on_call
         self._on_log = on_log
+        self._owner = owner
         self._closed = False
-        self._reason = UNINSTALLED
-        self._running = False
+        self._cell: Cell | None = None  # what comes from another one is nobody's
+        self._busy = False
+        self._jobs: list[Job] = []
+        self._asked: asyncio.Future | None = None
+        self._run: Run | None = None
         self._calls = 0
         self._deadline = 0.0
-        self._overran = False  # interrupted for using up its CPU time
+        self._timer: asyncio.TimerHandle | None = None
         self._lock = asyncio.Lock()
-        # What caused the run under way, and what caused the call whose answer the feature is reading: work an
-        # earlier run left behind isn't this run's.
-        self._cause = None
-        self._answering = None
-        self._current = 0
-        self._done: asyncio.Future | None = None
+        self._shape: Out | None = None
         self.stops = 0  # times in a row it was stopped, with no run that worked in between
-        self.vm = None
-        self._open()
 
-    def _open(self):
+    @classmethod
+    async def create(cls, **options) -> "Sandbox":
+        box = cls(**options)
+        await box._open()
+        box._arm()
+        box._shape = await box._ask({"op": "describe"})
+        return box
+
+    async def _open(self):
         """Start a fresh instance and load the feature in it."""
-        self.vm = QuickJS(on_call=self._host, interrupt=self._interrupt, memory_mb=self._limits["memory_mb"])
-        self.vm.set_max_stack_size(1024 * 1024)
-        self._boot(*self._code)
-
-    # ── boot ────────────────────────────────────────────────────────────────
-
-    def _boot(self, source, filename, capability_names):
-        vm = self.vm
+        self._cell = Cell()
         self._arm()
-        for name, fn_id in (("__graft_call", CALL), ("__graft_log", LOG)):
-            f = vm.new_function(name, fn_id)
-            vm.set_global(name, f)
-            vm.free_value(f)
-        names = vm.new_string(json.dumps(capability_names))
-        vm.set_global("__graft_capability_names", names)
-        vm.free_value(names)
-
-        value, error = vm.eval(PRELUDE, "graft-prelude.js", EVAL_GLOBAL)
-        if error:
-            raise SandboxError(f"Graft's prelude failed: {self._describe_error(error)}")
-        vm.free_value(value)
-
-        value, error = vm.eval(source, filename, EVAL_MODULE)
-        if error:
-            message = self._describe_error(error)
-            self._shut(message)
-            raise SandboxError(f"{filename} failed to load: {message}")
-        vm.set_global("__graft_feature", value)
-        vm.free_value(value)
-        self._pump()
+        out = await self._ask({"op": "boot", "memory_mb": self._limits["memory_mb"], **self._code})
+        if out.error is not None:
+            self._shut(out.error)
+            raise SandboxError(f"{self._code['filename']} failed to load: {out.error}")
 
     def describe(self) -> dict:
-        self._arm()
-        value, error = self.vm.eval(DESCRIBE, "graft-describe.js", EVAL_GLOBAL)
-        if error:
-            raise SandboxError(self._describe_error(error))
+        if self._shape.error is not None:
+            raise SandboxError(self._shape.error)
+        return json.loads(self._shape.text)
+
+    # ── the instance's jobs, one at a time ──────────────────────────────────
+
+    async def _ask(self, job) -> Out:
+        """Have the instance do something that isn't a run."""
+        self._asked = asyncio.get_running_loop().create_future()
+        self._enter(Job(job, asked=self._asked))
         try:
-            return json.loads(self.vm.get_string(value))
-        finally:
-            self.vm.free_value(value)
+            return await self._asked
+        except asyncio.CancelledError:
+            self._shut(CLOSING)  # half loaded is no use
+            raise
 
-    # ── host functions (called from inside the engine) ──────────────────────
+    def _enter(self, job: Job):
+        if self._timer:
+            self._timer.cancel()
+            self._timer = None
+        self._jobs.append(job)
+        if not self._busy:
+            self._busy = True
+            _start(self._drive(self._cell))
 
-    def _host(self, fn_id, args):
-        vm = self.vm
-        if fn_id == LOG:
-            if len(args) < 2:
-                return 0
-            level, text = (vm.get_string(a) for a in args[:2])
-            self._on_log(level[:20], text)
-            return 0
-        if fn_id != CALL:
-            return 0
-        name = vm.get_string(args[0]) if len(args) > 0 else "undefined"
-        raw = vm.get_string(args[1]) if len(args) > 1 else "undefined"
-        promise, resolve, reject = vm.new_promise()
+    async def _drive(self, cell):
+        try:
+            while cell is self._cell and self._jobs:
+                await self._next(cell)
+        except BaseException as error:
+            # The app's loop is closing, or Graft is broken: either way it isn't known what state the instance is in.
+            if cell is self._cell:
+                self._shut(str(error) or CLOSING)
+            raise
+        if cell is self._cell:
+            self._busy = False
 
-        refusal = None
-        if not self._running:
-            refusal = "Call capabilities only while a command or event handler is running"
-        else:
-            self._calls += 1
-            if self._calls > self._limits["calls"]:
-                refusal = f"Too many capability calls (limit {self._limits['calls']} per run)"
+    async def _next(self, cell):
+        # Answers that are here together go in together.
+        first, n = self._jobs[0], 1
+        if first.answer:
+            while n < min(ANSWERS, len(self._jobs)) and self._jobs[n].answer:
+                n += 1
+        jobs = self._jobs[:n]
+        del self._jobs[:n]
+        if first.begin:
+            self._run = first.begin
+            self._calls = 0
+            self._arm()
+        # What the feature does in there is this run's, whatever has started by the time it's looked at here.
+        run = self._run
+        calls, asked, until = self._limits["calls"], time.monotonic(), self._deadline
+        job = dict(first.job or {"op": "settle", "answers": [j.answer for j in jobs], "promise": run.promise if run else 0},
+                   left=calls - self._calls if run else 0, told=calls + REFUSED - self._calls if run else REFUSED,
+                   refusal=self._too_many() if run else NOT_RUNNING)
 
-        # Read here, not in the task: the run may be over by the time that starts, if the feature didn't wait.
-        cause = self._cause and both(self._cause, self._answering)
-        task = asyncio.get_running_loop().create_task(self._answer(vm, (resolve, reject), name, raw, refusal, cause))
-        _IN_FLIGHT.add(task)
-        task.add_done_callback(_IN_FLIGHT.discard)
-        return promise
+        def work():
+            # Waiting for others isn't its own time.
+            return cell.enter({**job, "until": until + time.monotonic() - asked})
 
-    async def _answer(self, vm, deferred, name, raw, refusal, cause):
+        out: Out = await _lanes.enter(self._owner, work)
+        if cell is not self._cell:
+            return
+        self._deadline = out.until
+        await self._serve(cell, out, run, jobs)
+        if cell is not self._cell:
+            return
+        if first.answer:
+            self._jobs[:0] = jobs[out.applied:]
+        self._finish(first, out, run)
+
+    def _finish(self, first: Job, out: Out, run: Run | None):
+        """What a job came to: an answer, the end of the run, or of the instance."""
+        if first.asked:
+            if out.broken:
+                out.error = OVERRAN if out.overran else CRASHED
+            if not first.asked.done():
+                first.asked.set_result(out)
+            return
+        if out.overran:
+            return self._kill(OVERRAN)
+        if out.broken or out.done == (False, "out of memory"):
+            return self._kill(CRASHED)
+        if not run or run is not self._run:
+            return
+        run.promise = out.promise
+        if out.done:
+            self._run = None
+            ok, text = out.done
+            if ok:
+                self.stops = 0
+                _settle(run.done, text)
+            else:
+                _settle(run.done, error=SandboxError(text))
+        elif not self._jobs:
+            # It waits for the host now.
+            self._timer = asyncio.get_running_loop().call_later(
+                max(self._deadline - time.monotonic(), 0), self._kill, f"Timed out after {self._limits['ms']}ms, so it was stopped")
+
+    async def _serve(self, cell, out: Out, run: Run | None, jobs: list[Job]):
+        """Do what the feature asked for while it ran, in order."""
+        for level, text, at in out.logs:
+            self._on_log(level, text, at)
+        size = 0
+        for i, (name, raw, resolve, reject, reading, problem) in enumerate(out.calls):
+            size += len(raw)
+            if i and (i % AT_ONCE == 0 or size > AT_ONCE_SIZE):
+                size = len(raw)
+                await asyncio.sleep(0)
+                if cell is not self._cell:
+                    return
+            refusal = problem
+            if not run:
+                refusal = NOT_RUNNING
+            else:
+                self._calls += 1
+                if self._calls > self._limits["calls"]:
+                    refusal = self._too_many()
+            # Work an earlier run left behind isn't this run's: what caused the call whose answer led here counts too.
+            read = None if reading is None else jobs[reading]
+            cause = run and run.cause and both(run.cause, read and read.cause)
+            context = read.context if read else run.context if run else copy_context()
+            _start(self._answer(cell, (resolve, reject), name, raw, refusal, cause, context), context.copy())
+
+    async def _answer(self, cell, deferred, name, raw, refusal, cause, context):
         try:
             ok, text = True, await self._on_call(name, raw, refusal, cause)
         except Exception as error:
             ok, text = False, str(error)
-        if self.vm is not vm:
-            return  # its instance was stopped meanwhile: the answer is nobody's
-        self._answering = cause
-        try:
-            self._settle_now(deferred, ok, text)
-        except CRASHES:
-            self._kill(CRASHED)
-        finally:
-            self._answering = None
-        if self._overran and self.vm is vm:
-            self._kill(OVERRAN)
+        if cell is self._cell:  # or its instance was stopped meanwhile: the answer is nobody's
+            self._enter(Job(answer=(*deferred, ok, text), cause=cause, context=context))
 
-    def _settle_now(self, deferred, ok, text):
-        vm = self.vm
-        resolve, reject = deferred
-        value = vm.new_string(text) if ok else vm.new_error("GraftError", text)
-        result, error = vm.call_function(resolve if ok else reject, vm.undefined, [value])
-        vm.free_value(result)
-        vm.free_value(error)
-        vm.free_value(value)
-        vm.free_value(resolve)
-        vm.free_value(reject)
-        self._pump()
-
-    def _pump(self):
-        if self.vm is None:
-            return
-        try:
-            self._pump_now()
-        except CRASHES:
-            self._kill(CRASHED)
-
-    def _pump_now(self):
-        error = self.vm.execute_pending_jobs()
-        self.vm.free_value(error)
-        if self._current and self._done and not self._done.done():
-            state, result = self.vm.promise_state(self._current)
-            if state != PENDING:
-                self._done.set_result((state, result))
-
-    def _interrupt(self):
-        self._overran = self._overran or time.monotonic() > self._deadline
-        return self._overran
+    def _too_many(self):
+        return f"Too many capability calls (limit {self._limits['calls']} per run)"
 
     def _arm(self):
         self._deadline = time.monotonic() + self._limits["ms"] / 1000
-        self._overran = False
 
     # ── runs ────────────────────────────────────────────────────────────────
 
@@ -255,86 +257,58 @@ class Sandbox:
             return await self._invoke_now(kind, name, payload, cause)
 
     async def _invoke_now(self, kind, name, payload, cause):
-        if self._closed:
-            raise SandboxError(UNINSTALLED)
-        if self.vm is None:
-            if self.stops >= STOPS:
-                raise SandboxError(STAYS_STOPPED)
+        text = json.dumps(payload, ensure_ascii=False)
+        while True:
+            if self._closed:
+                raise SandboxError(UNINSTALLED)
+            if self._cell is None:
+                if self.stops >= STOPS:
+                    raise SandboxError(STAYS_STOPPED)
+                try:
+                    await self._open()
+                except Exception:
+                    self.stops += 1
+                    raise
+            run = Run(cause, asyncio.get_running_loop().create_future(), copy_context())
+            job = Job({"op": "invoke", "kind": kind, "name": name, "json": text}, begin=run)
+            self._enter(job)
             try:
-                self._open()
-            except Exception:
-                self.stops += 1
+                result = await run.done
+            except asyncio.CancelledError:
+                # Nobody waits for it any more. What it left behind is stopped like any other run's.
+                if job in self._jobs:
+                    self._jobs.remove(job)
+                if self._run is run:
+                    self._run = None
+                    if self._timer:
+                        self._timer.cancel()
                 raise
-        vm = self.vm
-        ms = self._limits["ms"]
-        self._cause = cause
-        self._running = True
-        self._calls = 0
-        self._arm()
-        try:
-            fn = vm.get_global("__graft_invoke")
-            args = [vm.new_string(s) for s in (kind, name, json.dumps(payload, ensure_ascii=False))]
-            value, error = vm.call_function(fn, vm.undefined, args)
-            vm.free_value(fn)
-            for a in args:
-                vm.free_value(a)
-            if error:
-                raise self._failed(error)
+            if result is not None:
+                return json.loads(result)
+            # The instance was stopped for what an earlier run left behind, before this one started. Once more.
 
-            self._current = value
-            self._done = asyncio.get_running_loop().create_future()
-            self._pump()
-            if self._overran:
-                raise self._kill(OVERRAN)
-            try:
-                state, result = await asyncio.wait_for(asyncio.shield(self._done), ms / 1000)
-            except (TimeoutError, asyncio.TimeoutError):
-                self._done.cancel()
-                raise self._kill(f"Timed out after {ms}ms, so it was stopped") from None
-            finally:
-                if self.vm is vm:
-                    vm.free_value(self._current)
-                self._current = 0
-                self._done = None
-
-            if self.vm is not vm:
-                raise SandboxError(self._reason)
-            try:
-                if state == REJECTED:
-                    raise self._failed(result, owned=False)
-                value = json.loads(vm.get_string(result))
-                self.stops = 0
-                return value
-            finally:
-                if self.vm is vm:
-                    vm.free_value(result)
-        except CRASHES:
-            raise self._kill(CRASHED) from None
-        finally:
-            self._running = False
-            self._cause = None
-
-    def _failed(self, error, owned=True) -> SandboxError:
-        """What a run that threw is told: its own error, unless it ran over a limit."""
-        text = self._describe_error(error, owned)
-        if self._overran:
-            return self._kill(OVERRAN)
-        return self._kill(CRASHED) if text == "out of memory" else SandboxError(text)
-
-    def _kill(self, reason) -> SandboxError:
+    def _kill(self, reason):
         """Stop a run that went over its limits, and throw its instance away: the next run gets a fresh one."""
         self.stops += 1
         self._shut(f"{reason}. {AGAIN if self.stops < STOPS else STAYS_STOPPED}")
-        return SandboxError(self._reason)
 
     def _shut(self, reason):
         """Let the instance go. It is dropped whole, never freed from inside, so pending promises can't crash the
         engine. Capability calls already in flight run to completion, as in Node: the host's own work must never be
         cut off halfway. Their results are dropped."""
-        self._reason = reason
-        self.vm = None
-        if self._done and not self._done.done():
-            self._done.set_exception(SandboxError(reason))
+        if self._timer:
+            self._timer.cancel()
+        if self._cell:
+            self._cell.gone = True
+        run, jobs = self._run, self._jobs
+        self._cell = self._run = self._timer = None
+        self._jobs, self._busy = [], False
+        for future in (self._asked, run and run.done):
+            if future:
+                _settle(future, error=SandboxError(reason))
+        for job in jobs:
+            if job.begin:
+                _settle(job.begin.done, None)  # it hasn't started
 
     def dispose(self):
         """Stop the feature for good."""
@@ -342,25 +316,17 @@ class Sandbox:
             self._closed = True
             self._shut(UNINSTALLED)
 
-    # ── errors ──────────────────────────────────────────────────────────────
 
-    def _describe_error(self, error, owned=True):
-        vm = self.vm
-        if vm is None:
-            return self._reason
-        try:
-            kind = vm.typeof(error)
-            if kind == "string":
-                return vm.get_string(error)
-            if kind == "object":
-                message = vm.get_prop(error, "message")
-                try:
-                    if vm.typeof(message) == "string":
-                        text = vm.get_string(message)
-                        return "Stopped: the feature used too much CPU time" if text == "interrupted" else text
-                finally:
-                    vm.free_value(message)
-            return vm.dump(error)
-        finally:
-            if owned:
-                vm.free_value(error)
+def _settle(future, value=None, error=None):
+    if future.done():
+        return
+    if error:
+        future.set_exception(error)
+    else:
+        future.set_result(value)
+
+
+def _start(work, context=None):
+    task = asyncio.get_running_loop().create_task(work, context=context)
+    _IN_FLIGHT.add(task)
+    task.add_done_callback(_IN_FLIGHT.discard)

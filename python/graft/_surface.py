@@ -704,7 +704,7 @@ class Surface:
         {"name", "hash", "commands", "events", "asks": [{"scope", "means", "effect"?, "approval"?}]}. Nothing is
         installed or saved, and it can't call anything. Raises as install() does if the code doesn't fit this surface.
         To install it with all it asks for: install(source, user=..., name=..., grant=[a["scope"] for a in asks])."""
-        sandbox = self._load(source, "feature", self.limits, [])
+        sandbox = await self._load(source, "feature", self.limits, [])
         try:
             shape = self._fitting(sandbox, None)
         except Exception as error:
@@ -729,7 +729,7 @@ class Surface:
             ],
         }
 
-    def _load(self, source, name, limits, holder: list["Feature"]) -> Sandbox:
+    async def _load(self, source, name, limits, holder: list["Feature"], owner=None) -> Sandbox:
         """Load a feature's code in a sandbox of its own. It can call nothing until `holder` has its Feature."""
         if not isinstance(source, str):
             raise GraftError("Pass the feature's source code as a string")
@@ -741,17 +741,18 @@ class Surface:
             with caused_by(both(Cause((holder[0],)), cause)):
                 return await self._call(holder[0], capability, raw, refusal)
 
-        def on_log(level, text):
+        def on_log(level, text, at):
             if not holder:
                 return
             logs = holder[0].logs
-            logs.append({"at": _now_iso(), "level": level, "text": _clip(text, 1000)})
+            logs.append({"at": _now_iso(at), "level": level, "text": _clip(text, 1000)})
             if len(logs) > LOGS_KEEP:
                 del logs[0]
 
         try:
-            return Sandbox(source=source, filename=f"{name}.js", capability_names=[*self.capabilities, *self.builtins],
-                           limits=limits, on_call=on_call, on_log=on_log)
+            return await Sandbox.create(source=source, filename=f"{name}.js", limits=limits, owner=owner,
+                                        capability_names=[*self.capabilities, *self.builtins],
+                                        on_call=on_call, on_log=on_log)
         except Exception as error:
             raise GraftError(str(error)) from None
 
@@ -826,7 +827,7 @@ class Surface:
         self._start_clock()
 
         holder: list[Feature] = []
-        sandbox = self._load(source, name or "feature", {**self.limits, **(limits or {})}, holder)
+        sandbox = await self._load(source, name or "feature", {**self.limits, **(limits or {})}, holder, user)
         shape = None
         installed_for = (record or {}).get("surfaceVersion")
         moved = record is not None and (not installed_for or breaking_part(installed_for) != breaking_part(self.version))
@@ -1685,6 +1686,6 @@ def _clip(text, limit: int) -> str:
     return text[:limit] + "…" if len(text) > limit else text
 
 
-def _now_iso() -> str:
+def _now_iso(at: float | None = None) -> str:
     from ._builtins import iso_utc
-    return iso_utc(datetime.now())
+    return iso_utc(datetime.now() if at is None else datetime.fromtimestamp(at))

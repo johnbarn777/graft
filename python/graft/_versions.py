@@ -275,8 +275,8 @@ async def migration_brief(host, source: str, *, contracts, requests=(), asked: s
         raise ValueError("not while the feature loads")
 
     try:
-        sandbox = Sandbox(source=source, filename="feature.js", capability_names=names, limits=host.limits,
-                          on_call=refuse, on_log=lambda level, text: None)
+        sandbox = await Sandbox.create(source=source, filename="feature.js", capability_names=names, limits=host.limits,
+                                       on_call=refuse, on_log=lambda level, text, at: None)
         try:
             shape = sandbox.describe()
         finally:

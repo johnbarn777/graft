@@ -13,8 +13,11 @@ a heap `JSValue*` the caller owns and must free with `free_value`.
 from __future__ import annotations
 
 import math
+import os
+import threading
 import time
 import weakref
+from contextlib import contextmanager
 from pathlib import Path
 
 import wasmtime
@@ -40,15 +43,61 @@ EVAL_GLOBAL = 0
 EVAL_MODULE = 1
 PENDING, FULFILLED, REJECTED = 0, 1, 2
 
-_engine = wasmtime.Engine()
+# The engine's own interrupt handler stops JavaScript, but not a long loop in the engine's native code, like a search
+# in a long string. Those look at wasmtime's epoch instead, which moves on by one every TICK seconds.
+TICK = 0.1
+_config = wasmtime.Config()
+_config.epoch_interruption = True
+_engine = wasmtime.Engine(_config)
 _module: wasmtime.Module | None = None
+
+
+def _reset():
+    global _compiling, _entered, _entries, _ticker
+    _compiling = threading.Lock()
+    _entered = threading.Condition()
+    _entries = 0
+    _ticker = None
+
+
+_reset()
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset)
 
 
 def _compiled() -> wasmtime.Module:
     global _module
-    if _module is None:
-        _module = wasmtime.Module.from_file(_engine, str(WASM))
-    return _module
+    with _compiling:
+        if _module is None:
+            _module = wasmtime.Module.from_file(_engine, str(WASM))
+        return _module
+
+
+@contextmanager
+def ticking():
+    """Have the epoch move on while an instance is entered. `stop_after` works only in here."""
+    global _entries, _ticker
+    with _entered:
+        _entries += 1
+        if _ticker is None:
+            _ticker = threading.Thread(target=_tick, name="graft-epoch", daemon=True)
+            _ticker.start()
+        elif _entries == 1:
+            _entered.notify()
+    try:
+        yield
+    finally:
+        with _entered:
+            _entries -= 1
+
+
+def _tick():
+    while True:
+        with _entered:
+            while not _entries:
+                _entered.wait()
+        time.sleep(TICK)
+        _engine.increment_epoch()
 
 
 class Trap(Exception):
@@ -62,7 +111,7 @@ class QuickJS:
     without freeing anything inside it, even with promises still pending.
     """
 
-    def __init__(self, *, on_call, interrupt, memory_mb: float):
+    def __init__(self, *, on_call, interrupt, memory_mb: float, stop_after: float):
         """`on_call(fn_id, args: list[int]) -> int` runs a host function (args are
         borrowed JSValue pointers; return an owned JSValue pointer or 0 for
         undefined). `interrupt() -> bool` is polled while JavaScript runs.
@@ -71,11 +120,14 @@ class QuickJS:
         16 MB. This build can't measure its allocations (no malloc_usable_size),
         so QuickJS's own memory limit never trips: the WebAssembly memory cap is
         the one that holds. When it's reached, allocation fails inside QuickJS
-        and the feature gets "out of memory"."""
+        and the feature gets "out of memory".
+
+        `stop_after` seconds from now, whatever the instance is doing traps (see stop_after)."""
         self._on_call = on_call
         self._interrupt = interrupt
         self.store = wasmtime.Store(_engine)
         self._cx = self.store
+        self.stop_after(stop_after)
         self.max_bytes = (BASE_PAGES + math.ceil(memory_mb * 16)) * 65536
         self.memory = wasmtime.Memory(self.store, wasmtime.MemoryType(wasmtime.Limits(BASE_PAGES, self.max_bytes // 65536)))
         imports = self._imports()
@@ -89,6 +141,10 @@ class QuickJS:
         self.ctx = self.call("NewContext", self.rt, 0)
         self.undefined = self.call("GetUndefined")
         self.call("RuntimeEnableInterruptHandler", self.rt)
+
+    def stop_after(self, seconds: float):
+        """Trap whatever the instance does `seconds` from now. After that it can't be used again."""
+        self.store.set_epoch_deadline(math.ceil(seconds / TICK) + 1)
 
     # ── raw calls ───────────────────────────────────────────────────────────
 
@@ -116,19 +172,26 @@ class QuickJS:
     def _put_i32(self, ptr, value):
         self.memory.write(self._cx, int(value).to_bytes(4, "little", signed=value < 0), ptr)
 
-    def _cstring(self, ptr):
+    def _cstring(self, ptr, most=None, cut=False):
+        """The text at `ptr`. If it's over `most` bytes: None, or cut near there."""
         if not ptr:
             return ""
         out = bytearray()
         size = self.memory.data_len(self._cx)
         while ptr < size:
-            chunk = self.memory.read(self._cx, ptr, min(ptr + 4096, size))
+            chunk = self.memory.read(self._cx, ptr, min(ptr + max(4096, len(out)), size))
             end = chunk.find(0)
             if end >= 0:
                 out += chunk[:end]
                 break
             out += chunk
             ptr += len(chunk)
+            if most is not None and len(out) > most:
+                break
+        if most is not None and len(out) > most:
+            if not cut:
+                return None
+            del out[most:]
         return out.decode("utf-8", "replace")
 
     def _malloc(self, size: int) -> int:
@@ -154,10 +217,10 @@ class QuickJS:
         finally:
             self.call("free", ptr)
 
-    def get_string(self, value: int) -> str:
+    def get_string(self, value: int, most: int | None = None, cut=False) -> str | None:
         ptr = self.call("GetString", self.ctx, value)
         try:
-            return self._cstring(ptr)
+            return self._cstring(ptr, most, cut)
         finally:
             self.call("FreeCString", self.ctx, ptr)
 
