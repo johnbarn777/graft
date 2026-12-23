@@ -26,6 +26,7 @@ const RUN_KEEP = 10_000;
 /** The most characters of a capability's explain that an approval shows. */
 const EXPLAINED = 300;
 const REQUESTS_KEEP = 20;
+let surfaces = 0;
 const REQUESTS_SIZE = 2 * 1024 * 1024;
 export const SPEC = "graft/0.3";
 const NAME = /^[a-zA-Z]\w*(\.[a-zA-Z]\w*)*$/;
@@ -108,6 +109,8 @@ class Surface {
   #inputs = new Map();
   #storage;
   #saved;
+  /** Which surface of this process it is: features of two may have the same id. */
+  #number = ++surfaces;
   /** One look at a user's saved installs at a time. */
   #inOrder = oneAtATime();
   /** user -> the text of their saved installs, as last read here. */
@@ -808,7 +811,7 @@ class Surface {
         const feature = installed();
         if (!feature) return Promise.reject(new Error("Call capabilities from commands or event handlers, not while the feature loads"));
         // Everything the call does in the host, its audit entry included, is this feature's doing.
-        return causedBy(both({ chain: [feature], scopes: null }, cause), () => this.#call(feature, capability, input, refusal, command));
+        return causedBy(both({ chain: [this.#keyOf(feature.id)], scopes: null }, cause), () => this.#call(feature, capability, input, refusal, command));
       },
       onLog: (level, text) => {
         const logs = installed()?.logs;
@@ -975,11 +978,37 @@ class Surface {
   }
 
   /** A user's features that listen for an event and didn't cause it, oldest first. If the store can't be read, each run then says so. */
+  #keyOf(id) {
+    return `${this.#number}:${id}`;
+  }
+
+  /**
+   * What led to the work being done now, as plain JSON, or null if a person or the app itself did. Save it with each
+   * job you queue, and do the job in `causedBy(job.cause, fn)`: then features aren't told of what they caused through
+   * a queue either, and an agent's limited key stays limited.
+   */
+  cause() {
+    const { chain, scopes } = causeNow();
+    const own = this.#keyOf("");
+    const features = chain.filter((key) => key.startsWith(own)).map((key) => key.slice(own.length));
+    return features.length || scopes ? { features, scopes: scopes && [...scopes] } : null;
+  }
+
+  /** Do a queued job as part of what led to it: `cause` is what `cause()` gave when it was queued. Returns what `fn` does. */
+  async causedBy(cause, fn) {
+    if (cause === null || cause === undefined) return fn();
+    const texts = (v) => Array.isArray(v) && v.every((x) => typeof x === "string");
+    if (!texts(cause.features) || !(cause.scopes === null || texts(cause.scopes))) {
+      throw new Error("causedBy(cause, fn) takes what cause() returned when the job was queued, saved with it as JSON, or null");
+    }
+    return causedBy(both({ chain: cause.features.map((id) => this.#keyOf(id)), scopes: cause.scopes && new Set(cause.scopes) }, causeNow()), fn);
+  }
+
   async #listeners(user, event, cause) {
     const watch = watchNow();
     if (watch && !watch.made.has(this)) watch.used.add(this);
     await this.#look(user).catch(() => {});
-    return this.features(user).filter((f) => f.on.includes(event) && !cause.chain.includes(f));
+    return this.features(user).filter((f) => f.on.includes(event) && !cause.chain.includes(this.#keyOf(f.id)));
   }
 
   /**

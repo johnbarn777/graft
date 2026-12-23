@@ -1,6 +1,6 @@
 """What caused the work being done now: the features whose capability calls led to it, and the scopes its caller is
 limited to. It follows async work and asyncio.to_thread, so it reaches an emit() deep in the app, but not a queue or
-another process. The same rules as src/cause.js."""
+another process: Surface's cause() and caused_by() carry it there. The same rules as src/cause.js."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ LINGERS = 10.0
 
 @dataclass
 class Cause:
-    chain: tuple = ()
+    chain: tuple = ()  # (surface, feature id) pairs
     scopes: frozenset | None = None
     ended_at: float | None = None
 

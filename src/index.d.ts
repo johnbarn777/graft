@@ -393,6 +393,12 @@ export interface Feature {
   uninstall(): Promise<void>;
 }
 
+/** What `cause()` returns, to save with a queued job. */
+export interface Cause {
+  features: string[];
+  scopes: string[] | null;
+}
+
 /** An open surface. Make one with `surface()`. */
 export interface Surface {
   readonly name: string;
@@ -430,6 +436,14 @@ export interface Surface {
   kept(user: string): Promise<{ id: string; name: string | null; error: string }[]>;
   /** Every command a user has, for your command palette or menu. */
   commands(user: string): Command[];
+
+  /**
+   * What led to the work being done now, as plain JSON, or null if a person or the app itself did. Save it with each
+   * job you queue, so that features aren't told of what they caused through a queue either.
+   */
+  cause(): Cause | null;
+  /** Do a queued job as part of what led to it: `cause` is what `cause()` gave when it was queued. */
+  causedBy<T>(cause: Cause | null | undefined, fn: () => T | Promise<T>): Promise<T>;
 
   /** Tell one user's features that something happened, except those whose own capability call led to it. */
   emit(event: string, payload: unknown, options: { user: string }): Promise<Delivery[]>;

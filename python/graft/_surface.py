@@ -8,6 +8,7 @@ import json
 import re
 import time
 import traceback
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from inspect import isawaitable
@@ -863,7 +864,7 @@ class Surface:
             if not holder:
                 raise Refusal("Call capabilities from commands or event handlers, not while the feature loads")
             # Everything the call does in the host, its audit entry included, is this feature's doing.
-            with caused_by(both(Cause((holder[0],)), cause)):
+            with caused_by(both(Cause(((self, holder[0].id),)), cause)):
                 return await self._call(holder[0], capability, raw, refusal, command)
 
         def on_log(level, text):
@@ -1076,6 +1077,34 @@ class Surface:
 
     # ── events ──────────────────────────────────────────────────────────────
 
+    def cause(self) -> dict | None:
+        """What led to the work being done now, as plain JSON, or None if a person or the app itself did. Save it with
+        each job you queue, and do the job in `with surface.caused_by(job["cause"]):`: then features aren't told of
+        what they caused through a queue either, and an agent's limited key stays limited."""
+        cause = cause_now()
+        features = [id for surface, id in cause.chain if surface is self]
+        if not features and cause.scopes is None:
+            return None
+        return {"features": features, "scopes": None if cause.scopes is None else sorted(cause.scopes)}
+
+    @contextmanager
+    def caused_by(self, cause: dict | None):
+        """Do a queued job as part of what led to it: `cause` is what `cause()` gave when it was queued."""
+        if cause is None:
+            yield
+            return
+
+        def texts(v):
+            return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+        if (not isinstance(cause, dict) or not texts(cause.get("features"))
+                or not (cause.get("scopes", 0) is None or texts(cause.get("scopes")))):
+            raise GraftError("caused_by(cause) takes what cause() returned when the job was queued, saved with it as "
+                             "JSON, or None")
+        scopes = None if cause["scopes"] is None else frozenset(cause["scopes"])
+        with caused_by(both(Cause(tuple((self, id) for id in cause["features"]), scopes), cause_now())):
+            yield
+
     async def _listeners(self, user, event, cause: Cause) -> list["Feature"]:
         """A user's features that listen for an event and didn't cause it, oldest first. If the store can't be read, each run then says so."""
         if watch.get() is not None and self not in watch.get()["made"]:
@@ -1084,7 +1113,7 @@ class Surface:
             await self._look(user)
         except GraftError:
             pass
-        return [f for f in self.features(user) if event in f.on and f not in cause.chain]
+        return [f for f in self.features(user) if event in f.on and (self, f.id) not in cause.chain]
 
     async def emit(self, event: str, payload=None, *, user: str | None = None) -> list[dict]:
         """Tell one user's features that something happened. Delivered only to features that

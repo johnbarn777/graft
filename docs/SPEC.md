@@ -520,7 +520,10 @@ two that react to each other never stop.
   nothing before them, and an event the app causes reaches everyone it concerns.
 - The SDK follows async work with what its platform has: `AsyncLocalStorage`
   in Node, `contextvars` in Python. It doesn't cross a queue, another process or
-  a client: there, the event counts as the app's. In a browser, which has no
+  a client on its own. So `cause()` gives what led to the current work as JSON,
+  and `causedBy(cause, fn)` does a queued job as part of it, in any process: the
+  features in it are skipped, and a caller's limited scopes (section 13) still
+  hold. Without that, the event counts as the app's. In a browser, which has no
   such thing yet, nothing is skipped.
 - **Before hooks aren't a guard against the feature that has them.** A
   feature's own hook isn't asked about what it caused, and so not about what
@@ -1442,6 +1445,8 @@ starts from GRAFT.md alone has built an Actual feature on each.
   host's store, and `restore()` runs them again after a restart with the same
   ids and grants, checking each again (section 5, Restarts). `uninstall(id)`
   on the surface removes one, running or not.
+- **Queued jobs:** `cause()` and `causedBy(cause, fn)` carry what led to a job
+  through a queue (section 7).
 - **`graft try`** takes `"$step1.id"` in a step's JSON and `--zone`, numbers
   steps as they were given, and names the app's own file and line when loading
   its developer mode fails (section 10).

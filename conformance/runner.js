@@ -34,6 +34,7 @@ function capability(def, shared) {
         if (b.wait !== false) return tell();
         return void tell().catch(() => {});
       }
+      if ("queue" in b) return void shared.queue({ emit: b.queue, user: b.user ?? who.user });
       if ("throwInternal" in b) throw new TypeError(b.throwInternal);
       if (b.never) return new Promise(() => {});
       if (b.unserializable) return { n: 1n };
@@ -253,6 +254,9 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving, pan
     const heard = b.emit ? await s.emit(b.emit, b.payload ?? {}, { user }) : (await s.before(b.before, b.payload ?? {}, { user })).deliveries;
     return heard.map((d) => alias(d.id));
   };
+  /** The host's job queue: a job keeps what led to it, as JSON, and any process may do it later. */
+  const jobs = [];
+  shared.queue = (job) => jobs.push(JSON.stringify({ ...job, cause: s.cause() }));
   /** The host's processes: each its own surface and features over the one store. Steps act in "main" unless they name another. */
   const processes = new Map();
   let current = "main";
@@ -603,6 +607,15 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving, pan
         case "storeFails":
           shared.storeFails = step.storeFails;
           shared.storeFailsFor = step.keys;
+          break;
+        case "work":
+          problem = checkOutcome(step.expect, await attempt(async () => {
+            const heard = [];
+            for (const job of jobs.splice(0).map((text) => JSON.parse(text))) {
+              heard.push(await s.causedBy("cause" in step ? step.cause : job.cause, () => shared.tell(job, job.user)));
+            }
+            return heard;
+          }));
           break;
         case "sync":
           problem = checkOutcome(step.expect, await attempt(async () => {

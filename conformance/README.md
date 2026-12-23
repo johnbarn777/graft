@@ -118,6 +118,7 @@ surface must fail with a message that contains each word.
 | `{ "throwInternal": "msg" }` | Throws any other error. Only "internal error" may reach the feature. |
 | `{ "never": true }` | Never resolves. |
 | `{ "emit": event }` or `{ "before": action }`, `payload?, user?, wait?, delayMs?` | Tells `user`'s features (default: the caller's), and returns the aliases of those that heard. `wait: false` returns nothing at once and does it unawaited, `delayMs` later if given. |
+| `{ "queue": event }`, `user?` | Queues a job that will emit the event, with `cause()` saved in it as JSON. The step `work` does it. |
 | `{ "unserializable": true }` | Returns a value that isn't JSON (a BigInt in Node, an arbitrary object in Python). |
 
 **Policy.** One of these:
@@ -186,6 +187,7 @@ the alias given in `install`.
 | `denyInstall: id, user?` | A person denies one. |
 | `authenticated: n` | `authenticate` has been asked `n` times in this case. |
 | `storeFails: text \| null, keys?` | From now on the host's store throws an error with this text (`null`: it works again), only for keys starting with `keys` if given. |
+| `work: true, cause?` | Do every queued job, each in `causedBy()` with the cause saved in it, or with `cause`. The result is the aliases of those that heard, per job. |
 | `sync: user` | Call `sync(user)`. The result is the aliases of the features that user then has in this process. |
 | `together: [step, ...]` | Take several steps at the same moment: `install`, `run`, `uninstall`, `forget`, `tick`, `tool` or `approveInstall` (with `as`), each in its own `process`. The result is their outcomes, sorted: `"installed"`, `"uninstalled"`, `"forgotten"`, what the command or tool returned, how many deliveries the tick made, or `"error"`. |
 | `flush: true` | Wait for `flush()`: every audit entry so far has reached the extensions. |

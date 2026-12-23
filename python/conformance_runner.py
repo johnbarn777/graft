@@ -73,6 +73,9 @@ def capability(definition, shared):
             shared["telling"].add(task)
             task.add_done_callback(shared["telling"].discard)
             return None
+        if "queue" in b:
+            shared["queue"]({"emit": b["queue"], "user": b.get("user", who.user)})
+            return None
         if "throwInternal" in b:
             raise OSError(b["throwInternal"])
         if b.get("never"):
@@ -411,6 +414,8 @@ async def run_case(c, make_surface=graft.surface):
         return [alias(d["id"]) for d in heard]
 
     shared["tell"] = tell
+    jobs: list[str] = []  # the host's queue: a job keeps what led to it, as JSON, and any process may do it later
+    shared["queue"] = lambda job: jobs.append(json.dumps({**job, "cause": s.cause()}))
 
     async def together(steps):
         """Steps that different processes take at the same moment. Each one's outcome is a short value; they are
@@ -824,6 +829,15 @@ async def run_case(c, make_surface=graft.surface):
                                                                                      user=step.get("user"))))
             elif kind == "storeFails":
                 shared["storeFails"], shared["storeFailsFor"] = step["storeFails"], step.get("keys")
+            elif kind == "work":
+                async def worked():
+                    todo, heard = [json.loads(j) for j in jobs], []
+                    jobs.clear()
+                    for job in todo:
+                        with s.caused_by(step["cause"] if "cause" in step else job["cause"]):
+                            heard.append(await shared["tell"](job, job["user"]))
+                    return heard
+                problem = check_outcome(expect, await attempt(worked))
             elif kind == "sync":
                 async def synced():
                     await s.sync(step["sync"])

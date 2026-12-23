@@ -40,6 +40,26 @@
       ]
     },
     {
+      "name": "nor through a queue that carries the cause, in another process; the user's others are",
+      "spec": "7, What a feature caused",
+      "sharedStore": true,
+      "surface": {"capabilities": {"items.queue": {"scope": "items", "behavior": {"queue": "item.added"}}, "items.queueNext": {"scope": "items", "behavior": {"queue": "item.removed"}}}},
+      "steps": [
+        {"process": "worker", "restore": true, "expect": {"result": []}},
+        {"install": "f", "grant": ["items"], "source": ["export const needs = [\"items.queue\"];", "export const on = { \"item.added\": () => {}, \"item.removed\": () => {} };", "export const commands = { go: () => graft.items.queue({}) };"]},
+        {"install": "g", "grant": ["items"], "source": ["export const needs = [\"items.queueNext\"];", "export const on = { \"item.added\": () => graft.items.queueNext({}), \"item.removed\": () => {} };"]},
+        {"install": "h", "source": ["export const on = { \"item.removed\": () => {} };"]},
+        {"process": "worker", "work": true, "expect": {"result": []}},
+        {"run": "f", "command": "go", "expect": {"result": null}},
+        {"process": "worker", "work": true, "expect": {"result": [["g"]]}},
+        {"process": "worker", "work": true, "expect": {"result": [["h"]]}},
+        {"run": "f", "command": "go"},
+        {"work": true, "cause": null, "expect": {"result": [["f", "g"]]}},
+        {"run": "f", "command": "go"},
+        {"work": true, "cause": {"features": "f1"}, "expect": {"error": ["cause", "queued"]}}
+      ]
+    },
+    {
       "name": "nor when the event comes after the call has answered",
       "spec": "7, What a feature caused",
       "steps": [
