@@ -2266,6 +2266,7 @@
     },
     {
       "name": "a devMode whose sample data sends events to another surface that was there before is refused",
+      "async": true,
       "spec": "10",
       "surface": {
         "devMode": {
@@ -2297,6 +2298,7 @@
     },
     {
       "name": "a devMode in which the app opens its real surface is refused",
+      "async": true,
       "spec": "10",
       "surface": {
         "devMode": {

@@ -21,8 +21,8 @@ the page and in a web worker, start this and open the address it prints:
 npm run conformance:browser
 ```
 
-It runs every case except the 61 in `serve.json` that need `endpoint()` and all of
-`panel.json`, which are Node's, those marked `threads`, and `causes.json`, since browsers can't follow async work yet, plus two of its own ([browser/suite.js](browser/suite.js)).
+It runs every case except the 62 in `serve.json` that need `endpoint()` and all of
+`panel.json`, which are Node's, those marked `threads`, and those marked `async` and `causes.json`, since browsers can't follow async work yet, plus two of its own ([browser/suite.js](browser/suite.js)).
 
 ## Layout
 
@@ -187,6 +187,7 @@ the alias given in `install`.
 | `approveInstall: id, as?, user?` | A person approves a request. `as` is the alias the installed feature gets, and `user` the person answering. |
 | `denyInstall: id, user?` | A person denies one. |
 | `authenticated: n` | `authenticate` has been asked `n` times in this case. |
+| `cutShort: "uninstall" \| "forget" \| "replace", user, name, source, reads, value, nowhere` | Do it to the user's first feature (`replace`: install `source` as `name` again) with the store failing at its first use, then, over a fresh copy, at its second, and so on until it isn't reached. Each time, what still runs in a new process must get `value` from its command `reads`; and doing it again, doing so after a restart, or installing `name` again must leave nothing with the text `nowhere` once the features are uninstalled. A new install must not read what an uninstalled one saved. |
 | `storeFails: text \| null, keys?` | From now on the host's store throws an error with this text (`null`: it works again), only for keys starting with `keys` if given. |
 | `work: true, cause?` | Do every queued job, each in `causedBy()` with the cause saved in it, or with `cause`. The result is the aliases of those that heard, per job. |
 | `sync: user` | Call `sync(user)`. The result is the aliases of the features that user then has in this process. |

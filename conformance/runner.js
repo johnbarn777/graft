@@ -257,6 +257,61 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving, pan
   /** The host's job queue: a job keeps what led to it, as JSON, and any process may do it later. */
   const jobs = [];
   shared.queue = (job) => jobs.push(JSON.stringify({ ...job, cause: s.cause() }));
+  /**
+   * Do an uninstall, a forget or a replacing install over copies of the store, one that breaks at its first use, one at
+   * its second and so on, until none is left. After each: what still runs in a new process has its data, and what
+   * comes next, in this process or a new one, finishes the job.
+   */
+  const cutShort = async ({ cutShort: what, user, name, source, reads, value, nowhere }) => {
+    for (let n = 0, broke = true; broke; n++) {
+      for (const next of ["again", "restarted", "reinstalled"]) {
+        const [saved, secrets] = [new Map(texts), new Map(secretStore)];
+        let left = Infinity;
+        broke = false;
+        const using = (op) => (...args) => {
+          if (left-- > 0) return saved[op](...args);
+          broke = true;
+          throw new Error("cut short");
+        };
+        const own = { store: { get: using("get"), set: using("set"), delete: using("delete") }, secretStore: secrets, dev: false };
+        let p = build(own);
+        await p.restore();
+        const install = () => p.install(source, { user, name, grant: ["*"] });
+        const id = p.features(user)[0].id;
+        const act = { uninstall: () => p.uninstall(id, { user }), forget: () => p.forget(user), replace: install }[what];
+        left = n;
+        await act().catch(() => {});
+        left = Infinity;
+        const where = `with the store failing at use ${n + 1} of ${what}, then ${next}`;
+        const q = build({ store: new Map(saved), secretStore: new Map(secrets), dev: false });
+        await q.restore();
+        const running = q.features(user);
+        const read = await Promise.all(running.map((f) => f.run(reads)));
+        q.close();
+        if (read.some((v) => v !== value)) return `${where}: a feature still runs without its data`;
+        if (what === "replace" && running.length !== 1) return `${where}: ${running.length} features have the name`;
+        try {
+          if (next === "restarted") {
+            p.close();
+            p = build(own);
+            await p.restore();
+          }
+          if (next === "reinstalled") {
+            const f = await install();
+            if (!running.length && (await f.run(reads)) !== null) return `${where}: the new install reads the old one's data`;
+          } else if (broke && !(next === "restarted" && what === "uninstall" && !running.length)) await act();
+          if (what === "replace" || next === "reinstalled") for (const f of p.features(user)) await p.uninstall(f.id, { user });
+        } catch (error) {
+          return `${where}: ${error.message}`;
+        } finally {
+          p.close();
+        }
+        const stays = [...saved, ...secrets].find(([key, text]) => (key + text).includes(nowhere));
+        if (stays) return `${where}: ${stays[0]} stays`;
+      }
+    }
+    return null;
+  };
   /** The host's processes: each its own surface and features over the one store. Steps act in "main" unless they name another. */
   const processes = new Map();
   let current = "main";
@@ -603,6 +658,9 @@ export async function runCase(c, { surface, devmode, mcp, versions, serving, pan
         }
         case "denyInstall":
           problem = checkOutcome(step.expect, await attempt(() => s.denyInstall(step.denyInstall, step.user === undefined ? undefined : { user: step.user })));
+          break;
+        case "cutShort":
+          problem = await cutShort(step);
           break;
         case "storeFails":
           shared.storeFails = step.storeFails;

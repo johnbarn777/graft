@@ -17,10 +17,10 @@ conversation. Read it together with:
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 569 tests, 465 of them conformance cases; 349 of the 439 there were on 2026-12-22 also passed in a browser page and a web worker |
-| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 465 of 465; `python -m unittest discover -s python/tests`: 65 tests |
+| Reference Node SDK | Graft Protocol `graft/0.3` draft: 0.2 plus command input shapes, host-held secrets, before hooks, per-user time zones, install provenance, restarts, approval, and surface versions with deprecations and `graft migrate`; developer mode (`graft try`, and `graft mcp` for agents); the real app served to users' agents (`graft serve`); Graft's own surface for extensions | `npm test`: 605 tests, 473 of them conformance cases, on Node 20, 22 and 24; 372 of those cases also pass in a browser page and a web worker |
+| Python SDK | Same protocol as Node, same engine file, under wasmtime; `python -m graft try` prints what `npx graft try` prints, and `python -m graft mcp` and `serve` answer what Node's do | `python python/conformance_runner.py`: 473 of 473; `python -m unittest discover -s python/tests`: 84 tests |
 | Spec | `graft/0.3` draft, sections 1–14; all 4 0.3 items done and each proven by a fresh-agent build; developer mode in section 10, also over MCP; Graft's own surface in section 11; versions in section 12; serving a surface in section 13; screens in section 14 | [SPEC.md](SPEC.md) |
-| Conformance suite | 465 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 465, under any machine time zone (last checked at 439 cases, under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 413 of 413 for Python (a standing test, `python/tests/test_mutations.py`) |
+| Conformance suite | 473 language-neutral JSON cases with a Node runner and a Python runner | Both SDKs pass all 473, under any machine time zone (last checked at 439 cases, under UTC, UTC+14 and UTC−3:30). Deliberately broken copies are caught: every one of Node's ad hoc sets (`graft serve`'s now 90 of 90), 421 of 421 for Python (a standing test, `python/tests/test_mutations.py`) |
 | Proof of concept on a real app | Actual Budget, through its official API with no fork. 7 real backlog requests built by agents from GRAFT.md alone, then 3 more fresh-agent builds on 0.3 (#9362 v2, #8768 v2, #9400) one with approval (#5651 v2), one with `graft try` from GRAFT.md alone (#9362 v3), and one over `graft mcp` with no files at all (#8567 v2); two fresh agents' extensions over `graft mcp --extensions`, one of them an install check; two features moved across a breaking surface version by fresh agents, from `graft migrate`'s brief; one feature built, approved and run on a served budget by an agent with only a URL and a token (#8598) | `node examples/actual-budget/verify.js`: 25 of 25 checks pass, 4 of them for Actual's extensions; [RESULTS.md](../examples/actual-budget/RESULTS.md) |
 | Security reviews | Four independent reviews, the last of `graft serve` after its builder's own (5 findings fixed, phase 9b): `graft serve`'s found 5 real ones and no sign-in bypass (see 9b), v0 found 10 issues, 0.2 found 6 and no network bypass, the Python SDK found 6 real ones (an instance leak, an unchecked `malloc`, capability calls cancelled mid-flight, a header-name bypass shared with Node, unbounded log levels, unbounded fetch threads). All fixed, each with a regression test or case | `test/graft.test.js`, `test/builtins.test.js`, `python/tests/test_hardening.py` |
 | Distribution | **Local only.** No GitHub repo, nothing published, nothing sent to Actual's maintainers | — |
@@ -286,7 +286,9 @@ Change a decision only by updating this list.
     expect "remove" to remove, and data nobody can see or delete is a liability.
     Replacing a feature under its name is an update, so its data stays.
     `forget(user)` does this for everything, and audits only that it happened.
-    The app's audit rows stay, because they are the app's.
+    The app's audit rows stay, because they are the app's. An uninstall first
+    marks the install as gone, and takes it off the list last, so one that fails
+    at any step can be finished.
 20. **Words for people are optional and fall back to the agent's.** `label` is
     one sentence. `explain` runs once, when an approval is first asked for. Its
     text sits next to the exact input and never replaces it, and its failure
@@ -297,7 +299,8 @@ Change a decision only by updating this list.
     it would drop a key's limits.
 22. **Developer mode refuses a second surface; it doesn't watch files.** A
     warning about files opened for writing would fire on logs and caches, and a
-    warning that is often wrong is ignored.
+    warning that is often wrong is ignored. In a browser, which can't follow
+    async work, nothing notices a second surface.
 23. **Instances move between threads, so a loop costs only itself.** One worker
     per feature costs about 9 MB each, and in a plain pool, ending a looping
     worker takes its neighbours' memory and runs with it. So in Node each
@@ -1070,7 +1073,7 @@ measured how easy. Everything so far was proven with us as the host.
 5. **10e. What the trial and a review of the panel found (done 2026-12-23, not
    tried again in Karakeep).** The list is in
    [Karakeep's README](../examples/karakeep/README.md); decisions 19 to 22 say
-   what was chosen. 26 new cases and 24 new Python mutations. The panel now shows
+   what was chosen. 30 new cases and 27 new Python mutations. The panel now shows
    a command's whole input before running it again, and matches a question to
    the exact run that asked it.
    - *Changed for hosts:* uninstalling deletes a feature's data; texts say "the

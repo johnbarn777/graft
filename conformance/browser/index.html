@@ -16,7 +16,7 @@
     document.getElementById(report.where).textContent = report.error ?? [
       `${report.passed} of ${report.total} cases passed.`,
       ...report.failures.map((f) => `FAILED ${f}`),
-      ...Object.entries(report.excluded).map(([file, n]) => `Left out: ${n} in ${file}${{ causes: ", since browsers can't follow async work yet", sandbox: ", which need features off the page's own thread" }[file] ?? ", which need endpoint() or panel() (Node only)"}`),
+      ...Object.entries(report.excluded).map(([file, n]) => `Left out: ${n} in ${file}${{ causes: ", since browsers can't follow async work yet", devmode: ", since browsers can't follow async work yet", sandbox: ", which need features off the page's own thread" }[file] ?? ", which need endpoint() or panel() (Node only)"}`),
       "",
       ...Object.entries(report.files).map(([file, f]) => `${file}: ${f.passed} of ${f.total}`),
     ].join("\n");

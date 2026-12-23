@@ -165,6 +165,48 @@ test("isolation: uninstalled while it loops, a feature's run fails at once, and 
   assert.ok(performance.now() - started < 5000);
 });
 
+/** One person's features that all save: over and over, before a loop, and one that waits for a lane because of the loops. */
+const SAVERS = {
+  saves: `for (let i = 0; ; i++) await graft.storage.set({ key: "k", value: "ann's plan " + i })`,
+  loops: `graft.storage.set({ key: "k", value: "ann's plan" }); await graft.storage.set({ key: "l", value: "ann's plan" }); graft.storage.set({ key: "m", value: "ann's plan" }); while (true) {}`,
+  also: `graft.storage.set({ key: "k", value: "ann's plan" }); while (true) {}`,
+  waits: `await graft.storage.set({ key: "k", value: "ann's plan" }); return "saved"`,
+};
+
+for (const how of ["forget", "uninstall"]) {
+  test(`isolation: after ${how}, runs on a lane, waiting for one or moving between them end, and save nothing`, async () => {
+    for (const after of [0, 2, 8, 15, 60, 150]) {
+      const data = new Map();
+      const slowly = (fn, ms = 2) => sleep(ms).then(fn);
+      // Longest for what a feature saves, so that some of it's on its way when it goes.
+      const store = { get: (k) => slowly(() => data.get(k)), set: (k, v) => slowly(() => void data.set(k, v), k.includes('"name"') ? 40 : 2), delete: (k) => slowly(() => void data.delete(k)) };
+      const s = app({ store, limits: { ms: 3000 } });
+      const bob = await s.install(bad("while (true) {}"), { user: "bob", grant: ["*"], limits: { ms: 300 } });
+      const theirs = [];
+      for (const [name, body] of Object.entries(SAVERS)) theirs.push(await s.install(bad(body), { user: "ann", name, grant: ["*"] }));
+      const loop = assert.rejects(bob.run("go"), /CPU time/);
+      const runs = theirs.map((f) => f.run("go"));
+      const queued = theirs.map((f) => f.run("go"));
+      const events = s.emit("app.saved", {}, { user: "ann" });
+      const ended = Promise.allSettled([...runs, ...queued]);
+      await sleep(after);
+      const start = performance.now();
+      if (how === "forget") await s.forget("ann");
+      else await Promise.all(theirs.map((f) => f.uninstall()));
+      const results = await ended;
+      assert.ok(performance.now() - start < 1000, "they went on");
+      for (const [i, r] of results.entries()) if (theirs[i % 4].name !== "waits") assert.match(String(r.reason), /uninstalled/);
+      assert.ok((await events).every((d) => !d.ok || d.feature === "waits"));
+      await sleep(120);
+      assert.deepEqual([...data].filter(([k, v]) => /ann/.test(k + v) && !(how === "uninstall" && k.startsWith('["installs"'))), [], `${after} ms after they started`);
+      assert.deepEqual(s.features("ann"), []);
+      await loop;
+      assert.equal(await bob.run("ok"), "ok");
+      bob.uninstall();
+    }
+  });
+}
+
 test("isolation: an app that was busy itself doesn't take it out on features that were done in time", async () => {
   const s = app({ limits: { ms: 100 } });
   const f = await s.install(bad(""), { user: "u", grant: ["*"] });

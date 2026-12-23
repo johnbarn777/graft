@@ -41,7 +41,7 @@ export async function runInBrowser(where, only) {
   const suite = (await Promise.all(files.map(async (f) => casesOf(f.replace(/\.json$/, ""), await getJSON(`/conformance/cases/${f}`))))).flat();
   const report = { where, passed: 0, total: 0, excluded: {}, failures: [], files: {} };
   for (const c of [...suite, ...(only ? [] : BROWSER_CASES)]) {
-    if (c.file === "causes" || c.threads || c.steps?.some((step) => [step, ...(step.together ?? [])].some((one) => NODE_ONLY.some((kind) => kind in one)))) {
+    if (c.file === "causes" || c.async || c.threads || c.steps?.some((step) => [step, ...(step.together ?? [])].some((one) => NODE_ONLY.some((kind) => kind in one)))) {
       report.excluded[c.file] = (report.excluded[c.file] ?? 0) + 1;
       continue;
     }

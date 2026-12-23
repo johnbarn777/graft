@@ -256,6 +256,7 @@ class Surface:
         self._in_order = OneAtATime()  # one look at a user's saved installs at a time
         self._seen: dict = {}  # user -> the text of their saved installs, as last read here
         self._mine: set[str] = set()  # ids being installed or already uninstalled here: never started from the store
+        self._unfinished: list[Feature] = []  # features whose uninstall failed, which uninstall() on them finishes
         self._joined = False  # whether restore() was called, so installs from other processes run here too
         self._net_slots = asyncio.Semaphore(NET_PER_SURFACE)
         self._added: set = set()  # users a feature was added for since the last look at them began
@@ -609,6 +610,10 @@ class Surface:
         results = []
         for user in (await self._index())["users"]:
             results.extend(await self._look(user, again=True))
+            try:
+                await self._finish_all(user)  # uninstalls cut short, by a crash say; until then only listed as gone
+            except GraftError:
+                pass
         return sorted(results, key=lambda r: _id_number(r["id"]))
 
     async def sync(self, user: str) -> None:
@@ -629,7 +634,7 @@ class Surface:
             raw = await self._saved.get(_installs_key(user))
             if not again and user in self._seen and self._seen[user] == raw:
                 return []
-            records = _read_installs(raw, user)
+            records = [r for r in _read_installs(raw, user) if not r.get("gone")]
             saved = {r.get("id") for r in records}
             for f in running:
                 if f.id not in saved:
@@ -681,15 +686,15 @@ class Surface:
     async def uninstall(self, id: str, *, user: str | None = None) -> None:
         """Uninstall a feature by id, whether it's running or was kept by restore(). What it saved is deleted with it,
         unless another install shares it: to update a feature and keep its data, install the new version under the
-        same name instead. Returns once it's gone from the store, so it won't come back after a restart. Pass `user`, the person
-        asking, when the id comes from a request of theirs: only their own features can be uninstalled."""
+        same name instead. Returns once it's gone from the store, so it won't come back after a restart. If it fails, call it
+        again. Pass `user`, the person asking, when the id comes from a request of theirs: only their own features can be uninstalled."""
         started = time.perf_counter()
         feature = next((f for f in self._features if f.id == id and user in (None, f.user)), None)
         if feature:
             self._unload(feature)
             return await self._remove(feature, started)
         users = (await self._index())["users"] if user is None else [user]
-        r = next((r for r in await self._installs_of(users) if r.get("id") == id), None)
+        r = next((r for r in await self._installs_of(users, gone=True) if r.get("id") == id), None)
         if r is None and user is not None:
             raise GraftError(f'This user has no feature "{_clip(id, 100)}". It may be uninstalled already. List theirs with '
                              "features(user) and kept(user)")
@@ -711,26 +716,9 @@ class Surface:
             self._unload(f)
         more = True
         while more:
-            theirs = await self._installs_of([user])
-            ids = {r.get("id") for r in theirs}
-            keys = {_storage_key(r) for r in theirs}
-            # Their data goes first, while the list still says where it is, so that a call after a failed one can finish.
-            for key in keys:
-                await self._drop_data(key)
-            left = []
-
-            def drop(now):
-                left[:] = [r for r in now if r.get("id") not in ids]
-                return list(left) if ids else None
-
-            await self._update_installs(user, drop)
-            # Again, for what a run saved in between. From here on, a run that saves something sees its feature is gone.
-            for key in keys:
-                await self._drop_data(key)
-            for id in ids:
-                self._mine.add(id)
-                await self._drop_rest(id)
-            if not left:
+            await self._update_installs(user, lambda records: [{**r, "gone": True} for r in records] or None)
+            await self._finish_all(user)
+            if not await self._installs_of([user], gone=True):
                 await self._saved.remove(_installs_key(user))
 
             def unlist(raw):
@@ -738,7 +726,7 @@ class Surface:
                 return to_json({**index, "users": [u for u in index["users"] if u != user]}) if user in index["users"] else None
 
             await self._saved.update(INSTALLS_KEY, unlist)
-            more = bool(await self._installs_of([user]))
+            more = bool(await self._installs_of([user], gone=True))
         if await self._saved.get(APPROVALS_KEY):
             await self._update_approvals(lambda all: {**all, "approvals": [a for a in all["approvals"] if a["user"] != user]})
         if await self._saved.get(REQUESTS_KEY):
@@ -761,15 +749,30 @@ class Surface:
 
     async def _remove(self, feature: "Feature", started):
         """Take a feature that was just stopped here out of the store."""
+        if feature not in self._unfinished:
+            self._unfinished.append(feature)
         there = await self._drop(feature.user, feature.id, feature.storage_key)
+        self._unfinished = [f for f in self._unfinished if f is not feature]
         if there:
             self._audit_install("uninstall", started, user=feature.user, name=feature.name, id=feature.id,
                                 hash=feature.hash, version=feature.surface_version, origin=feature.origin,
                                 grant=sorted(feature.grant), outcome="uninstalled")
 
     async def _drop(self, user, id, storage_key) -> bool:
-        """Take an install and what was kept for it out of the store. Returns whether it was there."""
+        """Take an install and what was kept for it out of the store. Returns whether it was there. It's first marked as
+        gone: from then on no process runs it or lets it save anything, but the list still says where its data is. So
+        whichever step fails, doing this again, forget() or restore() finishes it."""
         self._mine.add(id)
+        await self._update_installs(user, lambda records: [{**r, "gone": True} if r.get("id") == id else r for r in records]
+                                    if any(r.get("id") == id for r in records) else None)
+        return await self._finish(user, id, storage_key)
+
+    async def _finish(self, user, id, storage_key) -> bool:
+        """Delete what's left of an install marked as gone, and take it off the list last. Returns whether it was on it."""
+        self._mine.add(id)
+        await self._drop_rest(id)
+        if not any(_storage_key(r) == storage_key for r in await self._installs_of([user])):
+            await self._drop_data(storage_key)
         there = False
 
         def drop(records):
@@ -778,10 +781,14 @@ class Surface:
             return [r for r in records if r.get("id") != id] if there else None
 
         await self._update_installs(user, drop)
-        await self._drop_rest(id)
-        if not any(_storage_key(r) == storage_key for r in await self._installs_of([user])):
-            await self._drop_data(storage_key)
         return there
+
+    async def _finish_all(self, user, storage_key=None):
+        """Finish a user's uninstalls that were cut short: all, or those that saved under a storage key."""
+        for r in await self._installs_of([user], gone=True):
+            if r.get("gone") and storage_key in (None, _storage_key(r)):
+                if await self._finish(user, r.get("id"), _storage_key(r)):
+                    self._audit_gone(r, time.perf_counter())
 
     async def _drop_data(self, storage_key):
         """Delete what was saved under a storage key (none if None), and when its scheduled events last fired."""
@@ -793,7 +800,7 @@ class Surface:
 
     async def _too_late(self, feature: "Feature") -> bool:
         """After saving something for a feature: if it was uninstalled meanwhile, here or in another process, delete
-        that again, and say so. Whoever uninstalled it took it off the list first and deleted what was there then."""
+        that again, and say so. Whoever uninstalled it marked it as gone first and deleted what was there then."""
         try:
             records = await self._installs_of([feature.user])
         except GraftError:
@@ -1010,11 +1017,16 @@ class Surface:
         made = {"surfaceVersion": self.version, "uses": uses_of(self.contract, shape)}
         replaced = []
         if record is None:
+            late = True
+
             def save(records):
-                replaced[:] = [r for r in records if name and r.get("name") == name]
-                if any(_id_number(r["id"]) > _id_number(id) for r in replaced):
+                nonlocal late
+                replaced[:] = [r for r in records if name and r.get("name") == name and not r.get("gone")]
+                late = (any(_id_number(r["id"]) > _id_number(id) for r in replaced)
+                        or any(r.get("gone") and _storage_key(r) == storage_key for r in records))
+                if late:
                     return None
-                return [*(r for r in records if r not in replaced),
+                return [*({**r, "gone": True} if r in replaced else r for r in records),
                         {"id": id, "user": user, "name": name, "origin": kept, "hash": hash,
                          "grant": list(granted), "limits": limits, "source": source, "at": installed_at, **made,
                          **({"tried": tried} if tried else {})}]
@@ -1023,10 +1035,11 @@ class Surface:
             try:
                 # The newest id of a name stays, whichever process saves it: a later one that's saved first means
                 # trying again with a new id.
-                while id is None or any(_id_number(r["id"]) > _id_number(id) for r in replaced):
+                while late:
                     self._mine.discard(id)
                     id = await self._new_id(user)
                     self._mine.add(id)
+                    await self._finish_all(user, storage_key)  # or it would read what an uninstall cut short left
                     await self._update_installs(user, save)
                 await self._new_id(user, take=False)  # forget() may have taken the user off the list since
             except Exception as error:
@@ -1064,9 +1077,9 @@ class Surface:
                                 checks=checks or [])
         for r in replaced:
             try:
-                await self._drop_rest(r["id"])
+                await self._finish(user, r["id"], storage_key)
             except GraftError:
-                pass  # it's gone already; what's left of it is only in the way
+                pass  # marked as gone already: the next restore, install or uninstall under this name finishes it
             self._audit_gone(r, started)
         scheduled = any(event in TIME_EVENTS for event in feature.on)
         _, periods = clock_of(self.now(), await self._zone_of(user)) if scheduled else (None, None)
@@ -1321,7 +1334,7 @@ class Surface:
 
     def _uninstall(self, feature: "Feature"):
         """Stop a feature at once and take it out of the store. Returns the task doing that, or None."""
-        if feature not in self._features:
+        if feature not in self._features and feature not in self._unfinished:
             return None
         self._unload(feature)
 
@@ -1365,9 +1378,10 @@ class Surface:
         await self._saved.update(INSTALLS_KEY, change)
         return id
 
-    async def _installs_of(self, users) -> list[dict]:
-        """The saved installs of some users."""
-        return [r for user in users for r in _read_installs(await self._saved.get(_installs_key(user)), user)]
+    async def _installs_of(self, users, gone=False) -> list[dict]:
+        """The saved installs of some users. With `gone`, also those whose uninstall isn't finished."""
+        return [r for user in users for r in _read_installs(await self._saved.get(_installs_key(user)), user)
+                if gone or not r.get("gone")]
 
     async def _update_installs(self, user, change):
         """Read a user's saved installs, let `change` return the new list (or None to keep it), and save it."""

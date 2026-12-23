@@ -338,6 +338,70 @@ class Isolation(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(threading.main_thread(), threads)
 
 
+class SlowStore:
+    """A store that takes a while, as a real one does, and longest to save what a feature sends."""
+
+    def __init__(self):
+        self.kept = {}
+
+    async def get(self, key):
+        await asyncio.sleep(0.002)
+        return self.kept.get(key)
+
+    async def set(self, key, value):
+        await asyncio.sleep(0.04 if '"name"' in key else 0.002)
+        self.kept[key] = value
+
+    async def delete(self, key):
+        await asyncio.sleep(0.002)
+        self.kept.pop(key, None)
+
+
+# One person's features that all save: over and over, before a loop, and one that waits for a thread because of the loops.
+SAVERS = {
+    "saves": """for (let i = 0; ; i++) await graft.storage.set({ key: "k", value: "ann's plan " + i })""",
+    "loops": """graft.storage.set({ key: "k", value: "ann's plan" }); await graft.storage.set({ key: "l", value: "ann's plan" });
+             graft.storage.set({ key: "m", value: "ann's plan" }); while (true) {}""",
+    "also": """graft.storage.set({ key: "k", value: "ann's plan" }); while (true) {}""",
+    "waits": """await graft.storage.set({ key: "k", value: "ann's plan" }); return "saved";""",
+}
+
+
+class Gone(unittest.IsolatedAsyncioTestCase):
+    async def test_after_forget_or_uninstall_runs_on_a_thread_or_waiting_for_one_end_and_save_nothing(self):
+        for how in ("forget", "uninstall"):
+            for after in (0, 0.002, 0.008, 0.015, 0.06, 0.15):
+                with self.subTest(how, after=after):
+                    await self.gone(how, after)
+
+    async def gone(self, how, after):
+        store = SlowStore()
+        s = app(store=store, limits={"ms": 3000})
+        bob = await s.install(bad("while (true) {}"), user="bob", grant=["*"], limits={"ms": 300})
+        theirs = [await s.install(bad(body), user="ann", name=name, grant=["*"]) for name, body in SAVERS.items()]
+        loop = asyncio.create_task(bob.run("go"))
+        runs = [asyncio.create_task(f.run("go")) for f in theirs * 2]
+        events = asyncio.create_task(s.emit("app.saved", {}, user="ann"))
+        await asyncio.sleep(after)
+        start = time.perf_counter()
+        if how == "forget":
+            await s.forget("ann")
+        else:
+            await asyncio.gather(*(s.uninstall(f.id, user="ann") for f in theirs))
+        results = await asyncio.gather(*runs, return_exceptions=True)
+        self.assertLess(time.perf_counter() - start, 1, "they went on")
+        for f, result in zip(theirs * 2, results):
+            if f.name != "waits":
+                self.assertRegex(str(result), "uninstalled")
+        self.assertTrue(all(not d["ok"] or d["feature"] == "waits" for d in await events))
+        await asyncio.sleep(0.12)
+        self.assertEqual([k for k, v in store.kept.items() if "ann" in k + v and not (how == "uninstall" and k.startswith('["installs"'))], [])
+        self.assertEqual(s.features("ann"), [])
+        with self.assertRaisesRegex(Exception, "CPU time"):
+            await loop
+        self.assertEqual(await bob.run("ok"), "ok")
+
+
 class Processes(unittest.TestCase):
     def child(self, code):
         return subprocess.run([sys.executable, "-c", code], cwd=HERE.parent, capture_output=True, text=True, timeout=20)

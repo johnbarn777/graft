@@ -7,7 +7,7 @@
     "graft": "bin/graft.js"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/*.test.js",
     "demo": "node examples/notes/demo.js",
     "demo:panel": "node examples/notes/panel.js",
     "conformance": "node conformance/run.js",
