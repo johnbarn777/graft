@@ -69,10 +69,12 @@ graft.json match the Node host's.
 | `feature.hash`, `feature.origin`; audit `featureHash` | `feature.hash`, `feature.origin`; audit `feature_hash` |
 | capability `input`: a flat shape, a JSON Schema, or a zod schema | `"input"`: a flat shape, a JSON Schema, or a Pydantic model class |
 | `await s.restore()`, `await s.sync(user)`, `await s.kept(user)`, `await s.inspect(source)` | the same |
-| `await s.uninstall(id, { user })` | `await s.uninstall(id, user=...)` |
+| `await s.uninstall(id, { user })`, `await s.forget(user)` | `await s.uninstall(id, user=...)`, `await s.forget(user)` |
+| capability `label`, `explain: (input, who) => text` | `"label"`, `"explain"`: the same (may be async) |
 | capability `effect: "destructive"`, `approve: ["destructive"]` | `"effect": "destructive"`, `approve=["destructive"]` |
 | `await s.approvals(user)`, `await s.approve(id)`, `await s.deny(id)` | the same; fields in Python style (`feature_id`, `expires_at`) |
 | `await s.emit(event, payload, { user })` | `await s.emit(event, payload, user=...)` |
+| `s.cause()`, `await s.causedBy(cause, fn)` | `s.cause()`, `with s.caused_by(cause):` |
 | `timeZone: "Europe/Paris"` or `(user) => zone` | `time_zone="Europe/Paris"` or `lambda user: zone` (may be async) |
 | `before: {...}`, `await s.before(action, payload, { user })` | `before={...}`, `await s.before(action, payload, user=...)` |
 | `await s.tick()`, `s.describe()`, `s.contract` | the same |
