@@ -38,12 +38,40 @@ Its maintainers haven't been involved.
 
 [Details and measurements](../examples/karakeep/README.md)
 
+## Which would you prefer?
+
+There are two ways Graft could connect to your app. **Only the first exists.**
+We'd like your answer before building the second.
+
+| | A. Built in (works today) | B. A separate program (an idea) |
+| --- | --- | --- |
+| What it is | A library inside your app | A program run next to your app, using your API and webhooks |
+| Code you maintain | About 1,320 lines in Karakeep | Little or none, if your API and webhooks cover enough |
+| What features can do | Anything you open | Only what your API allows |
+| What they react to | Anything you announce | Only what your webhooks send |
+| Stop or change something before it's saved | Yes | No |
+| Stopping a feature that sets itself off | Built in | Harder: a webhook doesn't say which feature caused it |
+| Extra to run | Nothing | One more program, which holds a key for each user |
+
+Karakeep, from reading its code: its API already covers all 12 actions we opened
+by hand, its keys already have scopes, and its webhooks cover 5 of our 11
+events. That should be enough for the reminders feature. We haven't tried it.
+
+**Three questions for you:**
+
+1. Would you take A, B, or neither?
+2. For B, would you mind Graft holding your users' API keys?
+3. What would your users miss most if features only had your API and webhooks?
+
 ## Known limits
 
 - **Nobody uses it in production.** It was largely built and reviewed by AI agents;
   no outside security firm has audited it.
-- **Tested on macOS only.** Linux, Docker and Windows are untried. So are
-  serverless and edge hosts, Bun, Deno, and Postgres or Redis on real servers.
+- **Tested on macOS and in Linux containers** (Debian 12, Node 22, Python 3.12).
+  On ARM everything passes. On Intel we could only test under emulation, where
+  three tests with tight time limits fail because start-up is slow. Not tried: a
+  real Intel server, Alpine, Windows, serverless and edge hosts, Bun, Deno, and
+  Postgres or Redis on real servers.
 - **In Karakeep, not tried:** its Docker image, AI tagging, RSS, imports and rate
   limits.
 - **Features can't add buttons or pages** to your app. They have commands,
