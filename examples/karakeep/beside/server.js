@@ -128,14 +128,17 @@ const page = (title, body) => `<!doctype html><html lang="en"><meta charset="utf
 <link rel="stylesheet" href="/style.css"><main><h1>${title}</h1>${body}</main></html>`;
 const STYLE = "body{font:16px/1.5 system-ui;margin:0;background:#fafafa;color:#1a1a1a}main{max-width:44rem;margin:3rem auto;padding:0 1rem}input{font:inherit;width:100%;box-sizing:border-box;padding:.5rem}button{font:inherit;padding:.5rem 1rem;margin-top:.75rem}code{overflow-wrap:anywhere}[role=alert]{color:#a00}";
 const connectPage = (problem) => page("Connect to Karakeep", `${problem ? `<p role="alert">${safe(problem)}</p>` : ""}
-<p>In Karakeep, open Settings, then API Keys, and make a key that allows only what you want features to do. You can cancel it there at any time.</p>
+<p>In Karakeep, open Settings, then API keys, and make a key with Limited scopes. It should allow only what you want features to do:</p>
+<ul><li>User account: Read. Always needed, to know whose key it is.</li><li>Bookmarks: Read/write, or Read if features shouldn't change any.</li><li>Tags: Read.</li><li>Lists and Highlights: only if a feature needs them.</li></ul>
+<p>You can cancel the key there at any time.</p>
 <form method="post" action="/connect"><label>API key<input name="key" type="password" required autocomplete="off"></label><input name="zone" type="hidden"><button>Connect</button></form><script src="/zone.js"></script>`);
 const homePage = (user) => page("Your features", `<graft-panel src="/graft"></graft-panel><script type="module" src="/graft/panel.js"></script>
 <h2>Hear about changes</h2><p>In Karakeep, open Settings, then Webhooks, and add one for all events:</p>
 <p>Address: <code>http://localhost:${port}/hook</code></p><p>Token: <code>${safe(hookToken(user))}</code></p>
 <form method="post" action="/disconnect"><p>Disconnecting removes your features, what they saved, and your key.</p><button>Disconnect</button></form>`);
 
-const HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" };
+// Not "no-referrer": browsers would then send forms with "Origin: null", and the check below would refuse our own.
+const HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "same-origin", "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" };
 async function bodyOf(request) {
   let all = "";
   for await (const chunk of request) if ((all += chunk).length > 100_000) throw new Error("too long");
@@ -177,7 +180,7 @@ async function answer(request, response) {
     try {
       user = (await karakeep(base, key)("GET", "/users/me")).id;
     } catch (error) {
-      return send(400, connectPage(`${error.message}. The key also needs users:read, to know whose it is.`));
+      return send(400, connectPage(`${error.message}. The key also needs User account: Read, to know whose it is.`));
     }
     let zone = form.get("zone") || "UTC";
     try {

@@ -125,7 +125,7 @@ trial found them. They haven't been tried again in Karakeep.
 **The question:** can Graft run as a program of its own, next to a Karakeep that
 isn't changed at all, with only its public API and webhooks?
 
-**The answer, on this test:** yes. [beside/](beside/) is that program, 425 lines
+**The answer, on this test:** yes. [beside/](beside/) is that program, 429 lines
 over the release candidate. Karakeep ran from a clean checkout of `9283ea4`, in
 development mode.
 
@@ -156,9 +156,20 @@ development mode.
 
 Item 1 would go away if webhooks carried back an id sent with the API call.
 
-**Not tried:** a production build, Docker, several people at once for long, a
-fresh agent building over it (it has no developer mode, so no agent endpoint),
-and the webhook and key pages clicked by hand: the test called what they call.
+**Then by hand, in a browser (2026-12-24),** as a new user: signing up, making the
+key, connecting, adding the webhook, installing the reminders, setting one and
+disconnecting. It found what the scripts had missed:
+
+- **Nobody could connect from a browser.** The pages' `no-referrer` policy made
+  browsers send forms with `Origin: null`, which the check against other sites
+  refused. Fixed; other sites are still refused.
+- The connect page named permissions as the API does (`users:read`), not as
+  Karakeep's form does ("User account: Read"). Fixed.
+- **The reminders feature can't find a plain note by its text,** only by its id: a
+  note without a title has none to search. Links work. Left as the agent wrote it.
+
+**Not tried:** a production build, Docker, several people at once for long, and a
+fresh agent building over it (it has no developer mode, so no agent endpoint).
 
 ## Where the code is
 
